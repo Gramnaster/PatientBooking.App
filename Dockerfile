@@ -1,6 +1,6 @@
 # Multi-stage: the SDK image restores/builds/publishes, then only the published output ships in
 # the much smaller ASP.NET runtime image - keeps the final image lean and free of the SDK/source.
-FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
+FROM mcr.microsoft.com/dotnet/sdk:11.0 AS build
 WORKDIR /src
 
 # csproj files copied first so `dotnet restore` layer-caches independently of source changes -
@@ -15,7 +15,7 @@ RUN dotnet restore PatientBooking.Api/PatientBooking.Api.csproj
 COPY . .
 RUN dotnet publish PatientBooking.Api/PatientBooking.Api.csproj -c Release -o /app/publish --no-restore
 
-FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime
+FROM mcr.microsoft.com/dotnet/aspnet:11.0 AS runtime
 WORKDIR /app
 
 # A fresh named volume inherits this directory's ownership and permissions.

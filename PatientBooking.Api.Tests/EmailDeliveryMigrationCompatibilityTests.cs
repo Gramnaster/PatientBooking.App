@@ -78,14 +78,14 @@ public sealed class EmailDeliveryMigrationCompatibilityTests : IAsyncLifetime
             // against either table, so asserting these survive afterward is asserting "still there,
             // byte for byte" - exactly what the runbook's "retained as an inert historical/audit
             // record" claim is supposed to mean in practice, not just in a migration comment.
-            await seedDb.Database.ExecuteSqlInterpolatedAsync(
+            await seedDb.Database.ExecuteSqlAsync(
                 $"""
                 INSERT INTO BookingOutboxMessages (Id, BookingId, Payload, CreatedAtUtc, DispatchAttempts)
                 VALUES ({Guid.CreateVersion7()}, {bookingId}, {"{}"}, {Clock.GetUtcNow().AddDays(-3)}, {0})
                 """,
                 ct
             );
-            await seedDb.Database.ExecuteSqlInterpolatedAsync(
+            await seedDb.Database.ExecuteSqlAsync(
                 $"""
                 INSERT INTO RegistrationOutboxMessages (Id, UserId, Payload, CreatedAtUtc, DispatchAttempts)
                 VALUES ({Guid.CreateVersion7()}, {userId}, {"{}"}, {Clock.GetUtcNow().AddDays(-3)}, {0})
@@ -93,19 +93,19 @@ public sealed class EmailDeliveryMigrationCompatibilityTests : IAsyncLifetime
                 ct
             );
 
-            await seedDb.Database.ExecuteSqlInterpolatedAsync(
+            await seedDb.Database.ExecuteSqlAsync(
                 $"INSERT INTO SentBookingNotifications (Id, SentAtUtc) VALUES ({bookingOnlyId}, {Clock.GetUtcNow().AddDays(-3)})",
                 ct
             );
-            await seedDb.Database.ExecuteSqlInterpolatedAsync(
+            await seedDb.Database.ExecuteSqlAsync(
                 $"INSERT INTO SentBookingNotifications (Id, SentAtUtc) VALUES ({overlappingId}, {Clock.GetUtcNow().AddDays(-2)})",
                 ct
             );
-            await seedDb.Database.ExecuteSqlInterpolatedAsync(
+            await seedDb.Database.ExecuteSqlAsync(
                 $"INSERT INTO SentRegistrationNotifications (Id, SentAtUtc) VALUES ({registrationOnlyId}, {Clock.GetUtcNow().AddDays(-2)})",
                 ct
             );
-            await seedDb.Database.ExecuteSqlInterpolatedAsync(
+            await seedDb.Database.ExecuteSqlAsync(
                 $"INSERT INTO SentRegistrationNotifications (Id, SentAtUtc) VALUES ({overlappingId}, {Clock.GetUtcNow().AddDays(-1)})",
                 ct
             );
