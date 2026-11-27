@@ -67,7 +67,7 @@ primary. Code review should load architecture and domain context based on the re
 
 Load skills in dependency order:
 
-1. Read `.claude/skills/modern-csharp/SKILL.md` for all .NET work.
+1. Load the `modern-csharp` skill for all .NET work (user-level, `~/.claude/skills/modern-csharp/SKILL.md`).
 2. Read the selected agent's playbook.
 3. Read the relevant agent-specific skills below and any files they directly reference.
 
