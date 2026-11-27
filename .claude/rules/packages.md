@@ -2,7 +2,7 @@
 alwaysApply: true
 description: >
   Enforces latest stable NuGet package versions and proper dependency management
-  for .NET 10 projects. Prevents outdated package references from training data.
+  for .NET 11 projects. Prevents outdated package references from training data.
 ---
 
 # Package Management Rules
@@ -24,7 +24,7 @@ dotnet add package Mediator.Abstractions --version 2.0.0
 dotnet add package Serilog.AspNetCore --version 8.0.0
 ```
 
-- **For Microsoft.* packages targeting .NET 10, use 10.x versions.** These track the runtime: `Microsoft.EntityFrameworkCore` 10.x, `Microsoft.Extensions.*` 10.x, `Microsoft.AspNetCore.*` 10.x.
+- **For Microsoft.* packages targeting .NET 11, use 11.x versions.** These track the runtime: `Microsoft.EntityFrameworkCore` 11.x, `Microsoft.Extensions.*` 11.x, `Microsoft.AspNetCore.*` 11.x.
 - **When writing `<PackageReference>` in .csproj files**, use `dotnet add package` first to resolve the correct version, then copy it into the project file.
 
 ## Central Package Management
@@ -38,10 +38,10 @@ dotnet add package Serilog.AspNetCore --version 8.0.0
 - **Never downgrade a package** that is already in the project unless explicitly asked or there is a known compatibility issue.
 - Prefer release versions over preview/RC unless the project explicitly targets preview features.
 
-## .NET 10 Alignment
+## .NET 11 Alignment
 
-- Target framework: `net10.0`
-- All `Microsoft.*` and `System.*` packages: 10.x
-- EF Core and providers: 10.x
-- ASP.NET Core testing packages: 10.x
-- Third-party packages: latest stable that supports .NET 10
+- Target framework: `net11.0`
+- All `Microsoft.*` and `System.*` packages: 11.x
+- EF Core and providers: 11.x
+- ASP.NET Core testing packages: 11.x
+- Third-party packages: latest stable that supports .NET 11
