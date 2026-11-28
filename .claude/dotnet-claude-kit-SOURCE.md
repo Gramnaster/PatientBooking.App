@@ -27,6 +27,12 @@ vulnerable .NET teaching corpus. `rules/security.md`, `agents/security-auditor.m
 `.agents/skills/security-scan/` points to the same canonical knowledge file rather than maintaining a
 second copy. Preserve these files and references when copying the kit into another project.
 
+Since 2026-11-28 the web-API skills, `security-scan` included, live in the local `dotnet-web-api`
+plugin (`C:\Users\jocvi\src\jp-claude-plugins`), enabled per project, instead of in
+`.claude/skills/`. The plugin's `security-scan` bundles its own copy of this catalog under
+`references/`, so web projects without this `knowledge/` file still get it. `rules/security.md`
+and `agents/security-auditor.md` here still read this project's copy.
+
 ## How hooks are wired here (not the plugin route)
 This is a content-only copy, not a `/plugin install`, so `hooks/hooks.json` is not
 auto-registered. Its `PreToolUse`/`PostToolUse` config was hand-copied into

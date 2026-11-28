@@ -26,5 +26,8 @@
         ]
       }
     ]
+  },
+  "enabledPlugins": {
+    "dotnet-web-api@jp-local": true
   }
 }
