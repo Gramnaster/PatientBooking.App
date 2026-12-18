@@ -1,77 +1,51 @@
 #!/usr/bin/env bash
-# Post-edit hook: auto-format changed .cs files
-# Runs dotnet format on specific files after Claude edits them.
+# Post-edit hook: format edited .cs files with dotnet format, or CSharpier when
+# the repository uses it.
 #
-# Usage:
-#   Called automatically by Claude Code PostToolUse hook after Edit/Write on .cs files.
-#   Accepts file path via:
-#     1. First argument ($1)
-#     2. CLAUDE_EDITED_FILE env var
-#     3. PostToolUse stdin JSON ({"tool_input":{"file_path":"..."}})
+# By default this only queues the file (a few milliseconds) and stop-format.sh
+# formats the whole queue once when Claude finishes its turn, one dotnet format
+# call per project. Formatting after every edit cost several seconds per edit.
+#
+#   CWM_POST_EDIT_FORMAT=edit   format right after each edit (the old behavior)
+#   CWM_POST_EDIT_FORMAT=off    disable formatting. Claude Code cannot turn off
+#                               a single plugin hook, so this is the way out.
+#
+# The file path comes from $1, CLAUDE_EDITED_FILE, or the PostToolUse stdin
+# JSON ({"session_id":"...","tool_input":{"file_path":"..."}}).
 
 set -euo pipefail
 
+MODE="${CWM_POST_EDIT_FORMAT:-turn}"
+[[ "$MODE" == "off" ]] && exit 0
+
+# shellcheck source=hooks/format-lib.sh
+source "$(dirname "${BASH_SOURCE[0]}")/format-lib.sh"
+
 FILE="${1:-${CLAUDE_EDITED_FILE:-}}"
-
-# Fallback: parse file_path from PostToolUse stdin JSON. Prefer jq (handles JSON
-# escapes like \\ in Windows paths correctly); fall back to a sed extraction.
-if [[ -z "$FILE" ]] && [[ ! -t 0 ]]; then
+SESSION=""
+if [[ ! -t 0 ]]; then
     STDIN=$(cat)
-    if command -v jq >/dev/null 2>&1; then
-        FILE=$(printf '%s' "$STDIN" | jq -r '.tool_input.file_path // empty' 2>/dev/null) || true
-    fi
-    if [[ -z "$FILE" ]]; then
-        FILE=$(printf '%s' "$STDIN" | sed -n 's/.*"file_path"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -1) || true
-        # sed sees raw JSON escapes — collapse \\ to \ so the path is usable
-        FILE="${FILE//\\\\/\\}"
-    fi
+    [[ -z "$FILE" ]] && FILE=$(json_field "$STDIN" '.tool_input.file_path' file_path)
+    SESSION=$(json_field "$STDIN" '.session_id' session_id)
 fi
 
-if [[ -z "$FILE" ]]; then
+FILE=$(normalize_cs_file "$FILE")
+[[ -z "$FILE" ]] && exit 0
+
+if [[ "$MODE" != "edit" ]]; then
+    printf '%s\n' "$FILE" >> "$(queue_file "$SESSION")"
     exit 0
 fi
 
-# Normalize Windows backslash paths (C:\Users\... → C:/Users/...) so the
-# directory walk below works under Git Bash
-FILE="${FILE//\\//}"
-
-# Only format C# files
-if [[ "$FILE" != *.cs ]]; then
+if uses_csharpier "$FILE"; then
+    format_with_csharpier "$FILE"
     exit 0
 fi
 
-# Skip if file doesn't exist (deleted)
-if [[ ! -f "$FILE" ]]; then
-    exit 0
-fi
-
-# Find the nearest .csproj or .sln to scope the format
-DIR=$(dirname "$FILE")
-PROJECT=""
-while [[ "$DIR" != "/" && "$DIR" != "." ]]; do
-    # Check for .csproj first (more specific)
-    CSPROJ=$(find "$DIR" -maxdepth 1 -name "*.csproj" -print -quit 2>/dev/null || true)
-    if [[ -n "$CSPROJ" ]]; then
-        PROJECT="$CSPROJ"
-        break
-    fi
-    # Check for .sln
-    SLN=$(find "$DIR" -maxdepth 1 -name "*.sln" -print -quit 2>/dev/null || true)
-    if [[ -n "$SLN" ]]; then
-        PROJECT="$SLN"
-        break
-    fi
-    # Fixed-point guard: on Windows drive roots dirname "C:" returns "C:",
-    # which never equals "/" or "." — without this break the walk loops forever
-    PARENT=$(dirname "$DIR")
-    if [[ "$PARENT" == "$DIR" ]]; then
-        break
-    fi
-    DIR="$PARENT"
-done
-
+PROJECT=$(find_project "$FILE")
 if [[ -n "$PROJECT" ]]; then
-    dotnet format "$PROJECT" --include "$FILE" --no-restore 2>/dev/null || true
+    format_with_dotnet "$PROJECT" "$FILE"
 else
     echo "No .csproj or .sln found for $FILE, skipping format"
 fi
+exit 0

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Pre-commit hook: verify code formatting
-# Runs dotnet format in verify mode — fails if any files need formatting.
+# Runs dotnet format in verify mode - fails if any files need formatting.
 # Whitespace fixer only, scoped to staged .cs files. `dotnet format` has no
 # incremental mode: `style`/`analyzers` each force a full MSBuildWorkspace
 # semantic compile with every analyzer package loaded (Sonar, Roslynator,
@@ -8,7 +8,7 @@
 # ~20s regardless of --include scope, because --include only filters which
 # violations get reported, not what gets analyzed. `whitespace` only needs
 # syntax trees, so it's the only fixer cheap enough for a commit-time gate
-# (~8s). Style/analyzer diagnostics aren't lost — they're active analyzers
+# (~8s). Style/analyzer diagnostics aren't lost - they're active analyzers
 # on every `dotnet build` and surface there as warnings.
 
 set -euo pipefail

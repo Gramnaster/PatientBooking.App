@@ -1,43 +1,38 @@
-# Hooks
+# Codex hooks
 
-This directory contains three kinds of scripts. The first runs automatically
-through Codex and Claude lifecycle hooks; Codex uses the PowerShell variants on Windows.
-The configuration resolves the Git root at runtime, so the entire `.codex` directory
-can be copied to another Git repository without changing paths.
+`.codex/hooks.json` registers these. Each entry resolves the Git root at run
+time. On native Windows, Codex runs `commandWindows` (the PowerShell
+variants), because the plain `bash` command resolves to WSL and fails there.
+After editing `hooks.json` or a script, open `/hooks` in a fresh Codex session
+and trust the new hash before testing.
 
-## Codex and Claude lifecycle hooks (declared in `hooks.json`)
-
-These receive the hook payload as JSON on stdin and run automatically while
-Codex works. On Windows, `commandWindows` selects the PowerShell variants.
+## Lifecycle hooks
 
 | Script | Event | Purpose |
 |---|---|---|
-| `pre-bash-guard.ps1` | PreToolUse (Bash) | Blocks destructive commands (force push, `git reset --hard`, unsafe `rm -rf`) |
-| `post-edit-format.ps1` | PostToolUse (Edit\|Write) | Runs `dotnet format` on edited `.cs` files |
-| `post-scaffold-restore.ps1` | PostToolUse (Edit\|Write) | Runs `dotnet restore` after `.csproj` changes |
+| `pre-bash-guard.ps1` / `.sh` | PreToolUse (Bash) | Denies force pushes, `git reset --hard`, `git clean -f`, `git checkout .`, and `rm -rf` outside build-artifact folders or `/tmp` |
+| `post-edit-format.ps1` / `.sh` | PostToolUse (Edit\|Write) | Runs `dotnet format` on each edited `.cs` file, from the project's folder with a relative `--include` |
+| `post-scaffold-restore.ps1` / `.sh` | PostToolUse (Edit\|Write) | Runs `dotnet restore` after a `.csproj` edit |
 
-## Git pre-commit hooks (install manually)
+`hooks.json` in this folder is the plugin-form copy (`${CLAUDE_PLUGIN_ROOT}`)
+kept for parity with the upstream kit. Codex reads `.codex/hooks.json`.
 
-These are standard git hooks, not Claude Code hooks. Wire them into your
-repo's pre-commit hook:
+## Git pre-commit hooks (install by hand, once per clone)
 
 | Script | Purpose |
 |---|---|
-| `pre-commit-format.sh` | Fails the commit if `dotnet format --verify-no-changes` finds issues |
-| `pre-commit-antipattern.sh` | Blocks commits containing `DateTime.Now`, `async void`, `new HttpClient()`, or sync-over-async in staged files |
+| `pre-commit-format.sh` | Fails the commit if `dotnet format whitespace --verify-no-changes` finds drift in staged `.cs` files |
+| `pre-commit-antipattern.sh` | Fails the commit on `DateTime.Now`/`UtcNow`, `new HttpClient()`, or `async void` in staged `.cs` files |
 
 ```bash
-# One-time setup per clone — .git/hooks/pre-commit
+# .git/hooks/pre-commit
 #!/usr/bin/env bash
-bash hooks/pre-commit-format.sh && bash hooks/pre-commit-antipattern.sh
+bash .codex/hooks/pre-commit-format.sh && bash .codex/hooks/pre-commit-antipattern.sh
 ```
 
-## Utility scripts (invoked by commands and workflows)
-
-Run these directly or let kit commands (`/verify`, `/tdd`, `/health-check`)
-invoke them:
+## Utility scripts
 
 | Script | Usage |
 |---|---|
-| `pre-build-validate.sh` | `bash hooks/pre-build-validate.sh [solution-dir]` — checks solution structure (sln file, Directory.Build.props, global.json, test projects) |
-| `post-test-analyze.sh` | `dotnet test 2>&1 \| bash hooks/post-test-analyze.sh` — summarizes test results with actionable next steps |
+| `pre-build-validate.sh` | `bash .codex/hooks/pre-build-validate.sh .` checks solution structure (`Directory.Build.props` at the root) |
+| `post-test-analyze.sh` | `dotnet test PatientBooking.App.slnx 2>&1 \| bash .codex/hooks/post-test-analyze.sh` summarizes results |

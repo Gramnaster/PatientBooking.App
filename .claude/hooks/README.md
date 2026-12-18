@@ -1,41 +1,41 @@
 # Hooks
 
-This directory contains three kinds of scripts. Only the first kind runs
-automatically through Claude Code.
+This directory holds three kinds of scripts. Only the first kind runs
+automatically through Claude Code, registered in `.claude/settings.json`.
+`hooks.json` is the same set in plugin form (`${CLAUDE_PLUGIN_ROOT}`), kept
+for parity with the upstream kit.
 
-## Claude Code hooks (declared in `hooks.json`)
+## Claude Code hooks
 
-These receive the hook payload as JSON on stdin and run automatically while
-Claude works:
+These receive the hook payload as JSON on stdin:
 
 | Script | Event | Purpose |
 |---|---|---|
-| `pre-bash-guard.sh` | PreToolUse (Bash) | Blocks destructive commands (force push, `git reset --hard`, unsafe `rm -rf`) |
-| `post-edit-format.sh` | PostToolUse (Edit\|Write) | Runs `dotnet format` on edited `.cs` files |
-| `post-scaffold-restore.sh` | PostToolUse (Edit\|Write) | Runs `dotnet restore` after `.csproj` changes |
+| `pre-bash-guard.sh` | PreToolUse (Bash) | Blocks force pushes, `git reset --hard`, `git clean -f`, `git checkout .`, and `rm -rf` outside `bin`, `obj`, `TestResults`, `.vs`, `node_modules`, or `/tmp` |
+| `post-edit-format.sh` | PostToolUse (Edit\|Write) | Queues edited `.cs` files for end-of-turn formatting (`CWM_POST_EDIT_FORMAT=edit` formats per edit, `off` disables) |
+| `stop-format.sh` | Stop | Formats the queued `.cs` files once per turn, one `dotnet format` call per project, through `format-lib.sh` |
+| `post-scaffold-restore.sh` | PostToolUse (Edit\|Write) | Runs `dotnet restore` after a `.csproj` edit |
+| `statusline.sh` / `statusline.ps1` | statusLine | Model, context use, and plan or cost |
 
-## Git pre-commit hooks (install manually)
-
-These are standard git hooks, not Claude Code hooks. Wire them into your
-repo's pre-commit hook:
+## Git pre-commit hooks (install by hand, once per clone)
 
 | Script | Purpose |
 |---|---|
-| `pre-commit-format.sh` | Fails the commit if `dotnet format --verify-no-changes` finds issues |
-| `pre-commit-antipattern.sh` | Blocks commits containing `DateTime.Now`, `async void`, `new HttpClient()`, or sync-over-async in staged files |
+| `pre-commit-format.sh` | Fails the commit if `dotnet format whitespace --verify-no-changes` finds drift in staged `.cs` files |
+| `pre-commit-antipattern.sh` | Fails the commit on `DateTime.Now`/`UtcNow`, `new HttpClient()`, or `async void` in staged `.cs` files |
 
 ```bash
-# One-time setup per clone — .git/hooks/pre-commit
+# .git/hooks/pre-commit
 #!/usr/bin/env bash
-bash hooks/pre-commit-format.sh && bash hooks/pre-commit-antipattern.sh
+bash .claude/hooks/pre-commit-format.sh && bash .claude/hooks/pre-commit-antipattern.sh
 ```
 
-## Utility scripts (invoked by commands and workflows)
+A failing hook means a fix to make. Commits keep their hooks, and `master`
+is never force-pushed.
 
-Run these directly or let kit commands (`/verify`, `/tdd`, `/health-check`)
-invoke them:
+## Utility scripts
 
 | Script | Usage |
 |---|---|
-| `pre-build-validate.sh` | `bash hooks/pre-build-validate.sh [solution-dir]` — checks solution structure (sln file, Directory.Build.props, global.json, test projects) |
-| `post-test-analyze.sh` | `dotnet test 2>&1 \| bash hooks/post-test-analyze.sh` — summarizes test results with actionable next steps |
+| `pre-build-validate.sh` | `bash .claude/hooks/pre-build-validate.sh .` checks for the `.slnx`, `Directory.Build.props`, `global.json`, `.editorconfig`, a test project, and one target framework |
+| `post-test-analyze.sh` | `dotnet test PatientBooking.App.slnx 2>&1 \| bash .claude/hooks/post-test-analyze.sh` summarizes results |

@@ -22,7 +22,7 @@ if [[ -z "$FILE" ]] && [[ ! -t 0 ]]; then
     fi
     if [[ -z "$FILE" ]]; then
         FILE=$(printf '%s' "$STDIN" | sed -n 's/.*"file_path"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -1) || true
-        # sed sees raw JSON escapes — collapse \\ to \ so the path is usable
+        # sed sees raw JSON escapes: collapse \\ to \ so the path is usable
         FILE="${FILE//\\\\/\\}"
     fi
 fi
@@ -62,7 +62,7 @@ while [[ "$DIR" != "/" && "$DIR" != "." ]]; do
         break
     fi
     # Fixed-point guard: on Windows drive roots dirname "C:" returns "C:",
-    # which never equals "/" or "." — without this break the walk loops forever
+    # which never equals "/" or ".", without this break the walk loops forever
     PARENT=$(dirname "$DIR")
     if [[ "$PARENT" == "$DIR" ]]; then
         break
@@ -71,7 +71,12 @@ while [[ "$DIR" != "/" && "$DIR" != "." ]]; do
 done
 
 if [[ -n "$PROJECT" ]]; then
-    dotnet format "$PROJECT" --include "$FILE" --no-restore 2>/dev/null || true
+    # dotnet format matches --include against paths relative to the current
+    # directory, and an absolute path matches nothing while still exiting 0.
+    # Run from the project's folder (the file is under it, since the walk
+    # started at the file) and pass the file relative to that folder.
+    PROJECT_DIR=$(dirname "$PROJECT")
+    (cd "$PROJECT_DIR" && dotnet format "$PROJECT" --include "${FILE#"$PROJECT_DIR"/}" --no-restore 2>/dev/null) || true
 else
     echo "No .csproj or .sln found for $FILE, skipping format"
 fi

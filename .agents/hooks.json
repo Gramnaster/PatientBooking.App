@@ -1,0 +1,30 @@
+{
+  "command-guard-and-allow": {
+    "PreToolUse": [
+      {
+        "matcher": "run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File hooks/pre-run-command.ps1",
+            "timeout": 15
+          }
+        ]
+      }
+    ]
+  },
+  "dotnet-post-edit-format": {
+    "PostToolUse": [
+      {
+        "matcher": "edit_file|write_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File hooks/post-edit-format.ps1",
+            "timeout": 90
+          }
+        ]
+      }
+    ]
+  }
+}

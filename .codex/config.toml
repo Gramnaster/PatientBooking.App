@@ -1,9 +1,8 @@
-# Load the repository's canonical CLAUDE.md as Codex project instructions.
-# There is intentionally no parallel AGENTS.md instruction set.
-project_doc_fallback_filenames = ["CLAUDE.md"]
+# Codex loads AGENTS.md natively, so no project_doc_fallback_filenames entry is needed.
+# AGENTS.md is the canonical instruction file; CLAUDE.md and GEMINI.md only import it.
 
-# Roslyn-aware navigation is installed as a global .NET tool on this workstation.
-# It auto-discovers PatientBooking.App.slnx from the repository working directory.
+# Roslyn-aware navigation, installed as a global .NET tool (cwm.roslynnavigator 0.15.0).
+# It discovers PatientBooking.App.slnx from the repository working directory.
 [mcp_servers.cwm-roslyn-navigator]
 command = "cwm-roslyn-navigator"
 startup_timeout_sec = 30
