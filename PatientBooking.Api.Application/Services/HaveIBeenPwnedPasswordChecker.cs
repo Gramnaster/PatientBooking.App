@@ -1,7 +1,7 @@
-using Microsoft.Extensions.Logging;
-using PatientBooking.Api.Application.Contracts;
 using System.Security.Cryptography;
 using System.Text;
+using Microsoft.Extensions.Logging;
+using PatientBooking.Api.Application.Contracts;
 
 namespace PatientBooking.Api.Application.Services;
 

@@ -1,3 +1,9 @@
+using System.Globalization;
+using System.Net;
+using System.Security.Claims;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
 using Google.Apis.Auth;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
@@ -14,12 +20,6 @@ using PatientBooking.Api.Common.Enums;
 using PatientBooking.Api.Common.Models.Config;
 using PatientBooking.Api.Common.Results;
 using PatientBooking.Api.Domain;
-using System.Globalization;
-using System.Net;
-using System.Security.Claims;
-using System.Security.Cryptography;
-using System.Text;
-using System.Text.Json;
 
 namespace PatientBooking.Api.Application.Services;
 
