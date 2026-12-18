@@ -20,7 +20,7 @@ public class Booking
     public DateOnly AppointmentDateUtc { get; set; }
     public string IdempotencyKey { get; set; } = string.Empty;
 
-    public ICollection<BookingLineItem> LineItems { get; set; } = [];
+    public ICollection<BookingLineItem> LineItems { get; } = [];
 
     public DateTimeOffset? CreatedAtUtc { get; set; }
     public DateTimeOffset? UpdatedAtUtc { get; set; }

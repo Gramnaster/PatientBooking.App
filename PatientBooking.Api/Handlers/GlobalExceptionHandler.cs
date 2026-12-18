@@ -5,6 +5,7 @@ using Microsoft.Extensions.Logging;
 
 namespace PatientBooking.Api.Handlers;
 
+[System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1812", Justification = "Activated by DI via AddExceptionHandler<T>.")]
 internal sealed class GlobalExceptionHandler(
     IProblemDetailsService problemDetailsService,
     ILogger<GlobalExceptionHandler> logger

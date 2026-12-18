@@ -10,9 +10,9 @@ public class Clinic
 
     [NotMapped]
     public int EmployeeCount { get; set; }
-    public ICollection<Employee> Employees { get; set; } = [];
-    public ICollection<Patient> Patients { get; set; } = [];
-    public ICollection<ClinicOperatingHours> OperatingHours { get; set; } = [];
+    public ICollection<Employee> Employees { get; } = [];
+    public ICollection<Patient> Patients { get; } = [];
+    public ICollection<ClinicOperatingHours> OperatingHours { get; } = [];
 
     public DateTimeOffset? CreatedAtUtc { get; set; }
     public DateTimeOffset? UpdatedAtUtc { get; set; }

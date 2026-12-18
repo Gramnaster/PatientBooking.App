@@ -5,6 +5,7 @@ using Microsoft.OpenApi;
 namespace PatientBooking.Api.OpenApi;
 
 // Requires auth only when IAuthorizeData exists without IAllowAnonymous - matches this app's no-fallback authorization model.
+[System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1812", Justification = "Activated by OpenAPI via AddOperationTransformer<T>.")]
 internal sealed class BearerSecurityRequirementOperationTransformer : IOpenApiOperationTransformer
 {
     public Task TransformAsync(

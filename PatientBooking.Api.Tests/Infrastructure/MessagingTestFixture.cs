@@ -124,7 +124,10 @@ public sealed class MessagingTestFixture : IAsyncLifetime
                 _ = await db.Database.CanConnectAsync(ct);
                 return;
             }
+            // Readiness poll: any failure while the container restarts means "retry".
+#pragma warning disable CA1031
             catch when (!ct.IsCancellationRequested)
+#pragma warning restore CA1031
             {
                 await Task.Delay(TimeSpan.FromMilliseconds(500), ct);
             }
@@ -214,7 +217,7 @@ public sealed class MessagingTestFixture : IAsyncLifetime
     public async Task<int> GetEmailCountAsync(string recipientEmail, CancellationToken ct)
     {
         using HttpResponseMessage response = await smtpApi.GetAsync(
-            $"/api/messages?deliveredTo={Uri.EscapeDataString(recipientEmail)}&pageSize=500",
+            new Uri($"/api/messages?deliveredTo={Uri.EscapeDataString(recipientEmail)}&pageSize=500", UriKind.Relative),
             ct
         );
         response.EnsureSuccessStatusCode();
@@ -256,7 +259,7 @@ public sealed class MessagingTestFixture : IAsyncLifetime
     public async Task BlockFailedQueueAsync(CancellationToken ct)
     {
         using HttpResponseMessage response = await rabbitMqManagementApi.DeleteAsync(
-            $"/api/queues/%2f/{Uri.EscapeDataString(RabbitMqEmailPublisher.FailedQueueName)}",
+            new Uri($"/api/queues/%2f/{Uri.EscapeDataString(RabbitMqEmailPublisher.FailedQueueName)}", UriKind.Relative),
             ct
         );
         if (response.StatusCode != HttpStatusCode.NotFound)
@@ -279,7 +282,7 @@ public sealed class MessagingTestFixture : IAsyncLifetime
     public async Task<long> GetFailedQueueMessageCountAsync(CancellationToken ct)
     {
         using HttpResponseMessage response = await rabbitMqManagementApi.GetAsync(
-            $"/api/queues/%2f/{Uri.EscapeDataString(RabbitMqEmailPublisher.FailedQueueName)}",
+            new Uri($"/api/queues/%2f/{Uri.EscapeDataString(RabbitMqEmailPublisher.FailedQueueName)}", UriKind.Relative),
             ct
         );
         if (!response.IsSuccessStatusCode)
@@ -326,7 +329,7 @@ public sealed class MessagingTestFixture : IAsyncLifetime
 
         using StringContent content = new(JsonSerializer.Serialize(policy), Encoding.UTF8, "application/json");
         using HttpResponseMessage response = await rabbitMqManagementApi.PutAsync(
-            "/api/policies/%2f/email-delivery-retry-limit",
+            new Uri("/api/policies/%2f/email-delivery-retry-limit", UriKind.Relative),
             content
         );
         response.EnsureSuccessStatusCode();

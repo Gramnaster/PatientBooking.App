@@ -9,11 +9,11 @@
     <!-- Level = rule-set version, Mode = strictness. -->
     <EnableNETAnalyzers>true</EnableNETAnalyzers>
     <AnalysisLevel>latest</AnalysisLevel>
-    <AnalysisMode>recommended</AnalysisMode>
+    <AnalysisMode>All</AnalysisMode>
 
     <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
     <WarningLevel>9999</WarningLevel>
-    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
 
   <!-- 2. Global Analyzers (Applied to non-test projects only) -->

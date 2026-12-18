@@ -10,6 +10,7 @@ public readonly record struct Result
     public bool IsSuccess { get; }
 
     // Errors describing why the operation failed. Empty on success
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1819", Justification = "Feeds the params factories; Equals compares contents. Phase 3 replaces this error shape.")]
     public ResultError[] Errors { get; }
 
     // Private constructor so instances can only be created through
@@ -82,6 +83,7 @@ public readonly record struct Result<T>
 {
     public bool IsSuccess { get; }
     public T? Value { get; }
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1819", Justification = "Feeds the params factories; Equals compares contents. Phase 3 replaces this error shape.")]
     public ResultError[] Errors { get; }
 
     // Private constructor so instances can only be created through the

@@ -10,5 +10,6 @@ namespace PatientBooking.Api.Application.DTOs.Auth;
 public sealed record TwoFactorSetupDto
 {
     public string SharedKey { get; set; } = string.Empty;
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1056", Justification = "Opaque otpauth:// payload for QR rendering; Uri parsing would add a failure path.")]
     public string AuthenticatorUri { get; set; } = string.Empty;
 }

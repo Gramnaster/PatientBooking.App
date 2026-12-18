@@ -82,7 +82,7 @@ public sealed class SmtpIdentityEmailSenderTests(EmailTestFixture fixture)
     {
         const string marker = "href=\"";
         int start = html.IndexOf(marker, StringComparison.Ordinal) + marker.Length;
-        int end = html.IndexOf('"', start);
+        int end = start + html.AsSpan(start).IndexOf('"');
         return html[start..end];
     }
 }

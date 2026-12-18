@@ -6,6 +6,7 @@ using Microsoft.OpenApi;
 namespace PatientBooking.Api.OpenApi;
 
 // Registers the Bearer scheme in the OpenAPI doc so Scalar shows a token field - enforcement stays with [Authorize]/[AllowAnonymous].
+[System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1812", Justification = "Activated by OpenAPI via AddDocumentTransformer<T>.")]
 internal sealed class BearerSecuritySchemeTransformer(
     IAuthenticationSchemeProvider authenticationSchemeProvider
 ) : IOpenApiDocumentTransformer

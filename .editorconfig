@@ -99,6 +99,18 @@ dotnet_diagnostic.CA1000.severity = none
 # https://github.com/meziantou/Meziantou.Analyzer/issues/417
 dotnet_diagnostic.MA0004.severity = none
 
+# CA2007 (ConfigureAwait) — disabled for the same reason as MA0004 above. AnalysisMode=All
+# turns it on; ASP.NET Core has no SynchronizationContext, so ConfigureAwait(false) is a no-op.
+# https://learn.microsoft.com/en-us/dotnet/fundamentals/code-analysis/quality-rules/ca2007
+dotnet_diagnostic.CA2007.severity = none
+
+# CA1062 (validate arguments of public methods) — disabled because nullable reference types +
+# TreatWarningsAsErrors already reject null at every in-solution call site (CS8604/CS8625 are
+# errors), and the framework callers (EF Core model building, MVC binding with [ApiController]
+# implicit-required, DI activation) never pass null. Guards would be compiler-proven dead branches.
+# https://learn.microsoft.com/en-us/dotnet/fundamentals/code-analysis/quality-rules/ca1062
+dotnet_diagnostic.CA1062.severity = none
+
 # S125 (SonarAnalyzer: remove commented-out code) — disabled project-wide. The rule
 # pattern-matches comment *text* against shapes that look like statements, so narrative
 # comments explaining WHY (the project's own comment style) repeatedly trip it as false
@@ -117,6 +129,15 @@ dotnet_diagnostic.S125.severity = none
 # https://github.com/meziantou/Meziantou.Analyzer/blob/main/docs/Rules/MA0051.md
 MA0051.maximum_lines_per_method = 120
 MA0051.maximum_statements_per_method = 80
+
+# CA1515 (make application types internal) — off only where public is required: MVC discovers
+# public controllers only, and the test assembly resolves the background services from DI.
+[PatientBooking.Api/{Controllers,BackgroundServices}/*.cs]
+dotnet_diagnostic.CA1515.severity = none
+
+# xUnit v3 requires public test classes, and their fixtures/collections share that accessibility.
+[PatientBooking.Api.Tests/**.cs]
+dotnet_diagnostic.CA1515.severity = none
 
 # EF Core migrations are tool-generated. Per project policy all analyzer diagnostics are
 # disabled for these files — we do not hand-edit generated migration code.

@@ -35,6 +35,7 @@ public class RefreshToken
     public string? ReplacedByTokenHash { get; set; }
 
     [Timestamp]
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1819", Justification = "EF Core rowversion concurrency tokens must be byte[].")]
     public byte[] RowVersion { get; set; } = [];
 
     [NotMapped]

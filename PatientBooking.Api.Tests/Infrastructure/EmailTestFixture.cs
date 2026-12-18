@@ -25,6 +25,7 @@ public sealed class EmailTestFixture : IAsyncLifetime
         .Build();
 
     private readonly HttpClient smtpApi = new();
+    private readonly ILoggerFactory loggerFactory = LoggerFactory.Create(b => b.AddSimpleConsole(o => o.SingleLine = true));
 
     public SmtpIdentityEmailSender Sender { get; private set; } = null!;
 
@@ -44,13 +45,14 @@ public sealed class EmailTestFixture : IAsyncLifetime
 
         Sender = new SmtpIdentityEmailSender(
             Options.Create(settings),
-            LoggerFactory.Create(b => b.AddSimpleConsole(o => o.SingleLine = true)).CreateLogger<SmtpIdentityEmailSender>()
+            loggerFactory.CreateLogger<SmtpIdentityEmailSender>()
         );
     }
 
     public async ValueTask DisposeAsync()
     {
         smtpApi.Dispose();
+        loggerFactory.Dispose();
         await smtpContainer.DisposeAsync();
     }
 
@@ -63,7 +65,7 @@ public sealed class EmailTestFixture : IAsyncLifetime
         while (DateTimeOffset.UtcNow - start < deadline)
         {
             using HttpResponseMessage listResponse = await smtpApi.GetAsync(
-                $"/api/messages?deliveredTo={Uri.EscapeDataString(recipientEmail)}&pageSize=50",
+                new Uri($"/api/messages?deliveredTo={Uri.EscapeDataString(recipientEmail)}&pageSize=50", UriKind.Relative),
                 ct
             );
             listResponse.EnsureSuccessStatusCode();
@@ -77,7 +79,7 @@ public sealed class EmailTestFixture : IAsyncLifetime
                 }
 
                 string id = message.GetProperty("id").GetString()!;
-                using HttpResponseMessage htmlResponse = await smtpApi.GetAsync($"/api/messages/{id}/html", ct);
+                using HttpResponseMessage htmlResponse = await smtpApi.GetAsync(new Uri($"/api/messages/{id}/html", UriKind.Relative), ct);
                 htmlResponse.EnsureSuccessStatusCode();
                 return await htmlResponse.Content.ReadAsStringAsync(ct);
             }

@@ -34,7 +34,7 @@ public sealed class BookingCancellationEndpointTests(BookingEndpointTestFixture 
         CancellationToken ct = TestContext.Current.CancellationToken;
         using HttpClient client = fixture.CreateClient();
 
-        using HttpResponseMessage response = await client.GetAsync("/api/Booking", ct);
+        using HttpResponseMessage response = await client.GetAsync(new Uri("/api/Booking", UriKind.Relative), ct);
 
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
     }
@@ -47,7 +47,7 @@ public sealed class BookingCancellationEndpointTests(BookingEndpointTestFixture 
         DateTimeOffset appointment = DateTimeOffset.UtcNow.AddDays(30);
         GetBookingDto created = await CreateBookingAsync(client, appointment, ct);
 
-        using HttpResponseMessage cancelResponse = await client.DeleteAsync($"/api/Booking/{created.Id}", ct);
+        using HttpResponseMessage cancelResponse = await client.DeleteAsync(new Uri($"/api/Booking/{created.Id}", UriKind.Relative), ct);
 
         Assert.Equal(HttpStatusCode.NoContent, cancelResponse.StatusCode);
 
@@ -65,12 +65,12 @@ public sealed class BookingCancellationEndpointTests(BookingEndpointTestFixture 
         (HttpClient otherClient, _) = await fixture.CreatePatientClientAsync("Carla", "Cruz", ct);
         GetBookingDto created = await CreateBookingAsync(ownerClient, DateTimeOffset.UtcNow.AddDays(31), ct);
 
-        using HttpResponseMessage cancelResponse = await otherClient.DeleteAsync($"/api/Booking/{created.Id}", ct);
+        using HttpResponseMessage cancelResponse = await otherClient.DeleteAsync(new Uri($"/api/Booking/{created.Id}", UriKind.Relative), ct);
 
         // Missing and not-owned both return NotFound, by design - the caller can't distinguish them.
         Assert.Equal(HttpStatusCode.NotFound, cancelResponse.StatusCode);
 
-        using HttpResponseMessage getResponse = await ownerClient.GetAsync($"/api/Booking/{created.Id}", ct);
+        using HttpResponseMessage getResponse = await ownerClient.GetAsync(new Uri($"/api/Booking/{created.Id}", UriKind.Relative), ct);
         Assert.Equal(HttpStatusCode.OK, getResponse.StatusCode);
     }
 
@@ -81,7 +81,7 @@ public sealed class BookingCancellationEndpointTests(BookingEndpointTestFixture 
         (HttpClient client, _) = await fixture.CreatePatientClientAsync("Dado", "Lim", ct);
         GetBookingDto created = await CreateBookingAsync(client, DateTimeOffset.UtcNow.AddHours(3), ct);
 
-        using HttpResponseMessage cancelResponse = await client.DeleteAsync($"/api/Booking/{created.Id}", ct);
+        using HttpResponseMessage cancelResponse = await client.DeleteAsync(new Uri($"/api/Booking/{created.Id}", UriKind.Relative), ct);
 
         Assert.Equal(HttpStatusCode.Conflict, cancelResponse.StatusCode);
     }
@@ -93,8 +93,8 @@ public sealed class BookingCancellationEndpointTests(BookingEndpointTestFixture 
         (HttpClient client, _) = await fixture.CreatePatientClientAsync("Erica", "Tan", ct);
         GetBookingDto created = await CreateBookingAsync(client, DateTimeOffset.UtcNow.AddDays(32), ct);
 
-        using HttpResponseMessage firstCancel = await client.DeleteAsync($"/api/Booking/{created.Id}", ct);
-        using HttpResponseMessage secondCancel = await client.DeleteAsync($"/api/Booking/{created.Id}", ct);
+        using HttpResponseMessage firstCancel = await client.DeleteAsync(new Uri($"/api/Booking/{created.Id}", UriKind.Relative), ct);
+        using HttpResponseMessage secondCancel = await client.DeleteAsync(new Uri($"/api/Booking/{created.Id}", UriKind.Relative), ct);
 
         Assert.Equal(HttpStatusCode.NoContent, firstCancel.StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, secondCancel.StatusCode);
@@ -107,7 +107,7 @@ public sealed class BookingCancellationEndpointTests(BookingEndpointTestFixture 
         (HttpClient client, _) = await fixture.CreatePatientClientAsync("Faye", "Cortez", ct);
         GetBookingDto created = await CreateBookingAsync(client, DateTimeOffset.UtcNow.AddDays(33), ct);
 
-        using HttpResponseMessage listResponse = await client.GetAsync("/api/Booking", ct);
+        using HttpResponseMessage listResponse = await client.GetAsync(new Uri("/api/Booking", UriKind.Relative), ct);
         listResponse.EnsureSuccessStatusCode();
         List<GetBookingDto> bookings = (await listResponse.Content.ReadFromJsonAsync<List<GetBookingDto>>(JsonOptions, ct))!;
 
@@ -124,7 +124,7 @@ public sealed class BookingCancellationEndpointTests(BookingEndpointTestFixture 
         (HttpClient client, string userId) = await fixture.CreatePatientClientAsync("Jane", "Dela Cruz", ct);
         GetBookingDto created = await CreateBookingAsync(client, DateTimeOffset.UtcNow.AddDays(34), ct);
 
-        using HttpResponseMessage getResponse = await client.GetAsync($"/api/Booking/{created.Id}", ct);
+        using HttpResponseMessage getResponse = await client.GetAsync(new Uri($"/api/Booking/{created.Id}", UriKind.Relative), ct);
         getResponse.EnsureSuccessStatusCode();
         GetBookingDto fetched = (await getResponse.Content.ReadFromJsonAsync<GetBookingDto>(JsonOptions, ct))!;
         Assert.Equal("Dela Cruz, Jane", fetched.PatientFullName);

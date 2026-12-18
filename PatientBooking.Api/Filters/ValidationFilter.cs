@@ -5,7 +5,8 @@ using Microsoft.AspNetCore.Mvc.Filters;
 
 namespace PatientBooking.Api.Filters;
 
-public sealed class ValidationFilter : IAsyncActionFilter
+[System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1812", Justification = "Activated by MVC via Filters.Add<T>.")]
+internal sealed class ValidationFilter : IAsyncActionFilter
 {
     public async Task OnActionExecutionAsync(ActionExecutingContext context, ActionExecutionDelegate next)
     {

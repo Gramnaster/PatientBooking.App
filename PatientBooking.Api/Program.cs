@@ -379,7 +379,10 @@ catch (HostAbortedException ex)
 {
     Log.Debug(ex, "Some EFCore issue");
 }
+// Host boundary: log any startup/run crash as fatal and exit non-zero.
+#pragma warning disable CA1031
 catch (Exception ex)
+#pragma warning restore CA1031
 {
     Log.Fatal(ex, "Application terminated unexpectedly.");
     Environment.ExitCode = 1;
@@ -390,6 +393,7 @@ finally
 }
 
 // Exposes the top-level statements' compiler-generated Program class to WebApplicationFactory<Program> in tests.
+[System.Diagnostics.CodeAnalysis.SuppressMessage("Maintainability", "CA1515", Justification = "WebApplicationFactory<Program> in the test assembly needs it public.")]
 public partial class Program
 {
     protected Program()
