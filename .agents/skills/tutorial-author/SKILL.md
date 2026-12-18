@@ -25,7 +25,7 @@ skeleton, and the rules that apply everywhere. Each Mode's format-specific detai
 reference file under `references/`, loaded only once the Mode is known.
 
 This skill generalizes a project-specific instruction set originally written for one ASP.NET Core
-/ C# Obsidian vault (`Ultimate-ASPNET-Core-Web-API/AGENTS.md`) — that file is a live example of
+/ C# Obsidian vault (`Ultimate-ASPNET-Core-Web-API/CLAUDE.md`) — that file is a live example of
 what this skill's **Written Lessons** mode produces, pinned to one stack. This skill exists so the
 same quality bar applies to any language, framework, or output shape without copy-pasting and
 hand-editing that file per project.
@@ -351,7 +351,7 @@ check the answer risks the reader practicing it wrong and remembering it that wa
 ```
 User: Turn my Rust CLI parser project into a tutorial.
 
-Codex: [asks Q1–Q4]
+Claude: [asks Q1–Q4]
   Q1 Mode → Staged Challenge
   Q2 Grounding → From-scratch against a spec
   Q3 Register → Practitioner
@@ -359,7 +359,7 @@ Codex: [asks Q1–Q4]
   Follow-ups: stack = Rust, source spec = POSIX getopt + user's own README,
   scope = 6 stages, output = ./tutorial/
 
-Codex: Loading references/staged-challenge.md. Stage 1 grounds the reader in
+Claude: Loading references/staged-challenge.md. Stage 1 grounds the reader in
   the real POSIX argument-parsing conventions (linked, not re-explained),
   then has them parse a single `-x` flag with an automated check against
   three fixture inputs before Stage 2 introduces long options.
@@ -369,7 +369,7 @@ Codex: Loading references/staged-challenge.md. Stage 1 grounds the reader in
 
 - `references/written-lessons.md`, `references/staged-challenge.md`,
   `references/micro-exercises.md`, `references/learning-path.md` — Mode-specific detail
-- `Ultimate-ASPNET-Core-Web-API/AGENTS.md` — the ASP.NET/C#-pinned precedent this skill
+- `Ultimate-ASPNET-Core-Web-API/CLAUDE.md` — the ASP.NET/C#-pinned precedent this skill
   generalizes; a concrete, fully-worked instance of Written Lessons mode
 - `/scaffold`, `/dotnet-init` — for generating the *code* a tutorial teaches, not the tutorial
   itself

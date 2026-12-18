@@ -1,331 +1,109 @@
 ---
 name: ef-core
 description: >
-  Entity Framework Core patterns for .NET 10. Covers DbContext configuration,
-  migrations workflow, interceptors, compiled queries, ExecuteUpdateAsync,
-  ExecuteDeleteAsync, value converters, and query optimization.
-  Load this skill when working with databases, writing queries, managing schema
-  changes, or when the user mentions "EF Core", "Entity Framework", "DbContext",
-  "migration", "LINQ query", "database", "SQL", "N+1", "Include", "split query",
-  "value converter", "interceptor", or "compiled query".
+  EF Core 11 with SQL Server for this repo: PatientBookingDbContext, entity
+  configurations, encrypted personal-data columns, filtered unique indexes that
+  enforce booking rules, projections, transactions with the email outbox, and the
+  manual --migrate workflow with the pinned local dotnet-ef. Use when adding an
+  entity, a query, an index, or a migration.
 ---
 
-# EF Core (.NET 10)
+# EF Core and SQL Server
 
-## Core Principles
+## Layout (until Phase 2 extracts Infrastructure)
 
-1. **EF Core is the default ORM** — Use it unless you have a specific reason not to (extreme perf, legacy DB without FK constraints). See ADR-003.
-2. **DbContext is a unit of work** — Don't wrap it in another UoW abstraction. EF Core already implements Unit of Work and Repository patterns internally.
-3. **Queries should be projections** — Use `.Select()` to project into DTOs instead of loading full entities. This avoids over-fetching and N+1 issues.
-4. **Migrations are code** — Treat them like any other source code. Review them, test them, never auto-apply in production.
+| Piece | Location |
+|---|---|
+| `PatientBookingDbContext` (Identity store included) | `PatientBooking.Api.Domain/PatientBookingDbContext.cs` |
+| `IEntityTypeConfiguration<T>` classes | `PatientBooking.Api.Domain/Configurations/` |
+| Migrations | `PatientBooking.Api.Domain/Migrations/` (all analyzers off there, per `.editorconfig`) |
+| Encryption converters | `PatientBooking.Api.Domain/Security/` (`PersonalDataProtector`, `LookupProtector`) |
+| Queries and writes | `PatientBooking.Api.Application/Services/` |
 
-## Patterns
+Phase 2 moves the DbContext, configurations, migrations, and Identity stores into
+`PatientBooking.Api.Infrastructure`. The migration history must stay intact through that move.
 
-### DbContext Configuration
+The connection string `ConnectionStrings:PatientBookingDbConnectionString` comes from
+`dotnet user-secrets` locally and environment variables on the server, never `appsettings*.json`.
 
-Use `IEntityTypeConfiguration<T>` to keep entity configs separate and discoverable.
+## Model rules the database enforces
 
-```csharp
-// Persistence/AppDbContext.cs
-public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(options)
-{
-    public DbSet<Order> Orders => Set<Order>();
-    public DbSet<Product> Products => Set<Product>();
+Business invariants live in filtered unique indexes (`Configurations/BookingConfiguration.cs`):
 
-    protected override void OnModelCreating(ModelBuilder modelBuilder)
-    {
-        modelBuilder.ApplyConfigurationsFromAssembly(typeof(AppDbContext).Assembly);
-    }
-}
+- One active booking per slot: `(ClinicId, AppointmentStartUtc)` unique where `DeletedAtUtc IS NULL`.
+- Idempotent create: `(PatientId, IdempotencyKey)` unique.
+- First-time surcharge once per clinic: `(PatientId, ClinicId)` unique where
+  `FirstTimeBooking = 1 AND DeletedAtUtc IS NULL`.
+- Readable numbers (`BookingNumber`, `MedicalRecordNumber`, `EmployeeNumber`, `AdminNumber`) are
+  unique; services retry on the `DbUpdateException` a race produces (see `CreateBookingBodyAsync`).
 
-// Persistence/Configurations/OrderConfiguration.cs
-public class OrderConfiguration : IEntityTypeConfiguration<Order>
-{
-    public void Configure(EntityTypeBuilder<Order> builder)
-    {
-        builder.HasKey(o => o.Id);
+Keep these in the database. An application-side check alone loses the race.
 
-        builder.Property(o => o.Total)
-            .HasPrecision(18, 2);
+## Encrypted personal data
 
-        builder.HasMany(o => o.Items)
-            .WithOne()
-            .HasForeignKey(i => i.OrderId)
-            .OnDelete(DeleteBehavior.Cascade);
+`ApplicationUserConfiguration` puts `ValueConverter`s on `UserName`, `Email`, `PhoneNumber`,
+`FirstName`, and `LastName` (`PersonalDataProtector`), and an HMAC `LookupProtector` on `NormalizedEmail`/`NormalizedUserName`
+so they stay queryable by equality.
 
-        builder.HasIndex(o => o.CustomerId);
-        builder.HasIndex(o => o.CreatedAt);
-    }
-}
-```
+- Query encrypted columns only by equality on the lookup-protected values.
+- Project encrypted properties with an explicit `.Select(...)`; Mapperly cannot safely project
+  converter-backed columns in every shape (`BookingProjectionTests` guards this).
+- Column length is fixed by `ProtectedColumnMaxLength`; ciphertext is longer than plaintext.
 
-### Registration
+## Reads
 
 ```csharp
-// Program.cs
-builder.Services.AddDbContext<AppDbContext>(options =>
-    options.UseNpgsql(builder.Configuration.GetConnectionString("Default")));
-```
-
-### Query Projections (Avoid Over-Fetching)
-
-```csharp
-// GOOD — project to DTO, only loads needed columns
-public async Task<OrderResponse?> GetOrderAsync(Guid id, CancellationToken ct)
-{
-    return await db.Orders
-        .Where(o => o.Id == id)
-        .Select(o => new OrderResponse(
-            o.Id,
-            o.Total,
-            o.CreatedAt,
-            o.Items.Select(i => new OrderItemResponse(i.ProductName, i.Quantity, i.Price)).ToList()))
-        .FirstOrDefaultAsync(ct);
-}
-```
-
-### Split Queries (Avoid Cartesian Explosion)
-
-Multiple `.Include()` calls for **sibling** collections multiply rows in a single SQL query — an order with 10 items and 5 history entries returns 50 rows (10 × 5), not 15, with every parent column repeated on each one. `AsSplitQuery()` issues one query per collection instead of one JOINed query, so the database returns 15 rows total.
-
-```csharp
-// BAD — single query, sibling collections multiply: 10 items × 5 history = 50 rows returned
-var order = await db.Orders
-    .Include(o => o.Items)
-    .Include(o => o.History)
-    .FirstOrDefaultAsync(o => o.Id == id, ct);
-
-// GOOD — one query per collection, no row multiplication
-var order = await db.Orders
-    .Include(o => o.Items)
-    .Include(o => o.History)
-    .AsSplitQuery()
-    .FirstOrDefaultAsync(o => o.Id == id, ct);
-```
-
-A single `.Include()` with no sibling collection never explodes — only two or more collection navigations at the *same* level do. Split queries trade the JOIN for extra round trips and lose single-query consistency (a concurrent write between the split queries can produce a torn read), so prefer a `.Select()` projection over the entity graph entirely wherever the caller doesn't need change tracking. See [Microsoft's Single vs. Split Queries docs](https://learn.microsoft.com/en-us/ef/core/querying/single-split-queries).
-
-### Pagination
-
-```csharp
-public async Task<PagedList<OrderSummary>> ListOrdersAsync(int page, int pageSize, CancellationToken ct)
-{
-    var query = db.Orders
-        .OrderByDescending(o => o.CreatedAt)
-        .Select(o => new OrderSummary(o.Id, o.CustomerName, o.Total, o.Status));
-
-    var totalCount = await query.CountAsync(ct);
-    var items = await query
-        .Skip((page - 1) * pageSize)
-        .Take(pageSize)
-        .ToListAsync(ct);
-
-    return new PagedList<OrderSummary>(items, totalCount, page, pageSize);
-}
-```
-
-### ExecuteUpdateAsync / ExecuteDeleteAsync
-
-Bulk operations that bypass change tracking for better performance.
-
-```csharp
-// Update without loading entities
-await db.Orders
-    .Where(o => o.Status == OrderStatus.Pending && o.CreatedAt < cutoff)
-    .ExecuteUpdateAsync(s => s
-        .SetProperty(o => o.Status, OrderStatus.Expired)
-        .SetProperty(o => o.UpdatedAt, clock.GetUtcNow()),
-        ct);
-
-// Delete without loading entities
-await db.Orders
-    .Where(o => o.Status == OrderStatus.Cancelled && o.CreatedAt < archiveCutoff)
-    .ExecuteDeleteAsync(ct);
-```
-
-### Interceptors
-
-Use interceptors for cross-cutting concerns like audit trails and soft deletes.
-
-```csharp
-public class AuditInterceptor(TimeProvider clock) : SaveChangesInterceptor
-{
-    public override ValueTask<InterceptionResult<int>> SavingChangesAsync(
-        DbContextEventData eventData,
-        InterceptionResult<int> result,
-        CancellationToken ct = default)
-    {
-        var context = eventData.Context;
-        if (context is null) return ValueTask.FromResult(result);
-
-        var now = clock.GetUtcNow();
-
-        foreach (var entry in context.ChangeTracker.Entries<IAuditable>())
-        {
-            switch (entry.State)
-            {
-                case EntityState.Added:
-                    entry.Entity.CreatedAt = now;
-                    entry.Entity.UpdatedAt = now;
-                    break;
-                case EntityState.Modified:
-                    entry.Entity.UpdatedAt = now;
-                    break;
-            }
-        }
-
-        return ValueTask.FromResult(result);
-    }
-}
-
-// Registration
-builder.Services.AddDbContext<AppDbContext>((sp, options) =>
-    options
-        .UseNpgsql(connectionString)
-        .AddInterceptors(sp.GetRequiredService<AuditInterceptor>()));
-```
-
-### Compiled Queries
-
-Use for hot-path queries that execute frequently with the same shape.
-
-```csharp
-public class OrderQueries
-{
-    public static readonly Func<AppDbContext, Guid, CancellationToken, Task<Order?>> GetById =
-        EF.CompileAsyncQuery((AppDbContext db, Guid id, CancellationToken ct) =>
-            db.Orders
-                .Include(o => o.Items)
-                .FirstOrDefault(o => o.Id == id));
-}
-
-// Usage
-var order = await OrderQueries.GetById(db, orderId, ct);
-```
-
-### Value Converters
-
-```csharp
-// Store enum as string
-builder.Property(o => o.Status)
-    .HasConversion<string>()
-    .HasMaxLength(50);
-
-// Strongly-typed IDs
-public readonly record struct OrderId(Guid Value);
-
-builder.Property(o => o.Id)
-    .HasConversion(id => id.Value, value => new OrderId(value));
-```
-
-### Migrations Workflow
-
-```bash
-# Create a migration
-dotnet ef migrations add AddOrderIndex --project src/MyApp.Infrastructure --startup-project src/MyApp.Api
-
-# Review the generated migration — ALWAYS review before applying
-# Check for data loss, index strategy, constraint names
-
-# Apply to development database
-dotnet ef database update --project src/MyApp.Infrastructure --startup-project src/MyApp.Api
-
-# Generate SQL script for production
-dotnet ef migrations script --idempotent --output migrations.sql
-```
-
-### Global Query Filters
-
-```csharp
-// Soft delete filter
-builder.HasQueryFilter(o => !o.IsDeleted);
-
-// Multi-tenant filter
-builder.HasQueryFilter(o => o.TenantId == _tenantProvider.TenantId);
-
-// Bypass when needed
-var allOrders = await db.Orders.IgnoreQueryFilters().ToListAsync(ct);
-```
-
-## Anti-patterns
-
-### Don't Wrap DbContext in a Repository
-
-```csharp
-// BAD — unnecessary abstraction that limits EF Core's power
-public interface IOrderRepository
-{
-    Task<Order?> GetByIdAsync(Guid id);
-    Task AddAsync(Order order);
-    Task SaveChangesAsync();
-}
-
-// GOOD — use DbContext directly in handlers
-public class Handler(AppDbContext db)
-{
-    public async Task<Order?> Handle(GetOrder.Query query, CancellationToken ct)
-    {
-        return await db.Orders.FindAsync([query.Id], ct);
-    }
-}
-```
-
-### Don't Use Lazy Loading
-
-```csharp
-// BAD — lazy loading causes N+1 queries and hides data access
-builder.Services.AddDbContext<AppDbContext>(options =>
-    options.UseLazyLoadingProxies()); // DON'T
-
-// GOOD — explicit loading with Include or projection
-var orders = await db.Orders
-    .Include(o => o.Items)
-    .Where(o => o.CustomerId == customerId)
+List<GetBookingDto> bookings = await db.Bookings
+    .AsNoTracking()
+    .Where(b => b.PatientId == patientId && b.DeletedAtUtc == null)
+    .OrderByDescending(b => b.AppointmentStartUtc)
+    .ProjectToGetBookingDto()              // explicit Select in BookingMapper
     .ToListAsync(ct);
 ```
 
-### Don't Use .ToListAsync() Then Filter in Memory
+- Scope by the caller in the query (`PatientId == current patient`), so another patient's row is
+  simply absent and the endpoint returns 404.
+- Two sibling collections in one `Include` chain multiply rows; use `AsSplitQuery()`. EF Core 11
+  prunes unneeded to-one joins in split queries for you.
+- Lazy loading stays off.
+- EF Core 11 adds `MaxByAsync`/`MinByAsync` and SQL Server full-text (`FreeTextTable`,
+  `ContainsTable`) and vector search (experimental, `EF9105`). None are used here yet.
+
+## Writes, transactions, and the outbox
 
 ```csharp
-// BAD — loads ALL orders, filters in C#
-var orders = await db.Orders.ToListAsync(ct);
-var pending = orders.Where(o => o.Status == OrderStatus.Pending);
-
-// GOOD — filter in the database
-var pending = await db.Orders
-    .Where(o => o.Status == OrderStatus.Pending)
-    .ToListAsync(ct);
+await using IDbContextTransaction tx = await db.Database.BeginTransactionAsync(ct);
+await db.SaveChangesAsync(ct);                 // business rows
+db.EmailOutboxMessages.Add(outboxMessage);     // same transaction
+await db.SaveChangesAsync(ct);
+await tx.CommitAsync(ct);
 ```
 
-### Don't Forget to Await Async Methods
+- A business write and its `EmailOutboxMessage` commit together; the dispatcher publishes later.
+- `ExecuteUpdateAsync`/`ExecuteDeleteAsync` skip the change tracker; write any related rows
+  explicitly in the same transaction.
+- `RefreshToken.RowVersion` is a `[Timestamp]` concurrency token; handle
+  `DbUpdateConcurrencyException` as a conflict.
+- Collection navigations are get-only (`ICollection<T> X { get; } = []`); add to them, never
+  reassign.
 
-```csharp
-// BAD — missing await, returns before save completes
-public void Handle(CreateOrder.Command command)
-{
-    db.Orders.Add(order);
-    db.SaveChangesAsync(); // Fire-and-forget BUG
-}
+## Migrations (manual, never at startup)
 
-// GOOD
-public async Task Handle(CreateOrder.Command command, CancellationToken ct)
-{
-    db.Orders.Add(order);
-    await db.SaveChangesAsync(ct);
-}
+```sh
+dotnet tool restore                                   # pinned dotnet-ef 11.x
+dotnet ef migrations add <Name> --project PatientBooking.Api.Domain --startup-project PatientBooking.Api
+dotnet ef migrations has-pending-model-changes --project PatientBooking.Api.Domain --startup-project PatientBooking.Api
 ```
 
-## Decision Guide
+- Apply with the app's migrate mode (`dotnet run --project PatientBooking.Api -- --migrate`), which runs
+  `MigrateAsync` and exits. Never call `Database.Migrate()` during normal startup. Deployed
+  databases follow `docs/deployment.md`.
+- EF Core 11's `dotnet ef database update <Name> --add` creates and applies in one step. Do not use
+  it here: every migration must be read before it is applied.
+- Read every generated migration. Anything that drops a column, table, or data needs JP's
+  approval of the exact SQL first (`dotnet ef migrations script`).
+- Build after adding a migration; generated code still compiles under warnings-as-errors.
+- EF Core 11 defaults `UseSqlServer` to compatibility level 160; check generated SQL if a
+  deployed server is older.
 
-| Scenario | Recommendation |
-|----------|---------------|
-| Standard CRUD | DbContext with projections |
-| Multiple sibling collection `Include`s | `AsSplitQuery()`, or `Select()` projection instead |
-| Bulk updates (100+ rows) | `ExecuteUpdateAsync` / `ExecuteDeleteAsync` |
-| Hot-path read query | Compiled query |
-| Complex reporting query | Raw SQL with `FromSqlInterpolated` or Dapper |
-| Audit trails | `SaveChangesInterceptor` |
-| Multi-tenancy | Global query filter |
-| Soft deletes | Global query filter + interceptor |
-| Strongly-typed IDs | Value converter |
-| Production migration | Idempotent SQL script, never auto-migrate |
+Hand schema design, query tuning, and migration review to the `ef-core-specialist` subagent.

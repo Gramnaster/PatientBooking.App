@@ -1,318 +1,99 @@
 ---
 name: minimal-api
 description: >
-  .NET 10 minimal APIs — the default for building HTTP endpoints. Covers MapGroup,
-  endpoint filters, TypedResults, OpenAPI metadata, parameter binding, and route
-  conventions.
-  Load this skill when creating API endpoints, configuring routing, setting up
-  OpenAPI documentation, or when the user mentions "endpoint", "MapGet", "MapPost",
-  "MapGroup", "TypedResults", "route", "minimal API", "OpenAPI", "swagger",
-  "rate limiting", or "output caching".
+  HTTP endpoints for this repo: today's thin MVC controllers over BaseApiController
+  and Result<T>, and the Phase 5 target of one IEndpoint per feature with
+  TypedResults, endpoint filters, ProblemDetails, OpenAPI 3.2, and explicit
+  authorization. Use when adding, changing, reviewing, or migrating a route.
 ---
 
-# Minimal APIs (.NET 10)
+# Endpoints (MVC today, Minimal APIs at Phase 5)
 
-## Core Principles
+Endpoints stay thin: bind HTTP, call one Application service method, and translate its
+`Result`/`Result<T>`. Business rules (double booking, cancellation windows, opening hours) live
+in the service or entity, never in the endpoint.
 
-1. **Minimal APIs are the default** — Use controllers only when migrating legacy code. Minimal APIs are lighter, faster, and compose well with any architecture style.
-2. **Group endpoints with `MapGroup`** — Never scatter individual `MapGet`/`MapPost` calls in `Program.cs`. Group related endpoints together.
-3. **Use `TypedResults` for OpenAPI** — `TypedResults.Ok(value)` gives you compile-time type safety AND correct OpenAPI documentation. `Results.Ok(value)` does not.
-4. **Metadata over comments** — Use `.WithName()`, `.WithTags()`, `.WithSummary()` to document endpoints. The metadata feeds into OpenAPI specs.
+## Current state: MVC controllers
 
-## Patterns
-
-### Endpoint Group Auto-Discovery (Required Pattern)
-
-Every endpoint group lives in its own file and implements `IEndpointGroup`. A single `app.MapEndpoints()` call in `Program.cs` discovers and registers all groups automatically. **Program.cs never changes when you add new endpoint groups.**
+| Piece | Location |
+|---|---|
+| Controllers | `PatientBooking.Api/Controllers/<Resource>Controller.cs` |
+| Result to ProblemDetails mapping | `BaseApiController.ToActionResult` / `MapErrorsToResponse` |
+| Boundary validation | `PatientBooking.Api/Filters/ValidationFilter.cs` (FluentValidation, global MVC filter) |
+| Unexpected exceptions | `PatientBooking.Api/Handlers/GlobalExceptionHandler.cs` |
+| Services and DTOs | `PatientBooking.Api.Application/Services/`, `DTOs/<Area>/`, `Validators/` |
 
 ```csharp
-// Extensions/IEndpointGroup.cs
-public interface IEndpointGroup
+[Route("api/[controller]")]
+[ApiController]
+[Authorize(Roles = "Patient")]
+public class BookingController(IBookingService bookingService) : BaseApiController
 {
-    void Map(IEndpointRouteBuilder app);
+    [HttpGet("{id:int}")]
+    public async Task<ActionResult<GetBookingDto>> GetBookingAsync(int id, CancellationToken ct) =>
+        ToActionResult(await bookingService.GetByIdAsync(id, ct));
 }
 ```
 
+- Every controller or action carries `[Authorize]` (roles: `Admin`, `Employee`, `Patient`) or
+  `[AllowAnonymous]`. Confirm with `get_endpoint_map`: 0 `unmarked` rows (39 routes at Phase 1).
+- Route constraints (`{id:int}`) reject malformed IDs before the action runs.
+- Expected failures come back as `ResultError` codes (`NotFound`, `Conflict`, `Forbid`, ...),
+  which `MapErrorsToResponse` turns into RFC 9457 ProblemDetails. Do not catch exceptions here.
+- Writes that clients may retry take an `Idempotency-Key` header (see `BookingController`).
+- Until Phase 5, add routes as controller actions. Do not mix single Minimal API endpoints in.
+
+## Phase 5 target: one `IEndpoint` per feature
+
 ```csharp
-// Extensions/EndpointExtensions.cs
-public static class EndpointExtensions
+internal sealed class CancelBooking : IEndpoint
 {
-    public static WebApplication MapEndpoints(this WebApplication app)
-    {
-        var groups = typeof(Program).Assembly
-            .GetTypes()
-            .Where(t => t.IsAssignableTo(typeof(IEndpointGroup)) && !t.IsInterface && !t.IsAbstract)
-            .Select(Activator.CreateInstance)
-            .Cast<IEndpointGroup>();
+    public void MapEndpoint(IEndpointRouteBuilder app) =>
+        app.MapDelete("/api/Booking/{id:int}", HandleAsync)
+            .WithName("CancelBooking")
+            .WithTags("Booking")
+            .RequireAuthorization(policy => policy.RequireRole("Patient"));
 
-        foreach (var group in groups)
-            group.Map(app);
-
-        return app;
-    }
+    private static async Task<Results<NoContent, NotFound, Conflict>> HandleAsync(
+        int id, IBookingService bookings, CancellationToken ct) =>
+        await bookings.CancelBookingAsync(id, ct) switch
+        {
+            CancelOutcome.Cancelled => TypedResults.NoContent(),
+            CancelOutcome.NotFound => TypedResults.NotFound(),
+            CancelOutcome.InsideCutoff => TypedResults.Conflict(),
+        };
 }
 ```
 
-```csharp
-// Program.cs — this NEVER changes when adding endpoints
-var app = builder.Build();
-app.MapEndpoints();
-app.Run();
-```
+- `app.MapEndpoints()` discovers every `IEndpoint` in the assembly; `Program.cs` never lists routes.
+- Return `TypedResults` through `Results<...>` so OpenAPI learns each status without `.Produces`.
+- Phase 3 replaces string `ErrorCodes` with C# 15 `union`/`closed` outcomes; the switch above is
+  then exhaustive with no discard arm.
+- Keep route paths and casing byte-identical to the MVC routes (`/api/Booking/...`). A changed
+  path is a breaking change that needs JP's approval.
+- `.WithName(...)` on every route; names become OpenAPI operation IDs, so keep them stable.
 
-```csharp
-// Features/Orders/OrderEndpoints.cs — one file per endpoint group
-public sealed class OrderEndpoints : IEndpointGroup
-{
-    public void Map(IEndpointRouteBuilder app)
-    {
-        var group = app.MapGroup("/api/orders").WithTags("Orders");
+## Validation and filters (ASP.NET Core 11)
 
-        group.MapPost("/", CreateOrder)
-            .WithName("CreateOrder")
-            .WithSummary("Create a new order")
-            .Produces<OrderResponse>(StatusCodes.Status201Created)
-            .ProducesValidationProblem()
-            .RequireAuthorization();
+- FluentValidation stays the boundary validator. In Minimal APIs run it from an endpoint filter
+  and answer `TypedResults.ValidationProblem(errors)`.
+- Built-in `AddValidation()` also supports `AsyncValidationAttribute` and
+  `IAsyncValidatableObject`, with localized messages through `AddLocalization()`.
+- Endpoint filters now run even when parameter binding fails, so a filter can shape the 400.
+- `[ShortCircuit]` (or `.ShortCircuit()`) ends the pipeline right after routing; use it for
+  health probes only, never for authorized routes.
 
-        group.MapGet("/{id:guid}", GetOrder)
-            .WithName("GetOrder")
-            .Produces<OrderResponse>()
-            .ProducesProblem(StatusCodes.Status404NotFound);
+## OpenAPI and Scalar
 
-        group.MapGet("/", ListOrders)
-            .WithName("ListOrders")
-            .Produces<PagedList<OrderResponse>>();
-    }
+`Microsoft.AspNetCore.OpenApi` 11 emits OpenAPI 3.2 by default (opt back with
+`options.OpenApiVersion = OpenApiSpecVersion.OpenApi3_1`), marks `[Obsolete]` actions
+`deprecated: true`, and describes binary responses as `format: binary`. The Bearer scheme comes
+from `OpenApi/BearerSecuritySchemeTransformer.cs`. `MapOpenApi()` and `MapScalarApiReference()`
+are public in every environment by choice (solo project, doubles as docs).
 
-    private static async Task<Results<Created<OrderResponse>, ValidationProblem>> CreateOrder(
-        CreateOrderRequest request,
-        ISender sender,
-        CancellationToken ct)
-    {
-        var result = await sender.Send(new CreateOrder.Command(request.CustomerId, request.Items), ct);
-        return result.IsSuccess
-            ? TypedResults.Created($"/api/orders/{result.Value.Id}", result.Value)
-            : TypedResults.ValidationProblem(result.Errors);
-    }
+## Done for an endpoint
 
-    private static async Task<Results<Ok<OrderResponse>, NotFound>> GetOrder(
-        Guid id,
-        ISender sender,
-        CancellationToken ct)
-    {
-        var result = await sender.Send(new GetOrder.Query(id), ct);
-        return result.IsSuccess
-            ? TypedResults.Ok(result.Value)
-            : TypedResults.NotFound();
-    }
-
-    private static async Task<Ok<PagedList<OrderResponse>>> ListOrders(
-        [AsParameters] ListOrdersQuery query,
-        ISender sender,
-        CancellationToken ct)
-    {
-        var result = await sender.Send(query, ct);
-        return TypedResults.Ok(result);
-    }
-}
-```
-
-### TypedResults for Type-Safe Responses
-
-`TypedResults` provides compile-time guarantees and automatic OpenAPI schema generation.
-
-```csharp
-// GOOD — TypedResults with union return type
-private static async Task<Results<Ok<Product>, NotFound, ValidationProblem>> GetProduct(
-    Guid id,
-    AppDbContext db,
-    CancellationToken ct)
-{
-    var product = await db.Products.FindAsync([id], ct);
-    return product is not null
-        ? TypedResults.Ok(product)
-        : TypedResults.NotFound();
-}
-```
-
-### Parameter Binding
-
-.NET 10 minimal APIs bind parameters from route, query, header, body, and DI automatically.
-
-```csharp
-// Route parameters
-app.MapGet("/orders/{id:guid}", (Guid id) => ...);
-
-// Query parameters (nullable = optional)
-app.MapGet("/orders", (int page, int? pageSize, string? status) => ...);
-
-// Complex query parameters with [AsParameters]
-public record ListOrdersQuery(int Page = 1, int PageSize = 20, string? Status = null);
-app.MapGet("/orders", ([AsParameters] ListOrdersQuery query) => ...);
-
-// Header binding
-app.MapGet("/orders", ([FromHeader(Name = "X-Correlation-Id")] string? correlationId) => ...);
-
-// DI services are auto-resolved (no attribute needed)
-app.MapPost("/orders", (CreateOrderRequest request, ISender sender) => ...);
-```
-
-### Endpoint Filters
-
-Filters are the minimal API equivalent of action filters. Use them for cross-cutting concerns.
-
-```csharp
-// Validation filter
-public class ValidationFilter<TRequest>(IValidator<TRequest> validator) : IEndpointFilter
-{
-    public async ValueTask<object?> InvokeAsync(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
-    {
-        var request = context.Arguments.OfType<TRequest>().FirstOrDefault();
-        if (request is null)
-            return TypedResults.BadRequest("Request body is required.");
-
-        var validationResult = await validator.ValidateAsync(request);
-        if (!validationResult.IsValid)
-            return TypedResults.ValidationProblem(validationResult.ToDictionary());
-
-        return await next(context);
-    }
-}
-
-// Apply to an endpoint
-group.MapPost("/", CreateOrder)
-    .AddEndpointFilter<ValidationFilter<CreateOrderRequest>>();
-
-// Apply to a group (affects all endpoints in the group)
-group.AddEndpointFilter<LoggingFilter>();
-```
-
-### OpenAPI / Swagger Configuration
-
-.NET 10 has built-in OpenAPI support. Use it instead of Swashbuckle.
-
-```csharp
-// Program.cs — service registration only, no endpoint wiring
-builder.Services.AddOpenApi();
-
-var app = builder.Build();
-
-if (app.Environment.IsDevelopment())
-{
-    app.MapOpenApi();
-}
-app.MapEndpoints(); // auto-discovers all IEndpointGroup implementations
-
-// Endpoint metadata enriches the OpenAPI spec
-group.MapPost("/", CreateOrder)
-    .WithName("CreateOrder")
-    .WithSummary("Create a new order")
-    .WithDescription("Creates a new order for the specified customer with the given line items.")
-    .Produces<OrderResponse>(StatusCodes.Status201Created)
-    .ProducesValidationProblem()
-    .ProducesProblem(StatusCodes.Status500InternalServerError);
-```
-
-### Rate Limiting
-
-```csharp
-builder.Services.AddRateLimiter(options =>
-{
-    options.AddFixedWindowLimiter("api", opt =>
-    {
-        opt.PermitLimit = 100;
-        opt.Window = TimeSpan.FromMinutes(1);
-    });
-});
-
-// Apply inside an IEndpointGroup.Map method
-var group = app.MapGroup("/api/orders")
-    .WithTags("Orders")
-    .RequireRateLimiting("api");
-```
-
-### Output Caching
-
-```csharp
-builder.Services.AddOutputCache(options =>
-{
-    options.AddBasePolicy(builder => builder.Expire(TimeSpan.FromMinutes(5)));
-    options.AddPolicy("ByIdCache", builder => builder
-        .Expire(TimeSpan.FromMinutes(10))
-        .SetVaryByRouteValue("id"));
-});
-
-group.MapGet("/{id:guid}", GetOrder)
-    .CacheOutput("ByIdCache");
-```
-
-## Anti-patterns
-
-### Don't Put Endpoints in Program.cs
-
-```csharp
-// BAD — endpoints scattered in Program.cs
-app.MapGet("/orders", async (AppDbContext db) => await db.Orders.ToListAsync());
-app.MapGet("/orders/{id}", async (Guid id, AppDbContext db) => await db.Orders.FindAsync(id));
-app.MapPost("/orders", async (Order order, AppDbContext db) => { /* ... */ });
-app.MapGet("/products", async (AppDbContext db) => await db.Products.ToListAsync());
-
-// ALSO BAD — manual MapGroup calls in Program.cs (grows with every feature)
-app.MapGroup("/api/orders").WithTags("Orders").MapOrderEndpoints();
-app.MapGroup("/api/products").WithTags("Products").MapProductEndpoints();
-app.MapGroup("/api/customers").WithTags("Customers").MapCustomerEndpoints();
-// Program.cs grows every time you add a feature...
-
-// GOOD — auto-discovered, Program.cs never changes
-app.MapEndpoints(); // discovers all IEndpointGroup implementations
-```
-
-### Don't Use Untyped Results
-
-```csharp
-// BAD — Results.Ok doesn't contribute to OpenAPI schema
-private static async Task<IResult> GetOrder(Guid id, AppDbContext db)
-{
-    var order = await db.Orders.FindAsync(id);
-    return order is not null ? Results.Ok(order) : Results.NotFound();
-}
-
-// GOOD — TypedResults with explicit union type
-private static async Task<Results<Ok<Order>, NotFound>> GetOrder(Guid id, AppDbContext db)
-{
-    var order = await db.Orders.FindAsync(id);
-    return order is not null ? TypedResults.Ok(order) : TypedResults.NotFound();
-}
-```
-
-### Don't Return Domain Entities Directly
-
-```csharp
-// BAD — leaks internal structure, can't evolve independently
-app.MapGet("/orders/{id}", async (Guid id, AppDbContext db) =>
-    await db.Orders.Include(o => o.Items).FirstOrDefaultAsync(o => o.Id == id));
-
-// GOOD — map to a response DTO
-app.MapGet("/orders/{id}", async (Guid id, AppDbContext db) =>
-{
-    var order = await db.Orders
-        .Where(o => o.Id == id)
-        .Select(o => new OrderResponse(o.Id, o.Total, o.CreatedAt))
-        .FirstOrDefaultAsync();
-    return order is not null ? TypedResults.Ok(order) : TypedResults.NotFound();
-});
-```
-
-## Decision Guide
-
-| Scenario | Recommendation |
-|----------|---------------|
-| New HTTP API | `IEndpointGroup` per feature + `app.MapEndpoints()` auto-discovery |
-| Existing MVC project | Keep controllers, migrate incrementally |
-| OpenAPI documentation | Use `TypedResults` + `.WithName()` + `.WithSummary()` |
-| Request validation | Endpoint filter with FluentValidation |
-| Authentication/authorization | `.RequireAuthorization("PolicyName")` on group or endpoint |
-| Rate limiting | `AddRateLimiter` + `.RequireRateLimiting()` |
-| Response caching | `AddOutputCache` + `.CacheOutput()` |
-| Complex model binding | `[AsParameters]` with a record type |
+- `get_endpoint_map` shows the intended authorization on every new or moved route.
+- Integration tests cover 401, cross-patient 404, valid input, and invalid input
+  (`aspnet-testing` skill).
+- `dotnet build PatientBooking.App.slnx` stays at 0 warnings.

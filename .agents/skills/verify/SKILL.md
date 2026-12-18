@@ -1,197 +1,135 @@
 ---
 name: verify
 description: >
-  Run a comprehensive 7-phase verification pipeline for .NET projects: build,
-  analyzers, antipattern detection, tests, security, formatting, and diff
-  review. Each phase produces PASS/FAIL with actionable output and the pipeline
-  short-circuits on critical failures. Also the authority on verification
-  strategy: which phases to run for a given change, quality gates, and
-  fix-and-retry loops. Use when: "verify", "check everything", "is this ready",
-  "pre-PR check", "run all checks", "quality gate", "verification strategy",
-  "which checks should run", or after completing a feature or refactor.
+  Verification pipeline for this repository: build, diagnostics, antipatterns,
+  tests, security (endpoint auth posture, vulnerable packages, secrets), format,
+  and diff review, plus the extra checks each change type needs (smoke run,
+  pending-model check, vulnerability scan). Use before calling work done, before a commit or PR, or when asked to
+  verify, whether a change is ready, or which checks a change needs.
 ---
 
-# /verify -- 7-Phase Verification Pipeline
+# Verify
 
-## What
+Seven phases, each ending PASS, WARN, FAIL, or SKIP with evidence. A table of statuses is the
+result. Phases 1 and 4 short-circuit: nothing after them means anything on code that does not
+build or pass its tests. Run commands from the repo root with
+`$env:DOTNET_CLI_TELEMETRY_OPTOUT='1'` in PowerShell.
 
-Runs a sequential, 7-phase verification pipeline that catches issues at every level --
-from compiler errors to subtle antipatterns to formatting drift. Each phase produces
-an explicit PASS, WARN, or FAIL with details. "It looks fine" is not a verification
-result; a table of statuses is. Critical failures (Phase 1 build, Phase 4 tests)
-short-circuit the pipeline because later phases cannot produce meaningful results
-on broken code.
+## Pick the phases
 
-The pipeline answers one question: **"Is this code ready for review?"**
+Default to all seven. Narrow only for these cases:
 
-| Phase | Tool | What It Catches | Critical |
-|-------|------|-----------------|----------|
-| 1. Build | `dotnet build` | Compilation errors, missing references | Yes |
-| 2. Diagnostics | `get_diagnostics` (MCP) | New analyzer warnings, nullability issues | FAIL on new errors |
-| 3. Antipatterns | `detect_antipatterns` (MCP) | async void, sync-over-async, `DateTime.Now`, more | No |
-| 4. Tests | `dotnet test` | Failing tests, regressions | Yes |
-| 5. Security | `dotnet list package --vulnerable` + scan | Secrets, SQL injection, missing auth, vulnerable packages | FAIL on critical/high |
-| 6. Format | `dotnet format --verify-no-changes` | Style drift, formatting inconsistencies | No |
-| 7. Diff Review | `git diff` analysis | Accidental changes, debug leftovers, TODOs | No |
+| Change | Phases |
+|---|---|
+| Feature, endpoint, auth, or pre-PR | All 7 |
+| Bug fix | 1, 2, 4, 7, with a test that went red before the fix |
+| Refactor | 1, 2, 3, 4, 7 |
+| Package change | 1, 4, 5, 7 |
+| Agent config or docs only | 7, plus confirming every referenced path exists |
 
-## When
+Then add the extra checks the change type needs:
 
-- After completing a feature, bug fix, or major refactor
-- Before creating a pull request -- non-negotiable, full pipeline
-- After merging upstream changes or updating dependencies
-- When the user says "verify", "check everything", "is this ready", "run all checks"
-- As the final step before marking a task complete
+- **Smoke run** for routes, `Program.cs`, middleware, filters, settings, or project files:
+  `dotnet run --project PatientBooking.Api`, confirm `GET http://localhost:5045/openapi/v1.json`
+  returns 200 and an `[Authorize]` route returns 401 without a token, then stop
+  `PatientBooking.Api.exe`.
+- **Model check** for entities, configurations, or `PatientBookingDbContext`:
+  `dotnet ef migrations has-pending-model-changes --project PatientBooking.Api.Domain --startup-project PatientBooking.Api`.
+- **Vulnerability scan** for packages (step 5).
+- **Container check** for `Dockerfile` or `docker-compose.yml`: `docker compose config`.
 
-### Which Phases to Run
+## Phase 1: Build (critical)
 
-Full pipeline is the default. For scoped changes, run a subset:
-
-| Scenario | Phases | Notes |
-|----------|--------|-------|
-| Feature complete / Pre-PR / new endpoint | All 7 | No shortcuts |
-| Bug fix | 1, 2, 4 | Add a test first if none covers it |
-| After refactor | 1, 2, 3, 4 | Correctness focus; add 5-7 if security-sensitive |
-| Dependency update | 1, 4, 5 | Build, tests, vulnerability scan |
-| Config or test-only change | 1, 4 | Build and test |
-| Formatting only | 6 | Format check is sufficient |
-
-When in doubt, run all 7. Extra phases cost minutes; a missed security issue costs
-days of incident response. Never cherry-pick phases because a change "looks safe".
-
-## How
-
-### Phase 1: Build (CRITICAL -- short-circuits)
-
-```bash
-dotnet build --no-restore --verbosity quiet
+```sh
+dotnet build PatientBooking.App.slnx
 ```
 
-- If the build fails, STOP. Report errors and fix before continuing -- nothing
-  downstream is meaningful on code that does not compile.
-- Capture the warning count even on PASS; new warnings are tracked in Phase 2.
-- Output: PASS (0 errors) or FAIL (with error list)
+PASS is 0 errors and 0 warnings (warnings are errors here). On FAIL, stop, report the errors,
+and hand them to `build-error-resolver` or the `build-fix` skill. If the copy step fails on a
+locked file, a smoke-run `PatientBooking.Api.exe` is still running: stop it and rebuild.
 
-### Phase 2: Diagnostics
+## Phase 2: Diagnostics
 
-Use the Roslyn MCP `get_diagnostics` tool, scoped to changed files/projects
-(full solution for cross-cutting changes). Compare against baseline -- flag only
-NEW warnings introduced by the current changes. Common findings: CS8600/CS8602
-(nullability), CS0219 (unused variable).
+`get_diagnostics` on the changed files or projects (the solution for cross-cutting changes).
+`dotnet format` reports some rules the build does not, so Phase 6 still runs. FAIL on any error,
+WARN on any new warning.
 
-Output: PASS (0 new) / WARN (new warnings) / FAIL (new errors). Treat new
-warnings as work -- today's CS8600 is next month's production NullReferenceException.
+## Phase 3: Antipatterns
 
-### Phase 3: Antipattern Detection
+`detect_antipatterns` on the changed files. It flags `async void`, sync-over-async,
+`new HttpClient()`, `DateTime.Now`, broad `catch (Exception)`, interpolated log messages,
+missing `CancellationToken`, and tracked read-only EF queries. Compare against
+`.claude/knowledge/common-antipatterns.md`. WARN on findings, FAIL on `async void` or blocking
+calls.
 
-Use the Roslyn MCP `detect_antipatterns` tool on changed files (full project for
-broad changes). Catches: `async void`, sync-over-async (`.Result`,
-`.GetAwaiter().GetResult()`), `new HttpClient()`, `DateTime.Now`/`UtcNow` instead
-of `TimeProvider`, broad `catch (Exception)`, string interpolation in logging,
-missing `CancellationToken`, EF read queries without `AsNoTracking`.
+## Phase 4: Tests (critical)
 
-Output: PASS (0 findings) / WARN (findings) / FAIL (critical antipatterns)
-
-### Phase 4: Tests (CRITICAL -- short-circuits)
-
-```bash
-dotnet test --no-build --verbosity quiet
+```sh
+dotnet test PatientBooking.App.slnx --no-build
 ```
 
-- Full suite, or scoped to affected test projects for large solutions.
-- Any failing test is a FAIL -- no exceptions. Stop and fix before later phases.
-- If no test project exists: SKIP with a recommendation to add tests.
+Any failure is FAIL: stop and fix the code. Pipe the output through
+`bash .claude/hooks/post-test-analyze.sh` for a summary. Tests that use Testcontainers need
+Docker running; if Docker is down, report those tests as not run, never as passed.
 
-Output: PASS (all green) or FAIL (failing test names + error messages)
+## Phase 5: Security
 
-### Phase 5: Security Scan
+1. **Auth posture:** `get_endpoint_map`. Every endpoint shows explicit authorization or
+   `AllowAnonymous`. Any `unmarked` endpoint is FAIL. New routes sit under `/api` and have
+   401, cross-user, and success tests (`.claude/rules/testing.md`).
+2. **Packages:** `dotnet list PatientBooking.App.slnx package --vulnerable --include-transitive`.
+   Every project must report no vulnerable packages.
+3. **Secrets:** the diff adds no connection string, token, password, or key to any tracked
+   file, `appsettings*.json` included.
+4. **Hosting invariants:** if `Program.cs`, `Filters/`, `Handlers/`, or auth code changed,
+   confirm `.claude/rules/security.md` and `.claude/rules/error-handling.md` still hold
+   (explicit auth on every route, ProblemDetails, manual `--migrate` only).
+5. For sign-in, uploads, sync, SignalR, or exports, hand the change to `security-auditor`,
+   which works from `.claude/knowledge/security-vulnerability-review-catalog.md`.
 
-```bash
-dotnet list package --vulnerable --include-transitive
+FAIL on a vulnerable package, a committed secret, or an unmarked endpoint. WARN on the rest.
+
+## Phase 6: Format
+
+```sh
+dotnet format PatientBooking.App.slnx --verify-no-changes
 ```
 
-Then review changed files for: hardcoded secrets/connection strings/API keys,
-SQL injection (raw SQL without parameterization), missing `[Authorize]` on
-endpoints that need it, permissive CORS, missing input validation, disabled
-HTTPS or certificate validation.
+Exit 0 is PASS. Otherwise run `dotnet format PatientBooking.App.slnx`, keep its output,
+and re-run Phases 1 and 4.
 
-Output: PASS / WARN (medium/low findings) / FAIL (critical/high vulnerabilities)
+## Phase 7: Diff review
 
-### Phase 6: Format Check
+`git status --short` and `git diff --stat`, then read the diff for:
 
-```bash
-dotnet format --verify-no-changes --verbosity quiet
-```
+- Files outside the task's scope (`.vs/`, `bin/`, `obj/`, `TestResults/`, `.env*`, `secrets/`).
+- Debug leftovers (`Console.WriteLine`, commented-out code) and new TODO markers.
+- Line endings and encoding: LF, UTF-8 without BOM (`git diff --check` is clean).
+- A `.claude/knowledge/decisions/` entry (from `template.md`) when the change makes an
+  architecture or package choice.
 
-Reports drift without auto-fixing. To resolve, run `dotnet format` and include
-the changes in the commit. If no `.editorconfig` exists, note it as a recommendation.
+## Fix and retry
 
-Output: PASS / WARN (with file list)
+Name the failing phase and error, make the smallest fix, re-run from Phase 1 if code changed
+(otherwise from the failed phase), and repeat until every phase passes or a question needs JP.
+After three failed attempts at one problem, stop and report.
 
-### Phase 7: Diff Review
-
-Analyze `git diff --stat` and `git diff` (staged + unstaged) for:
-- Accidental or unrelated file changes (`.vs/`, `bin/`, `obj/`, `.env`, secrets)
-- Debug leftovers (`Console.WriteLine`, `#if DEBUG` in production paths)
-- Unresolved TODO/HACK/FIXME markers
-- Scope mismatch -- changes must match the task/PR description
-
-Output: PASS (clean, matches intent) / WARN (with findings)
-
-### Fix-and-Retry Loop
-
-A single pass rarely produces all-green. The loop is the point:
-
-1. **IDENTIFY** -- which phase failed, and the specific error
-2. **FIX** -- make the minimal change that resolves it
-3. **RE-RUN** -- from Phase 1 if the fix changed code; otherwise from the failed phase
-4. **REPEAT** -- until all phases pass, or an issue needs user input
-
-### Final Summary
+## Report
 
 ```
-## Verification Results
-
-| Phase | Result | Details |
-|-------|--------|---------|
-| 1. Build | PASS | 0 errors, 0 warnings |
-| 2. Diagnostics | PASS | 0 new diagnostics |
-| 3. Antipatterns | WARN | 1 missing CancellationToken |
-| 4. Tests | PASS | 47 passed, 0 failed |
-| 5. Security | PASS | No findings |
-| 6. Format | PASS | Clean |
-| 7. Diff Review | WARN | 1 TODO marker found |
-
-**Verdict: READY FOR REVIEW** (with 2 non-blocking warnings)
-```
-
-Verdicts: **READY FOR REVIEW** (all PASS, or only non-blocking WARNs) or
-**NEEDS FIXES** (any FAIL, with specific remediation steps). For pre-PR runs,
-include the verification report in the PR description.
-
-## Example
-
-```
-User: /verify
-
-Codex: Running 7-phase verification pipeline...
-
-Phase 1: Build ............ PASS (0 errors)
-Phase 2: Diagnostics ...... PASS (0 new warnings)
-Phase 3: Antipatterns ..... WARN
-  - src/Features/Orders/CreateOrder.cs:42 -- DateTime.Now usage, use TimeProvider
-Phase 4: Tests ............ PASS (23 passed, 0 failed, 0 skipped)
-Phase 5: Security ......... PASS
-Phase 6: Format ........... PASS
-Phase 7: Diff Review ...... PASS
+| Phase | Result | Evidence |
+|---|---|---|
+| 1. Build | PASS | 0 warnings, 0 errors |
+| 2. Diagnostics | PASS | 0 new |
+| 3. Antipatterns | WARN | BookingServices.cs:42 DateTime.UtcNow, use TimeProvider |
+| 4. Tests | PASS | 18 passed, 0 failed |
+| 5. Security | PASS | 0 unmarked endpoints, no vulnerable packages |
+| 6. Format | PASS | exit 0 |
+| 7. Diff | PASS | scope matches, LF, no BOM |
+| Extra | PASS | smoke run: OpenAPI 200, protected route 401 |
 
 Verdict: READY FOR REVIEW (1 non-blocking warning)
-
-Recommendation: Replace DateTime.Now with TimeProvider on line 42 before
-merging. Not blocking, but it will fail the antipattern check in CI.
 ```
 
-## Related
-
-- `/build-fix` -- Auto-fix build errors when Phase 1 fails
-- `/code-review` -- Multi-dimensional review once verification passes
-- `/health-check` -- Whole-project graded assessment (beyond this change set)
+Verdicts: **READY FOR REVIEW** (all PASS, or only WARN) or **NEEDS FIXES** (any FAIL, with the
+fix for each). Name every check you skipped and why.
