@@ -19,12 +19,9 @@
 	   what makes those resolve. -->
 	<ItemGroup>
 		<FrameworkReference Include="Microsoft.AspNetCore.App" />
-		<PackageReference Include="Dapper" />
 		<PackageReference Include="FluentValidation" />
 		<PackageReference Include="Google.Apis.Auth" />
 		<PackageReference Include="MailKit" />
-		<PackageReference Include="Microsoft.AspNetCore.JsonPatch" />
-		<PackageReference Include="Microsoft.Extensions.Caching.Hybrid" />
 		<PackageReference Include="MimeKit" />
 		<PackageReference Include="RabbitMQ.Client" />
 	</ItemGroup>

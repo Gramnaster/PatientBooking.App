@@ -22,11 +22,6 @@
   </PropertyGroup>
 
 	<ItemGroup>
-		<!-- Only actual usage: EntityFrameworkQueryableExtensions (CountAsync/ToListAsync) in
-			Models/Extensions/QueryableExtensions.cs. No provider package needed here — that's
-			Domain's job (UseSqlServer); this project just needs the async LINQ extensions. -->
-		<PackageReference Include="Microsoft.EntityFrameworkCore" />
-
 		<!-- All analyzers (SonarAnalyzer.CSharp, Roslynator, Meziantou, AsyncFixer,
 		     IDisposableAnalyzers, SharpSource, ErrorProne.NET) are applied globally via
 		     Directory.Build.props -->

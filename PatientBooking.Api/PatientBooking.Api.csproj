@@ -18,12 +18,8 @@
   </PropertyGroup>
 
 	<ItemGroup>
-		<PackageReference Include="Asp.Versioning.Mvc" />
-		<PackageReference Include="Asp.Versioning.Mvc.ApiExplorer" />
-		<PackageReference Include="AspNetCore.HealthChecks.UI.Client" />
 		<PackageReference Include="FluentValidation.DependencyInjectionExtensions" />
 		<PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" />
-		<PackageReference Include="Microsoft.AspNetCore.Mvc.NewtonsoftJson" />
 
 		<PackageReference Include="Microsoft.AspNetCore.OpenApi" />
 		<!-- Leave the EFCore Design here in the main project -->
@@ -34,13 +30,6 @@
 		<PackageReference Include="Microsoft.Extensions.Diagnostics.HealthChecks.EntityFrameworkCore" />
 		<PackageReference Include="Microsoft.Extensions.Http.Resilience" />
 
-		<!-- Pinned past the transitive 2.0.0 that Microsoft.AspNetCore.OpenApi 10.0.9 pulls in — that
-		 version is in the affected range for GHSA-v5pm-xwqc-g5wc (stack-overflow DoS parsing
-		 circular schema refs), patched at 2.7.5+. Staying in the 2.x line (not jumping to 3.x,
-		 e.g. 3.7.0) matters: 3.x has a breaking API change (IOpenApiMediaType.Example etc. became
-		 read-only) that the source generator bundled in Microsoft.AspNetCore.OpenApi 10.0.9 isn't
-		 compiled against, which is what broke the build earlier. Version pinned in
-		 Directory.Packages.props — bump there, not here, if this ever changes. -->
 		<PackageReference Include="Microsoft.OpenApi" />
 		<PackageReference Include="OpenTelemetry.Exporter.OpenTelemetryProtocol" />
 		<PackageReference Include="OpenTelemetry.Extensions.Hosting" />
