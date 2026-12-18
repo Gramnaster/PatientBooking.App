@@ -13,12 +13,11 @@ are the reusable review contract; the rules below are mandatory baselines, not c
 
 ## Secrets Management
 
-- **Never hardcode secrets in source code.** Use `dotnet user-secrets` for local development, Azure Key Vault or environment variables for deployed environments. Hardcoded secrets end up in git history and are nearly impossible to fully remove.
+- **Never hardcode secrets in source code.** Use `dotnet user-secrets` in `PatientBooking.Api` locally and environment variables (Dokploy) when deployed. Hardcoded secrets end up in git history and are nearly impossible to fully remove. Never invent, print, or ask for a secret value; give JP the exact `dotnet user-secrets set` command.
 
 ```csharp
 // DO
-builder.Configuration.AddAzureKeyVault(vaultUri, credential);
-var conn = builder.Configuration.GetConnectionString("Default");
+var conn = builder.Configuration.GetConnectionString("PatientBookingDbConnectionString");
 
 // DON'T
 var conn = "Server=prod;Password=hunter2";
@@ -65,7 +64,7 @@ app.UseHsts();
 app.UseHttpsRedirection();
 ```
 
-- **Use Data Protection API for encrypting user data at rest.** Never roll your own encryption. The Data Protection API handles key rotation and algorithm selection correctly.
+- **Use Data Protection API for encrypting user data at rest.** Never roll your own encryption. Personal columns go through `PersonalDataProtector` and equality lookups through the HMAC `LookupProtector`. The Data Protection key ring (application name `PatientBooking.Api`) must persist in every deployed environment: losing it makes encrypted PII unreadable.
 - **CORS: explicit origins only, never wildcard in production.** `AllowAnyOrigin()` in production exposes your API to every domain on the internet.
 
 ```csharp
@@ -78,6 +77,12 @@ builder.Services.AddCors(o => o.AddPolicy("Web", p =>
 // DON'T
 builder.Services.AddCors(o => o.AddDefaultPolicy(p => p.AllowAnyOrigin()));
 ```
+
+## Endpoint posture
+
+- **Role checks are table-derived.** `Admin`, `Employee`, and `Patient` come from profile tables, issued as JWT role claims, and enforced with `[Authorize(Roles = ...)]`. `get_endpoint_map` must report 0 unmarked routes.
+- **Hide other users' resources.** Scope queries by the caller and answer 404, not 403, for another patient's booking.
+- **Keep the global rate limiter.** Tighten per route; never loosen the global fixed window to make a test pass.
 
 ## Logging
 

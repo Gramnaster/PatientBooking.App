@@ -18,6 +18,8 @@ description: >
 - **DO** define typed error codes in your Result type: `NotFound`, `Validation`, `Conflict`, `Unauthorized`.
   Rationale: Typed errors enable consistent mapping to HTTP status codes and structured logging.
 
+**In this repo:** `Result`/`Result<T>` and `ResultError` live in `PatientBooking.Api.Common/Results/`; `ErrorCodes` names (`NotFound`, `BadRequest`, `Validation`, `Conflict`, `Forbid`, `Unauthorized`, `Unprocessable`) map to status codes in `BaseApiController.MapErrorsToResponse`. Phase 3 replaces string codes with C# 15 `union`/`closed` outcomes that the compiler checks for exhaustiveness.
+
 ## ProblemDetails for HTTP Responses
 
 - **DO** return ProblemDetails (RFC 9457) for all HTTP error responses.
@@ -28,7 +30,7 @@ description: >
 
 ## Exception Handling Boundaries
 
-- **DO** verify `app.UseExceptionHandler()` + `IExceptionHandler` (or inline handler) exists in Program.cs for EVERY web project. If missing, scaffold it immediately.
+- **DO** verify `app.UseExceptionHandler()` + `IExceptionHandler` exists in Program.cs for EVERY web project (here: `Handlers/GlobalExceptionHandler.cs` with `AddProblemDetails()`). If missing, scaffold it immediately.
   Rationale: Without a global handler, unhandled exceptions leak stack traces in production.
 
 - **DON'T** catch bare `Exception` unless at the application boundary (middleware/top-level handler).

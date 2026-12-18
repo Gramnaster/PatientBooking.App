@@ -1,85 +1,30 @@
----
-alwaysApply: true
-description: >
-  Enforces dependency direction, feature organization, and module boundary
-  rules for .NET solution architecture.
----
-
 # Architecture Rules
 
-## Ask First, Recommend Second
+`AGENTS.md` (Architecture) is the source of truth for this project's layout and phase plan. These
+rules apply it; where a generic kit default differs, this file and `AGENTS.md` win.
 
-- **Never assume an architecture — use the architecture-advisor skill.** Every project has different constraints. Ask about team size, domain complexity, and deployment model before recommending Clean Architecture, VSA, DDD, or Modular Monolith.
+## Presentation
 
-## Data Access
+- **Today: MVC controllers.** `[ApiController]` + attribute routing under `PatientBooking.Api/Controllers/`, each action one service call translated by `BaseApiController.ToActionResult`. Add routes as controller actions until Phase 5.
+- **Phase 5 target: Minimal APIs.** One `IEndpoint` per feature in its own file, discovered by `app.MapEndpoints()`, returning `TypedResults`. `Program.cs` never lists routes inline or calls per-feature `Map*Endpoints()` methods.
+- **No partial migration.** Do not add single Minimal API endpoints beside the controllers before Phase 5; mixed styles make the cutover harder to verify.
+- **Route stability.** Paths and casing (`/api/Booking/...`) stay byte-identical through the cutover; a changed path needs JP's approval.
 
-- **No repository pattern over EF Core.** `DbContext` is already a Unit of Work + Repository. Wrapping it adds indirection with no value and prevents access to EF Core features like change tracking, batching, and compiled queries.
+## Layers and dependencies
 
-```csharp
-// DO — inject DbContext directly
-public sealed class OrderService(AppDbContext db)
-{
-    public Task<Order?> GetAsync(Guid id, CancellationToken ct) =>
-        db.Orders.FindAsync([id], ct).AsTask();
-}
+- **Dependency direction is inward.** Domain depends on nothing it does not own. Application depends on Domain. Infrastructure depends on Application and Domain. Presentation composes everything.
+- **Current drift (fixed in Phase 2, not before):** `Api.Domain` holds the DbContext, SQL Server, Identity stores, and migrations; `Api.Application` holds RabbitMQ, MailKit, and Google clients. The fix is extracting `PatientBooking.Api.Infrastructure`, not renaming in place.
+- **Boundaries are enforced by project references.** If two layers must not couple, they have no reference. Run `get_project_graph` before adding a project or reference.
+- **Vertical slices (Phase 4).** Application code moves from god-services (`UsersService`, `BookingServices`) into `Features/<Feature>/` folders. Until then, add code to the existing service for its area.
 
-// DON'T — generic repository wrapping EF
-public interface IRepository<T> { Task<T?> GetByIdAsync(Guid id); }
-```
+## Data access
 
-## Endpoint Organization
+- **No repository pattern over EF Core.** Inject `PatientBookingDbContext` directly; it is already the unit of work and repository, and a wrapper hides change tracking, batching, and compiled queries.
 
-- **Every endpoint group gets its own file implementing `IEndpointGroup`.** Never define endpoints inline in `Program.cs`. Each feature/resource gets a dedicated `*Endpoints.cs` file.
-- **Use `app.MapEndpoints()` for auto-discovery.** Program.cs calls `app.MapEndpoints()` once. This scans the assembly for all `IEndpointGroup` implementations and registers them. Program.cs never changes when adding new endpoints.
-- **Never add `MapGroup` or `Map*Endpoints()` calls to Program.cs.** Both inline endpoints and manual extension-method wiring in Program.cs are anti-patterns. The `IEndpointGroup` interface + auto-discovery is the only accepted pattern.
+## Shared kernel
 
-```csharp
-// DO — auto-discovered endpoint group in its own file
-public sealed class OrderEndpoints : IEndpointGroup
-{
-    public void Map(IEndpointRouteBuilder app)
-    {
-        var group = app.MapGroup("/api/orders").WithTags("Orders");
-        group.MapGet("/", ListOrders);
-        group.MapPost("/", CreateOrder);
-    }
-}
+- **`PatientBooking.Api.Common` holds contracts only:** config models, enums, `Result` types. Business logic belongs in Domain or Application. Phase 3 replaces string `ErrorCodes` with C# 15 `union`/`closed` outcomes.
 
-// DON'T — manual wiring in Program.cs
-app.MapGroup("/api/orders").MapOrderEndpoints();
-app.MapGroup("/api/products").MapProductEndpoints();
-```
+## Choosing or changing architecture
 
-## Project Organization
-
-- **Feature folders over layer folders.** Vertical slices keep related code together, reducing the number of files you touch per feature.
-
-```
-# DO                          # DON'T
-Features/                     Controllers/
-  Orders/                       OrdersController.cs
-    CreateOrder.cs              ProductsController.cs
-    OrderEndpoints.cs           GetOrder.cs
-  Products/                   Services/
-    CreateProduct.cs            OrderService.cs
-    ProductEndpoints.cs         ProductService.cs
-```
-
-- **Dependency direction is inward.** Domain depends on nothing. Application depends on Domain. Infrastructure depends on Application. Presentation depends on Application. Never reverse these arrows.
-- **Module boundaries enforced through project references.** If two modules should not couple, they must not have a project reference. Use integration events or a shared contracts project for cross-module communication.
-
-## Shared Kernel
-
-- **Shared kernel contains only contracts, never business logic.** Shared projects hold interfaces, DTOs, and integration event definitions. Domain logic belongs in the owning module. Leaking logic into shared projects creates hidden coupling.
-
-```csharp
-// DO — shared kernel has contracts
-public interface IOrderPlaced
-{
-    Guid OrderId { get; }
-    DateTimeOffset OccurredAt { get; }
-}
-
-// DON'T — shared kernel has domain logic
-public static class PricingCalculator { /* business rules */ }
-```
+- Use the `architecture-advisor` skill and the `dotnet-architect` subagent for structural decisions, and record the decision in `.claude/knowledge/decisions/`.

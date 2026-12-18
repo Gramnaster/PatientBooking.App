@@ -25,12 +25,12 @@ description: >
 
 ## Post-Test Analysis
 
-- **DO** pipe test output through `hooks/post-test-analyze.sh` when running test workflows (`dotnet test 2>&1 | bash hooks/post-test-analyze.sh`), and act on its summary.
+- **DO** pipe test output through `.claude/hooks/post-test-analyze.sh` when running test workflows (`dotnet test 2>&1 | bash .claude/hooks/post-test-analyze.sh`), and act on its summary.
   Rationale: The structured summary surfaces failures and next steps that raw test output buries.
 
 ## Hook Infrastructure
 
-- **DON'T** interfere with hook configuration. Claude Code hooks (pre-bash-guard, post-edit-format, post-scaffold-restore) run automatically via `hooks/hooks.json`; pre-commit scripts run via git. See `hooks/README.md` for the full map.
+- **DON'T** interfere with hook configuration. Claude Code hooks (pre-bash-guard, post-edit-format, post-scaffold-restore, stop-format) run automatically via `.claude/settings.json` (plugin copy in `.claude/hooks/hooks.json`); pre-commit scripts run via git. See `.claude/hooks/README.md` for the full map.
   Rationale: Hooks are configured intentionally. Ad-hoc changes break the automated workflow.
 
 - **DO** wait for post-scaffold-restore to complete after `.csproj` changes before building.

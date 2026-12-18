@@ -1,67 +1,27 @@
 ---
 alwaysApply: true
 description: >
-  Enforces testing strategy, patterns, and naming conventions for .NET
-  projects using xUnit v3, WebApplicationFactory, and Testcontainers.
+  Test conventions: xUnit v3 on Microsoft.Testing.Platform, WebApplicationFactory
+  hosting, Testcontainers SQL Server/RabbitMQ/smtp4dev, fixtures, naming, and structure.
 ---
 
-# Testing Rules
+# Testing
 
-## Strategy
+## Stack
 
-- **Integration tests first.** Use `WebApplicationFactory` + Testcontainers to test real HTTP pipelines against real databases. Integration tests catch the bugs that unit tests miss — serialization, middleware, DI wiring, and query behavior.
-- **No in-memory database for testing.** `UseInMemoryDatabase` has different behavior from real providers (no constraints, no transactions, no SQL translation). Use Testcontainers to spin up the real database engine.
+- `xunit.v3` on Microsoft.Testing.Platform (`global.json` selects the runner for `dotnet test`). Assert with plain `Assert.*`; FluentAssertions 8+ is commercial and stays out.
+- Pass `TestContext.Current.CancellationToken` to every async call.
+- Async setup and teardown implement xUnit v3 `IAsyncLifetime` with `ValueTask InitializeAsync()` and `ValueTask DisposeAsync()`.
+- Host the API with `WebApplicationFactory<Program>` the way `BookingEndpointTestFixture` does: override `ConfigureWebHost`, set the environment and settings, swap services in `ConfigureTestServices`.
+- Database tests run real SQL Server through `Testcontainers.MsSql` with migrations applied; messaging tests add `Testcontainers.RabbitMq` and smtp4dev. `UseInMemoryDatabase` and SQLite stand-ins hide constraints, filtered indexes, and query translation, so they never substitute.
+- Share containers with `ICollectionFixture<T>` (`BookingEndpointCollection`, `MessagingCollection`, `EmailCollection`). Give each test its own data instead of restarting a container. Tests run sequentially (`xunit.runner.json`) because fixtures mutate shared infrastructure.
+- Without Docker, run `dotnet test PatientBooking.App.slnx --list-tests` and report that the suite did not execute.
 
-```csharp
-// DO — real PostgreSQL via Testcontainers
-public sealed class DatabaseFixture : IAsyncLifetime
-{
-    private readonly PostgreSqlContainer _container = new PostgreSqlBuilder().Build();
-    public string ConnectionString => _container.GetConnectionString();
-    public Task InitializeAsync() => _container.StartAsync();
-    public Task DisposeAsync() => _container.DisposeAsync().AsTask();
-}
+## Shape
 
-// DON'T
-options.UseInMemoryDatabase("TestDb");
-```
-
-## Test Structure
-
-- **AAA pattern with clear separation.** Arrange, Act, Assert — separated by blank lines. Each section should be immediately identifiable.
-
-```csharp
-[Fact]
-public async Task CreateOrder_ValidRequest_ReturnsCreated()
-{
-    // Arrange
-    var client = _factory.CreateClient();
-    var request = new CreateOrderRequest("SKU-1", Quantity: 2);
-
-    // Act
-    var response = await client.PostAsJsonAsync("/orders", request);
-
-    // Assert
-    response.StatusCode.Should().Be(HttpStatusCode.Created);
-}
-```
-
-- **One assertion concept per test.** You may assert multiple properties of the same result, but do not test two separate behaviors in one test. Separate behaviors need separate tests so failures are specific.
-
-## Naming
-
-- **Test naming: `MethodName_Scenario_ExpectedResult`.** Clear, searchable, and self-documenting. The test name is the specification.
-
-```
-GetOrderAsync_OrderDoesNotExist_ReturnsNull
-CreateOrder_DuplicateSku_ThrowsConflictException
-```
-
-## Fixtures and Mocking
-
-- **Shared fixtures for expensive setup.** Database containers, HTTP servers, and message brokers should be shared across tests using `IClassFixture<T>` or `ICollectionFixture<T>`. Starting a container per test is wasteful.
-- **No mocking frameworks for things you own.** If you control the code, use a real or test implementation. Mocking your own interfaces couples tests to implementation details and makes refactoring painful. Reserve mocks for third-party boundaries you cannot control.
-
-## Behavior Over Implementation
-
-- **Test behavior, not implementation details.** Assert on the observable outcome (HTTP response, database state, published event), not on which internal methods were called. Tests coupled to internals break on every refactor.
+- Name tests `MethodName_Scenario_ExpectedResult` (`CancelBookingAsync_InsideCutoffWindow_ReturnsConflict`). The test project suppresses CA1707 for these underscores.
+- Arrange, Act, Assert, separated by blank lines. One behavior per test. Several asserts on one result are fine.
+- Assert observable behavior: status code, body, stored rows, delivered mail, queue state.
+- Use the real implementation of any type this repository owns. No mocking framework. Fakes stand in only at outside boundaries (Google token validation, the clock, SMTP).
+- Each new route gets at least: no token gives 401, another patient's resource gives 404, valid input gives 200, 201, or 204, invalid input gives 400 with `ProblemDetails`.
+- The 24 Phase 1 tests are the regression floor; never weaken an assertion to get a change through.

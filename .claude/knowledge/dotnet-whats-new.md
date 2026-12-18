@@ -1,100 +1,112 @@
-# What's New in .NET 10 and C# 14
+# What's new: .NET 11, C# 15, ASP.NET Core 11, EF Core 11
 
-> Last updated: February 2026 — .NET 10 release
+Checked 2026-12-18 against Microsoft Learn: "What's new in C# 15", ".NET 11 overview / runtime /
+libraries / SDK", "What's new in ASP.NET Core 11" (`/aspnet/core/release-notes/aspnetcore-11`),
+and "What's new in EF Core 11". This repo targets `net11.0`, `LangVersion` 15.0, SDK 11.0.1xx.
+Items marked **(verify)** come from the ASP.NET Core page, which was only partly read verbatim;
+confirm the exact API on the page or in IntelliSense before first use. Nothing here is used in
+the code yet unless it says so.
 
-## C# 14 Language Features
+## C# 15
 
-### Extension Members
-Extension methods evolve into full extension members — properties, static methods, and more.
+| Feature | Shape | Use here |
+|---|---|---|
+| Union types | `public union Pet(Cat, Dog, Bird);` implicit conversion from each case; `switch` over a union is exhaustiveness-checked | Phase 3: replace string `ErrorCodes` outcomes |
+| Closed classes | `public closed record class BookingOutcome;` implicitly abstract; cannot combine with `sealed`/`static`; `switch` over its derived types is exhaustiveness-checked | Phase 3 alternative when cases carry shared members |
+| Extension indexers | `extension(IEnumerable<int> s) { public int this[int i] => ...; }` (extension blocks from C# 14) | Rarely |
+| Collection expression arguments | `List<int> l = [with(capacity: n), .. values];` | Pre-sized collections |
+| Labeled `break`/`continue` | `outer: for (...) { for (...) { continue outer; } }` | Replace flag variables in nested loops |
+| Memory safety rules | Preview only: `<LangVersion>preview</LangVersion>` + `updated-memory-safety-rules` feature | Not here |
 
-```csharp
-public extension StringExtensions for string
-{
-    public bool IsNullOrEmpty => string.IsNullOrEmpty(this);
-    public string Truncate(int maxLength) => Length <= maxLength ? this : this[..maxLength] + "...";
-}
-```
+C# 14 features (field-backed properties with `field`, extension blocks, `nameof` on open
+generics, null-conditional assignment `a?.B = c`, implicit span conversions) are all available.
 
-### The `field` Keyword
-Access the compiler-generated backing field in property accessors.
+## Runtime and SDK
 
-```csharp
-public string Name
-{
-    get => field;
-    set => field = value?.Trim() ?? throw new ArgumentNullException(nameof(value));
-}
-```
+- **Runtime async:** `<Features>runtime-async=on</Features>` in a `PropertyGroup` compiles async
+  methods to runtime-managed async (no compiler state machine). `EnablePreviewFeatures` is no
+  longer required on `net11.0`; opt out with `<UseRuntimeAsync>false</UseRuntimeAsync>`. The
+  `DOTNET_RuntimeAsync` env vars were removed. Phase 6 turns it on here; measure before/after.
+- **Hardware baseline:** x64 now requires x86-64-v2; Windows Arm64 requires LSE. Older CPUs fail
+  to start .NET 11 apps.
+- **`dotnet test` on MTP:** `global.json` `"test": { "runner": "Microsoft.Testing.Platform" }`
+  (used here). New exit codes: 3 = timeout, 13 = max failed tests reached. xUnit v3 templates
+  default to MTP. An experimental affected-tests mode needs `DOTNET_CLI_ENABLE_AFFECTED_TESTS=1`.
+- **`dotnet new mcpserver`:** SDK template for a Model Context Protocol server **(verify)**.
+- **`dotnet new tool-manifest`** writes `dotnet-tools.json` at the current folder on SDK 11
+  (`measured`); this repo keeps it in `.config/`.
 
-### `allows ref struct` in Generics
-Generic type parameters can now accept `ref struct` types, enabling `Span<T>` in generic contexts.
+## Libraries
 
-```csharp
-public T Parse<T>(ReadOnlySpan<char> input) where T : ISpanParsable<T>
-    => T.Parse(input, null);
-```
+- **System.Text.Json unions:** C# unions serialize as the bare case value; deserialization uses
+  `[JsonUnion(TypeClassifier = typeof(JsonUnionTypeStructuralClassifier))]` to pick a case.
+- **JSON Lines:** `JsonSerializer.SerializeAsyncEnumerable(stream, items, topLevelValues: true)`
+  writes one JSON value per line (default `false` still writes an array).
+- **LINQ:** `FullJoin` on `Enumerable`, `Queryable`, and `AsyncEnumerable`, alongside
+  `LeftJoin`/`RightJoin` (.NET 10) and tuple-returning `Join` overloads.
+- **Async validation:** `AsyncValidationAttribute`, `IAsyncValidatableObject`
+  (`ValidateAsync` yields `ValidationResult`s), and `Validator.ValidateObjectAsync`.
+- **Zstandard:** `System.IO.Compression.ZstandardStream`, `ZstandardEncoder`/`Decoder`,
+  `ZstandardDictionary.Create`.
+- **Regex:** `RegexOptions.AnyNewLine` treats `\r\n`, `\r`, and `\n` as line ends.
+- **Experimental:** `TlsBufferSession`/`TlsSocketSession`, composite ML-KEM and HPKE crypto APIs.
 
-### `params` Collections
-`params` now works with any collection type, not just arrays.
+## ASP.NET Core 11
 
-```csharp
-public void Log(params ReadOnlySpan<string> messages) { }
-public void Add(params IEnumerable<int> values) { }
-```
+- **OpenAPI 3.2 by default** from `Microsoft.AspNetCore.OpenApi`; revert per document with
+  `AddOpenApi(o => o.OpenApiVersion = OpenApiSpecVersion.OpenApi3_1)`. Scalar renders 3.2.
+- **OpenAPI details:** `[Obsolete]` endpoints get `deprecated: true`; binary responses
+  (`.Produces<FileContentResult>(contentType: "application/octet-stream")`) get
+  `type: string, format: binary`; `TypedResults.ServerSentEvents(IAsyncEnumerable<SseItem<T>>)`
+  documents an `itemSchema` (3.2 only) **(verify)**.
+- **Validation:** `AddValidation()` source-generated validation for Minimal APIs now runs
+  `AsyncValidationAttribute` and `IAsyncValidatableObject`; messages localize through
+  `AddLocalization()`, customizable with `IValidationMessageFormatter` **(verify)**.
+- **Minimal API binding failures** now flow through endpoint filters, so a filter can shape the
+  400; `RouteHandlerOptions.ThrowOnBadRequest` stays `false` outside Development **(verify)**.
+- **`[ShortCircuit]` attribute** (`[ShortCircuit]`, `[ShortCircuit(404)]`) on controllers,
+  actions, or endpoints ends the pipeline right after routing, like `.ShortCircuit()`. Phase 6
+  uses it for health probes only **(verify)**.
+- **HTTP `QUERY`:** map with `app.MapMethods("/search", ["QUERY"], handler)`; the method is still
+  an IETF proposal **(verify)**.
+- **Native tracing:** ASP.NET Core emits activities on the `Microsoft.AspNetCore` source; add
+  `.WithTracing(t => t.AddSource("Microsoft.AspNetCore"))` instead of the
+  `OpenTelemetry.Instrumentation.AspNetCore` package for traces. Metrics still come from the
+  built-in meters (`AddMeter("Microsoft.AspNetCore.Hosting", ...)`) as in .NET 8+; the native
+  change is tracing only **(verify)**.
+- **Zstandard compression:** response compression and request decompression gain a `zstd`
+  provider configured through `ZstandardCompressionProviderOptions` (quality 1 to 22) **(verify)**.
+- **SignalR:** server `EnableAuthenticationRefresh = true` in `MapHub` options with client
+  `WithAuthenticationRefresh(...)` re-authenticates long-lived connections; client
+  `InvokeAsync(..., cancellationToken)` can now cancel non-streaming invocations **(verify)**.
+  This repo has no hubs yet.
+- **Blazor-only changes** (Virtualize `OverscanCount` 15, QuickGrid sort links, template
+  antiforgery) do not affect this API.
 
-### Improved Pattern Matching
-Extended property patterns and dictionary patterns.
+## EF Core 11
 
-### Partial Properties and Indexers
-Source generators can now use partial properties.
+- **Complex types as keys and in indexes:** `HasKey(c => c.CustomerId.Value)`,
+  `HasIndex(c => c.Address.PostalCode)`, collection paths such as `HasIndex("Items[].Sku")`.
+- **Nested property chaining in configuration:** `.Property(e => e.Details.Description)`.
+  (Lambda setters for `ExecuteUpdateAsync` are an EF Core 10 feature, not new in 11.)
+- **To-one join pruning:** split queries drop unneeded to-one joins and redundant `ORDER BY` keys.
+- **`MaxByAsync` / `MinByAsync`:** `await db.Bookings.MaxByAsync(b => b.AppointmentStartUtc, ct)`.
+- **SQL Server full-text:** `HasFullTextCatalog`, `HasFullTextIndex(...).UseKeyIndex(...)
+  .UseCatalog(...)`, `FreeTextTable`, `ContainsTable`.
+- **SQL Server vector search:** `HasVectorIndex`, `VectorSearch`, `WithApproximate`
+  (experimental, `EF9105`); hybrid search combines vector and ranked full-text with reciprocal
+  rank fusion. `SqlVector<T>` columns are no longer loaded by default; set `IsAutoLoaded`.
+- **JSON:** `EF.Functions.JsonContains()` (experimental, `EF9106`); `JSON_CONTAINS` translation
+  needs `UseCompatibilityLevel(170)`.
+- **Breaking:** `UseSqlServer` defaults to compatibility level 160.
+- **Tooling:** `dotnet ef database update <Name> --add` creates and applies a migration in one
+  step (PMC: `Update-Database -Migration <Name> -Add`). This repo does not use it: every
+  migration is read before it is applied (`ef-core` skill). `dotnet-ef` is pinned locally at 11.x.
 
-## .NET 10 Runtime & Libraries
+## Not in this release (claims to correct when seen)
 
-### ASP.NET Core
-- **Built-in OpenAPI** — `builder.Services.AddOpenApi()` replaces Swashbuckle for most scenarios
-- **Improved minimal API binding** — Better `[AsParameters]` support, complex type binding
-- **HybridCache GA** — Graduated from preview; the default caching abstraction
-- **Blazor enhancements** — Improved SSR, navigation, enhanced form handling
-
-### Entity Framework Core 10
-- **LINQ improvements** — Better query translation for complex expressions
-- **ExecuteUpdateAsync/ExecuteDeleteAsync** refinements
-- **Improved migrations** — Better handling of complex schema changes
-- **Enhanced value converters** — Less ceremony for common patterns
-
-### BCL (Base Class Library)
-- **`TimeProvider`** — Standard abstraction for time (GA since .NET 8, now widely adopted)
-- **`FrozenDictionary<K,V>` / `FrozenSet<T>`** — Immutable collections optimized for read-heavy workloads
-- **`SearchValues<T>`** — Optimized searching within sets of values
-- **`CompositeFormat`** — Pre-parsed format strings for high-perf logging
-- **`Lock` type** — Dedicated lock type replacing `object` locks (since .NET 9)
-
-### Performance
-- **Dynamic PGO on by default** — Profile-guided optimization automatically tunes hot paths
-- **Native AOT improvements** — Better trimming, more libraries compatible
-- **Arm64 optimizations** — Continued investment in ARM performance
-
-### Container & Deployment
-- **Smaller container images** — `mcr.microsoft.com/dotnet/nightly/aspnet:10.0` with reduced layers
-- **Non-root by default** — Container images run as non-root user
-- **.NET Aspire 9+** — Improved orchestration, dashboard, and service discovery
-
-## Key NuGet Ecosystem Updates
-
-| Package | Version | Notable Changes |
-|---------|---------|----------------|
-| MediatR | 13.x | Improved performance, better DI integration |
-| FluentValidation | 12.x | .NET 10 support, better minimal API integration |
-| Serilog | 4.x | `LoggerConfiguration` improvements |
-| MassTransit | 9.x | Better Aspire integration, improved outbox |
-| xUnit | v3 | New architecture, `IAsyncLifetime` improvements |
-| Testcontainers | 4.x | Faster startup, more container modules |
-| Polly | 8.x | Resilience pipelines (replaces policies) |
-
-## Migration Notes (.NET 9 to .NET 10)
-
-1. Update `TargetFramework` to `net10.0`
-2. Update `LangVersion` to `14` (or `latest`)
-3. Review `breaking-changes.md` for specific breaking changes
-4. HybridCache is now GA — migrate from manual `IDistributedCache` patterns
-5. Built-in OpenAPI may replace your Swashbuckle dependency
+- "OpenAPI 3.1 is the default": true for ASP.NET Core 10, not 11.
+- "Lambda chaining in `ExecuteUpdate` is new in EF Core 11": it shipped in EF Core 10.
+- "ASP.NET Core 11 emits native OpenTelemetry metrics": the new native piece is tracing.
+- "Stay on `net10.0` (LTS) by default": this repo has moved to `net11.0` (STS); new projects pick
+  per support needs.

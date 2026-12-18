@@ -1,47 +1,18 @@
 ---
 alwaysApply: true
 description: >
-  Enforces latest stable NuGet package versions and proper dependency management
-  for .NET 11 projects. Prevents outdated package references from training data.
+  NuGet rules: resolving versions, the .NET 11 line, central package management,
+  commercial license traps, and the vulnerability scan.
 ---
 
-# Package Management Rules
+# Packages
 
-## Always Use Latest Stable Versions
-
-- **Never hardcode package versions from memory.** Your training data contains outdated 8.x/9.x versions. Always verify the latest stable version before adding a package.
-- **Run `dotnet add package <name>` without a `--version` flag** to automatically pull the latest stable release from NuGet.org. This is the safest default.
-
-```bash
-# DO — gets latest stable automatically
-dotnet add package Mediator.Abstractions
-dotnet add package Mediator.SourceGenerator
-dotnet add package Serilog.AspNetCore
-dotnet add package FluentValidation
-
-# DON'T — hardcoded version likely outdated
-dotnet add package Mediator.Abstractions --version 2.0.0
-dotnet add package Serilog.AspNetCore --version 8.0.0
-```
-
-- **For Microsoft.* packages targeting .NET 11, use 11.x versions.** These track the runtime: `Microsoft.EntityFrameworkCore` 11.x, `Microsoft.Extensions.*` 11.x, `Microsoft.AspNetCore.*` 11.x.
-- **When writing `<PackageReference>` in .csproj files**, use `dotnet add package` first to resolve the correct version, then copy it into the project file.
-
-## Central Package Management
-
-- **Use `Directory.Packages.props` for multi-project solutions.** Centralizes all version pins in one file, preventing version drift across projects.
-- When a solution has `Directory.Packages.props` with `<ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>`, individual .csproj files must NOT specify `Version=` on `<PackageReference>`.
-
-## Version Verification
-
-- If unsure about the latest version, suggest the user verify on NuGet.org or run `dotnet package search <name>`.
-- **Never downgrade a package** that is already in the project unless explicitly asked or there is a known compatibility issue.
-- Prefer release versions over preview/RC unless the project explicitly targets preview features.
-
-## .NET 11 Alignment
-
-- Target framework: `net11.0`
-- All `Microsoft.*` and `System.*` packages: 11.x
-- EF Core and providers: 11.x
-- ASP.NET Core testing packages: 11.x
-- Third-party packages: latest stable that supports .NET 11
+- Resolve versions from NuGet, never from memory. Run `dotnet add <project> package <Name>` without `--version`, or `dotnet package search <Name> --exact-match`, then confirm the version landed in `Directory.Packages.props` and the `.csproj` reference stays version-less (`ManagePackageVersionsCentrally`).
+- `Microsoft.*`, `System.*`, and `Microsoft.EntityFrameworkCore.*` stay on the 11.x line to match `net11.0`. Stable releases only. Keep upgrades in their own change, and fix forward instead of downgrading.
+- Pin a transitive dependency to the version its consumer declares unless a fix needs more: `Microsoft.Data.SqlClient` stays at the version `Microsoft.EntityFrameworkCore.SqlServer` depends on, and `Microsoft.Bcl.Cryptography` is lifted to 11.x only to clear NU1903.
+- Major-version bumps of runtime libraries (MailKit/MimeKit 5, SqlClient 8, Serilog.Sinks.File 8) are their own change with a test run, not part of a routine refresh.
+- Analyzer packages are referenced once from `Directory.Build.props`. Bump them in a separate change and fix whatever new diagnostics they raise.
+- License traps: MediatR 13+ and AutoMapper 15+ are dual-licensed (RPL or commercial), FluentAssertions 8+ and MassTransit 9 are commercial. This repo uses none of them: services are called directly, mapping is Mapperly, tests use `Assert`, and messaging is raw `RabbitMQ.Client`.
+- With `TreatWarningsAsErrors`, NuGet audit warnings (NU1901 to NU1904) fail restore. After any package change, `dotnet list PatientBooking.App.slnx package --vulnerable --include-transitive` reports nothing, and the build stays at 0 warnings.
+- Tools are local: `.config/dotnet-tools.json` pins `dotnet-ef` 11.x. Run `dotnet tool restore` instead of relying on the global tool.
+- Record a new package choice in `.claude/knowledge/decisions/` (from `template.md`) in the same change.

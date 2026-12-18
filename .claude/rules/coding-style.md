@@ -1,112 +1,56 @@
 ---
 alwaysApply: true
 description: >
-  Enforces modern C# 14 coding conventions, naming standards, and file
-  organization for all .NET code in this repository.
+  C# 15 (net11.0) style for this repository, comment conventions, and the analyzer
+  traps its warnings-as-errors, AnalysisMode=All build hits most often.
 ---
 
-# C# Coding Style
+# C# style
 
-## File Organization
+## Shape
 
-- **File-scoped namespaces always.** Block-scoped namespaces waste indentation for zero benefit.
-- **One type per file.** File name must match the type name exactly (`OrderService.cs` contains `OrderService`).
-- **Order members:** constants, fields, constructors, properties, public methods, private methods. Consistent ordering reduces cognitive load when scanning a file.
+- File-scoped namespaces. One top-level type per file, named after the type.
+- `internal` by default. Make a type `public` only when another assembly, MVC controller discovery, DI resolution from the test assembly, or the test framework needs it.
+- `sealed` on every class not built for inheritance.
+- Primary constructors for injected dependencies. The parameter is the field, so write no `_field` copies.
+- `sealed record` for request and response DTOs and value objects.
+- Member order: constants, fields, constructors, properties, public methods, private methods.
+- Avoid `out` parameters; compute the value where it is used or return a tuple.
 
-## Type Declarations
+## Expressions
 
-- **Primary constructors for DI injection.** Eliminates boilerplate field assignments and `_field = field` ceremony.
+- `var` when the right side names the type; an explicit type when it does not (`HttpResponseMessage response = await ...`).
+- Collection expressions (`[]`, `[.. items]`) over constructor calls. Collection navigations are get-only with `= []`.
+- Switch expressions and patterns over if/else chains. From Phase 3, a closed set of outcomes is a C# 15 `union` or a `closed` record hierarchy, which the compiler checks for exhaustiveness.
+- `TimeProvider` for time (never `DateTime.Now`/`UtcNow` in new code) and `IHttpClientFactory` for HTTP.
+- A method returning `Task` or `ValueTask` ends in `Async` and takes `CancellationToken` last.
+- Log through `[LoggerMessage]` extension methods (`*LoggerExtensions.cs` beside the class) with PascalCase placeholders. No PII at Information level or below.
 
-```csharp
-// DO
-public sealed class OrderService(IDbContext db, TimeProvider clock) { }
+## Comments
 
-// DON'T
-public class OrderService
-{
-    private readonly IDbContext _db;
-    public OrderService(IDbContext db) { _db = db; }
-}
-```
+Comments say why, in one brief line where possible. SonarAnalyzer S125 is disabled (`.editorconfig`) because it misread narrative comments as dead code; delete real commented-out code in review instead. Habits that keep comments reading as prose:
 
-- **Records for DTOs and value objects.** Immutability, value equality, and `with` expressions for free.
+- Use `→` for "leads to", never `->`. Prefer periods over semicolons between clauses.
+- Never end a comment line with `);`, and avoid dot-prefixed call notation such as `.IsConcurrencyToken()` in prose.
+- Keep illustrative code in design notes as prose or pseudo-code, not compilable C#.
 
-```csharp
-public sealed record CreateOrderRequest(string ProductId, int Quantity);
-public sealed record Money(decimal Amount, string Currency);
-```
+## Analyzer traps
 
-- **`sealed` on classes not designed for inheritance.** The JIT can devirtualize calls on sealed types, and it communicates intent clearly.
-- **`internal` by default, `public` only when needed.** Minimize the public API surface. If nothing outside the project references it, it should be `internal`.
+Production projects run SonarAnalyzer, Roslynator, Meziantou, AsyncFixer, IDisposableAnalyzers, SharpSource, ErrorProne.NET, and curb over the SDK analyzers at `AnalysisMode=All`. The test project runs only the SDK set. `.editorconfig` turns off MA0004, CA2007 (no `ConfigureAwait` needed), CA1062 (nullable reference types already enforce it), CA1000, MA0018, MA0038, SS033, and S125, each with its reason.
 
-## Expressions and Patterns
-
-- **Collection expressions over constructor calls.** Shorter, compiler-optimized, and consistent across collection types.
-
-```csharp
-// DO
-List<int> ids = [1, 2, 3];
-int[] arr = [4, 5, 6];
-
-// DON'T
-var ids = new List<int> { 1, 2, 3 };
-```
-
-- **Avoid `out` parameters when refactoring.** They hide where a value comes from. Compute it inline at the point of use, or return a tuple, instead.
-
-```csharp
-// DO
-if (checkOut <= checkIn) return Failure(...);
-var nights = checkOut.DayNumber - checkIn.DayNumber; // computed where it's used
-
-// DON'T
-bool Validate(DateOnly checkIn, DateOnly checkOut, out int nights) { nights = ...; ... }
-```
-
-- **Pattern matching over if-else chains.** Switch expressions and `is` patterns are more readable and exhaustiveness-checked.
-
-```csharp
-// DO
-var label = status switch
-{
-    OrderStatus.Pending => "Awaiting payment",
-    OrderStatus.Shipped => "On the way",
-    _ => "Unknown"
-};
-
-// DON'T
-string label;
-if (status == OrderStatus.Pending) label = "Awaiting payment";
-else if (status == OrderStatus.Shipped) label = "On the way";
-else label = "Unknown";
-```
-
-## Naming and Modifiers
-
-- **`var` for obvious types, explicit types when clarity matters.** Use `var` when the right-hand side makes the type self-evident (`var order = new Order()`); spell it out when it does not (`HttpResponseMessage response = await ...`).
-- **Async suffix on all async methods.** `GetOrderAsync`, not `GetOrder`, for methods returning `Task` or `ValueTask`. Prevents accidental sync calls.
-- **PascalCase** for public members, types, namespaces, and methods. **camelCase** for local variables and parameters.
-- **No `_` prefix on private fields when using primary constructors.** The parameter name is the field name.
-
-## Comments (SonarAnalyzer S125 is disabled)
-
-SonarAnalyzer's S125 ("Remove this commented out code") pattern-matches comment *text* against shapes that look like statements — it doesn't understand prose. Narrative comments kept tripping it as false positives even with no real dead code involved, and rewording around every hit stopped scaling. **S125 is disabled project-wide** (`dotnet_diagnostic.S125.severity = none` in `.editorconfig`) — it is no longer the enforcement mechanism here. Real commented-out dead code should still be deleted on sight in review; git history is the record, not a comment block.
-
-The style habits below are no longer analyzer-enforced but are still good practice for writing comments that read as prose, not as broken code:
-
-- **Use the Unicode arrow `→` for "leads to," never ASCII `->`.** `->` is a real operator token in C-family languages and reads as code, especially paired with a trailing `;`.
-- **Never end a comment line with `);`.** A closing paren immediately followed by a semicolon reads exactly like a terminated method call (`(self-service paths);`). Rephrase so the parenthetical isn't the last thing before the terminator, or drop the semicolon for a period.
-- **Prefer periods over semicolons between clauses.** Sonar keys off semicolons as a statement-end signal; periods don't trigger it.
-- **Avoid dot-prefixed method-call notation** (`.IsConcurrencyToken()`) in prose. Say "marks it as a concurrency token" instead of naming the fluent API call with its parens attached.
-- **Avoid `ALLCAPS/ALLCAPS;` patterns** (e.g. `UPDATE/DELETE;`) — spell it out (`UPDATE and DELETE statements.`).
-- **Deliberate illustrative code in design-note files** (e.g. `Guidance.cs`) should stay as prose/pseudo-code, not real C# syntax — Sonar can't distinguish an intentional example from dead code, and real dead code should just be deleted (git history is the record), not commented out.
-
-```csharp
-// DO
-// 3. Load the TRACKED booking. Not found → Not Found.
-//    Already cancelled → Conflict (cancellation is terminal).
-
-// DON'T
-// 3. Load the TRACKED booking - not found -> Not Found;
-//    already cancelled -> Conflict (cancellation is terminal).
-```
+| Rule | Trigger | Fix |
+|---|---|---|
+| CA1515 | `public` type in the Api project | Make it `internal`. Controllers, background services, and tests are exempt in `.editorconfig`; `Program` keeps a scoped suppression for `WebApplicationFactory<Program>` |
+| CA1812 | Internal class only created by DI or a generic registration | `[SuppressMessage("Performance", "CA1812", Justification = "Activated by ...")]` naming the registration |
+| CA1819 | Array property | Return `IReadOnlyList<T>`; EF `[Timestamp] byte[]` keeps a scoped suppression |
+| CA2227 | Settable collection property | Get-only with an initializer |
+| CA2234 | `HttpClient` call with a string URL | `new Uri(path, UriKind.Relative)` |
+| CA1307 / CA1865 | `IndexOf(char, int)` | Search a span: `text.AsSpan(start).IndexOf('"')` |
+| CA1848, CA2254, CA2017 | Interpolated or non-constant log message | `[LoggerMessage]` method |
+| CA1305, CA1309, CA1310 | Culture-sensitive formatting or comparison | `CultureInfo.InvariantCulture`, `StringComparison.Ordinal`, or `string.Create(CultureInfo.InvariantCulture, $"...")` |
+| CA1031 | `catch (Exception)` | Catch the specific type; at a host or retry boundary, `#pragma` with a one-line reason |
+| CA2016 | Async call omits an available `CancellationToken` | Pass `ct` |
+| AsyncFixer01/02 | Needless `async`, or blocking `.Result`/sync I/O in async code | Return the task, or await the async API |
+| IDISP001, IDISP004, CA2000 | Created `IDisposable` never disposed | `using`/`await using`, or own it in a field and dispose it with the owner |
+| MA0051 | Method over the `.editorconfig` limit (120 lines / 80 statements) | Extract a named private helper; keep behavior and statement order identical |
+| S3267 | `foreach` whose whole body is one `if` | Filter with `.Where(...)` |

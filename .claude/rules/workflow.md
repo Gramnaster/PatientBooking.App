@@ -1,0 +1,27 @@
+---
+alwaysApply: true
+description: >
+  Workflow: Roslyn MCP before file reads, subagent and model routing across
+  clients, proof before done, hook behavior, and conventional atomic commits.
+---
+
+# Workflow
+
+## Navigation and subagents
+
+- Query `cwm-roslyn-navigator` before opening source: `find_symbol`, `find_references`, `get_file_outline`, `get_symbol_detail`, `get_diagnostics`. Run `get_endpoint_map` before adding or reviewing a route (it reports each endpoint's auth posture) and `get_project_graph` before adding a project or reference. If answers come back empty, check `get_workspace_status`.
+- When the MCP server is unavailable, hand read-only lookups to the fast subagent: `scout` on Haiku (Claude Code), `scout` (Codex), `scout` or `research` on `flash` or `flash_lite` (Antigravity), `scout` (Gemini CLI).
+- Route specialist work: `build-error-resolver` for a red build, `code-reviewer` for reviews, `refactor-cleaner` for cleanup, `security-auditor` for auth, input, secrets, and hosting, `ef-core-specialist` for schema, queries, and migrations. One focused task per subagent. Do one-liners inline.
+- Name models by alias (`haiku`, `sonnet`, `opus`, `fable`), never by pinned ID.
+- Load the matching skill when its topic starts: repo skills in `.claude/skills/` (mirrored in `.agents/skills/`), generic C# skills in `~/.claude/skills/`.
+
+## Proof and hooks
+
+- Done needs proof: the "Done means" commands in `AGENTS.md` pass, or `/verify` reports READY FOR REVIEW. Pipe test output through `bash .claude/hooks/post-test-analyze.sh` for a summary.
+- Keep what the formatter writes. Claude Code queues edited `.cs` files in `post-edit-format.sh`, and `stop-format.sh` formats them once when the turn ends. After a `.csproj` edit, `post-scaffold-restore.sh` runs `dotnet restore`; build once it finishes.
+- Commits run with their hooks (`--no-verify` is off the table) and `master` is never force-pushed. A failing hook names a cause to fix.
+
+## Commits
+
+- Conventional prefix (`feat:`, `fix:`, `refactor:`, `test:`, `docs:`, `chore:`) and a body that says why. Branch from `master` as `feature/`, `fix/`, `refactor/`, or `chore/`.
+- One logical change per commit, with its tests in the same commit.
