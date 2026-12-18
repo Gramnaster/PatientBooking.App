@@ -58,6 +58,18 @@ public static class AdminBootstrapper
             return;
         }
 
+        user = await CreateAdminUserAsync(userManager, settings, settings.Email.Trim(), clock);
+        await CreateAdminProfilesAsync(db, user.Id, clock, ct);
+        await transaction.CommitAsync(ct);
+    }
+
+    private static async Task<ApplicationUser> CreateAdminUserAsync(
+        UserManager<ApplicationUser> userManager,
+        AdminSeedSettings settings,
+        string email,
+        TimeProvider clock
+    )
+    {
         if (
             string.IsNullOrWhiteSpace(settings.Password) || string.IsNullOrWhiteSpace(
                 settings.FirstName
@@ -69,10 +81,10 @@ public static class AdminBootstrapper
             );
         }
 
-        user = new ApplicationUser
+        var user = new ApplicationUser
         {
-            Email = settings.Email.Trim(),
-            UserName = settings.Email.Trim(),
+            Email = email,
+            UserName = email,
             FirstName = settings.FirstName.Trim(),
             LastName = settings.LastName.Trim(),
             // The deployment operator provisions this account; no SMTP dependency at startup.
@@ -91,8 +103,19 @@ public static class AdminBootstrapper
             );
         }
 
-        var patient = new Patient { UserId = user.Id, CreatedAtUtc = clock.GetUtcNow() };
-        var admin = new Admin { UserId = user.Id, CreatedAtUtc = clock.GetUtcNow() };
+        return user;
+    }
+
+    // Numbers need the generated Ids, so profiles are saved once before encoding them.
+    private static async Task CreateAdminProfilesAsync(
+        PatientBookingDbContext db,
+        string userId,
+        TimeProvider clock,
+        CancellationToken ct
+    )
+    {
+        var patient = new Patient { UserId = userId, CreatedAtUtc = clock.GetUtcNow() };
+        var admin = new Admin { UserId = userId, CreatedAtUtc = clock.GetUtcNow() };
         db.Patients.Add(patient);
         db.Admins.Add(admin);
         await db.SaveChangesAsync(ct);
@@ -103,6 +126,5 @@ public static class AdminBootstrapper
         );
         admin.AdminNumber = IdentifierCodeEncoder.Encode(admin.Id, IdentifierCodeEncoder.AdminNumberShape);
         await db.SaveChangesAsync(ct);
-        await transaction.CommitAsync(ct);
     }
 }

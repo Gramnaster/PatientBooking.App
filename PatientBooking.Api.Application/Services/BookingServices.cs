@@ -271,41 +271,11 @@ public sealed class BookingServices(
             return Result<GetBookingDto>.Success(existing);
         }
 
-        if (appointmentStartUtc <= clock.GetUtcNow())
-        {
-            return Result<GetBookingDto>.BadRequest(
-                new ResultError(nameof(ErrorCodes.BadRequest), "Appointment time must be in the future.")
-            );
-        }
-
-        // Normalize so DayOfWeek/TimeOfDay below aren't skewed by the client's Offset.
+        // Normalize so DayOfWeek/TimeOfDay checks aren't skewed by the client's Offset.
         appointmentStartUtc = appointmentStartUtc.ToUniversalTime();
-
-        bool clinicExists = await patientBookingDbContext.Clinics.AnyAsync(
-            c => c.Id == clinicId && c.DeletedAtUtc == null,
-            ct
-        );
-        if (!clinicExists)
+        if (await ValidateAppointmentSlotAsync(clinicId, appointmentStartUtc, ct) is { } invalid)
         {
-            return Result<GetBookingDto>.NotFound(
-                string.Create(CultureInfo.InvariantCulture, $"Clinic {clinicId} not found.")
-            );
-        }
-
-        // AppointmentStartUtc's DayOfWeek and TimeOfDay are compared vs. clinic's hours
-        DayOfWeek appointmentDayOfWeek = appointmentStartUtc.DayOfWeek;
-        var appointmentTimeOfDay = TimeOnly.FromTimeSpan(appointmentStartUtc.TimeOfDay);
-
-        bool isWithinOperatingHours = await patientBookingDbContext.ClinicOperatingHours.AnyAsync(
-            h => h.ClinicId == clinicId && h.DayOfWeek == appointmentDayOfWeek && h.OpenTime != null && h.CloseTime !=
-                null && appointmentTimeOfDay >= h.OpenTime && appointmentTimeOfDay < h.CloseTime,
-            ct
-        );
-        if (!isWithinOperatingHours)
-        {
-            return Result<GetBookingDto>.Conflict(
-                "The clinic is closed at the requested appointment time. Try again the next day."
-            );
+            return invalid;
         }
 
         // First-time surcharge is scoped per clinic. Patient can be "new patient" at more than one clinic.
@@ -373,6 +343,50 @@ public sealed class BookingServices(
         }
 
         return Result<GetBookingDto>.Conflict("This appointment slot is no longer available.");
+    }
+
+    // Null when the slot is bookable; otherwise the failure to return. Expects a UTC start time.
+    private async Task<Result<GetBookingDto>?> ValidateAppointmentSlotAsync(
+        int clinicId,
+        DateTimeOffset appointmentStartUtc,
+        CancellationToken ct
+    )
+    {
+        if (appointmentStartUtc <= clock.GetUtcNow())
+        {
+            return Result<GetBookingDto>.BadRequest(
+                new ResultError(nameof(ErrorCodes.BadRequest), "Appointment time must be in the future.")
+            );
+        }
+
+        bool clinicExists = await patientBookingDbContext.Clinics.AnyAsync(
+            c => c.Id == clinicId && c.DeletedAtUtc == null,
+            ct
+        );
+        if (!clinicExists)
+        {
+            return Result<GetBookingDto>.NotFound(
+                string.Create(CultureInfo.InvariantCulture, $"Clinic {clinicId} not found.")
+            );
+        }
+
+        // AppointmentStartUtc's DayOfWeek and TimeOfDay are compared vs. clinic's hours
+        DayOfWeek appointmentDayOfWeek = appointmentStartUtc.DayOfWeek;
+        var appointmentTimeOfDay = TimeOnly.FromTimeSpan(appointmentStartUtc.TimeOfDay);
+
+        bool isWithinOperatingHours = await patientBookingDbContext.ClinicOperatingHours.AnyAsync(
+            h => h.ClinicId == clinicId && h.DayOfWeek == appointmentDayOfWeek && h.OpenTime != null && h.CloseTime !=
+                null && appointmentTimeOfDay >= h.OpenTime && appointmentTimeOfDay < h.CloseTime,
+            ct
+        );
+        if (!isWithinOperatingHours)
+        {
+            return Result<GetBookingDto>.Conflict(
+                "The clinic is closed at the requested appointment time. Try again the next day."
+            );
+        }
+
+        return null;
     }
 
     private async Task EnqueueConfirmationAsync(string patientEmail, GetBookingDto bookingDto, CancellationToken ct)

@@ -55,54 +55,65 @@ public sealed class EmailOutboxDispatcher(
 
         foreach (EmailOutboxMessage message in pending)
         {
-            EmailEnvelope? evt;
-            try
-            {
-                evt = JsonSerializer.Deserialize<EmailEnvelope>(message.Payload);
-            }
-            catch (JsonException ex)
-            {
-                logger.EmailOutboxMessageMalformed(ex, message.Id);
-                message.DispatchAttempts++;
-                message.LastError = ex.Message;
-                continue;
-            }
-
-            if (evt is null)
-            {
-                message.DispatchAttempts++;
-                message.LastError = "Payload deserialized to null.";
-                continue;
-            }
-
-            // An expired envelope must never be recorded as sent - mark it abandoned instead of
-            // publishing, and stop it from being polled again (ExpiredAtUtc joins DispatchedAtUtc in
-            // the WHERE clause above).
-            if (evt.ExpiresAtUtc is { } expiresAtUtc && expiresAtUtc <= now)
-            {
-                logger.EmailOutboxMessageExpired(message.Id);
-                message.ExpiredAtUtc = now;
-                message.LastError = "Expired before dispatch.";
-                continue;
-            }
-
-            bool published = await publisher.PublishEmailAsync(evt, ct);
-            message.DispatchAttempts++;
-
-            if (published)
-            {
-                message.DispatchedAtUtc = now;
-                message.LastError = null;
-            }
-            else
-            {
-                message.LastError = "Publish was not confirmed by the broker.";
-            }
+            await DispatchMessageAsync(message, publisher, now, ct);
         }
 
         if (pending.Count > 0)
         {
             await db.SaveChangesAsync(ct);
+        }
+    }
+
+    // Mutates the tracked row only; the caller saves the whole batch once.
+    private async Task DispatchMessageAsync(
+        EmailOutboxMessage message,
+        IEmailEventPublisher publisher,
+        DateTimeOffset now,
+        CancellationToken ct
+    )
+    {
+        EmailEnvelope? evt;
+        try
+        {
+            evt = JsonSerializer.Deserialize<EmailEnvelope>(message.Payload);
+        }
+        catch (JsonException ex)
+        {
+            logger.EmailOutboxMessageMalformed(ex, message.Id);
+            message.DispatchAttempts++;
+            message.LastError = ex.Message;
+            return;
+        }
+
+        if (evt is null)
+        {
+            message.DispatchAttempts++;
+            message.LastError = "Payload deserialized to null.";
+            return;
+        }
+
+        // An expired envelope must never be recorded as sent - mark it abandoned instead of
+        // publishing, and stop it from being polled again (ExpiredAtUtc joins DispatchedAtUtc in
+        // DispatchPendingAsync's WHERE clause).
+        if (evt.ExpiresAtUtc is { } expiresAtUtc && expiresAtUtc <= now)
+        {
+            logger.EmailOutboxMessageExpired(message.Id);
+            message.ExpiredAtUtc = now;
+            message.LastError = "Expired before dispatch.";
+            return;
+        }
+
+        bool published = await publisher.PublishEmailAsync(evt, ct);
+        message.DispatchAttempts++;
+
+        if (published)
+        {
+            message.DispatchedAtUtc = now;
+            message.LastError = null;
+        }
+        else
+        {
+            message.LastError = "Publish was not confirmed by the broker.";
         }
     }
 }

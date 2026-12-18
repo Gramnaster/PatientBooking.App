@@ -74,12 +74,7 @@ public class UsersService(
         IdentityResult createResult = await userManager.CreateAsync(user, registerUserDto.Password);
         if (!createResult.Succeeded)
         {
-            var registrationErrors = createResult
-                .Errors
-                .Select(e => new ResultError(nameof(ErrorCodes.BadRequest), e.Description))
-                .ToArray();
-
-            return Result<RegisteredUserDto>.BadRequest(registrationErrors);
+            return Result<RegisteredUserDto>.BadRequest(ToResultError(createResult.Errors));
         }
 
         // MRN needs patient.Id, which doesn't exist until this save assigns it
@@ -649,38 +644,8 @@ public class UsersService(
     {
         var ipAddress = httpContextAccessor.HttpContext?.Connection.RemoteIpAddress?.ToString() ?? "unknown";
 
-        string userId;
-        try
-        {
-            // Try to validate pending token's signature/issuer/audience/lifetime the same way JwtBearer would
-            // Forged or expired token fails here before ever touching a user record
-            TokenValidationParameters validationParameters = new()
-            {
-                ValidateIssuer = true,
-                ValidateAudience = true,
-                ValidateLifetime = true,
-                ValidateIssuerSigningKey = true,
-                ValidIssuer = jwtOptions.Value.Issuer,
-                ValidAudience = PendingAudience,
-                IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtOptions.Value.Key)),
-                ClockSkew = TimeSpan.Zero,
-            };
-
-            TokenValidationResult validationResult = await new JsonWebTokenHandler().ValidateTokenAsync(
-                pendingToken,
-                validationParameters
-            );
-            if (!validationResult.IsValid)
-            {
-                throw validationResult.Exception ?? new SecurityTokenException("Pending token failed validation.");
-            }
-
-            userId = validationResult.ClaimsIdentity.FindFirst(
-                JwtRegisteredClaimNames.Sub
-            )?.Value ?? validationResult.ClaimsIdentity.FindFirst(ClaimTypes.NameIdentifier)?.Value ??
-                throw new SecurityTokenException("Pending token is missing a subject claim.");
-        }
-        catch (Exception ex) when (ex is SecurityTokenException or ArgumentException)
+        string? userId = await ValidatePendingTokenAsync(pendingToken);
+        if (userId is null)
         {
             return Result<LoginResponseDto>.Failure(
                 new ResultError(
@@ -726,6 +691,45 @@ public class UsersService(
 
         await userManager.ResetAccessFailedCountAsync(user);
         return Result<LoginResponseDto>.Success(await IssueTokenPairAsync(user, ipAddress, ct));
+    }
+
+    // Null when the pending token is forged, expired, or missing its subject.
+    private async Task<string?> ValidatePendingTokenAsync(string pendingToken)
+    {
+        try
+        {
+            // Try to validate pending token's signature/issuer/audience/lifetime the same way JwtBearer would
+            // Forged or expired token fails here before ever touching a user record
+            TokenValidationParameters validationParameters = new()
+            {
+                ValidateIssuer = true,
+                ValidateAudience = true,
+                ValidateLifetime = true,
+                ValidateIssuerSigningKey = true,
+                ValidIssuer = jwtOptions.Value.Issuer,
+                ValidAudience = PendingAudience,
+                IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtOptions.Value.Key)),
+                ClockSkew = TimeSpan.Zero,
+            };
+
+            TokenValidationResult validationResult = await new JsonWebTokenHandler().ValidateTokenAsync(
+                pendingToken,
+                validationParameters
+            );
+            if (!validationResult.IsValid)
+            {
+                throw validationResult.Exception ?? new SecurityTokenException("Pending token failed validation.");
+            }
+
+            return validationResult.ClaimsIdentity.FindFirst(
+                JwtRegisteredClaimNames.Sub
+            )?.Value ?? validationResult.ClaimsIdentity.FindFirst(ClaimTypes.NameIdentifier)?.Value ??
+                throw new SecurityTokenException("Pending token is missing a subject claim.");
+        }
+        catch (Exception ex) when (ex is SecurityTokenException or ArgumentException)
+        {
+            return null;
+        }
     }
 
     private async Task<LoginResponseDto> IssueTokenPairAsync(

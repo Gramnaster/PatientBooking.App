@@ -109,6 +109,15 @@ dotnet_diagnostic.MA0004.severity = none
 # https://rules.sonarsource.com/csharp/rspec-125/
 dotnet_diagnostic.S125.severity = none
 
+# MA0051 (Meziantou: method is too long) - raised from the 60-line / 40-statement defaults.
+# Allman braces, 120-char wrapping, and multi-line EF Core projections push clean linear
+# handlers past 60 lines and would otherwise force artificial single-caller helper splits.
+# SonarAnalyzer S3776 (Cognitive Complexity) catches genuinely tangled control flow; keeping
+# MA0051 at 120 lines / 80 statements still guards against runaway procedural walls of code.
+# https://github.com/meziantou/Meziantou.Analyzer/blob/main/docs/Rules/MA0051.md
+MA0051.maximum_lines_per_method = 120
+MA0051.maximum_statements_per_method = 80
+
 # EF Core migrations are tool-generated. Per project policy all analyzer diagnostics are
 # disabled for these files — we do not hand-edit generated migration code.
 [**/Migrations/*.cs]

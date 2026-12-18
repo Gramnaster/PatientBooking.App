@@ -63,34 +63,7 @@ public sealed class EmailDeliveryConsumer(
             // BasicConsumeAsync returns immediately - block here until shutdown, cancel, or channel loss.
             using CancellationTokenSource idleSignal = new();
             await using CancellationTokenRegistration registration = ct.Register(idleSignal.Cancel);
-
-            channel.ChannelShutdownAsync += async (_, _) =>
-            {
-                try
-                {
-                    await idleSignal.CancelAsync();
-                }
-                catch (ObjectDisposedException)
-                {
-                    // idleSignal already disposed
-                }
-            };
-
-            consumer.UnregisteredAsync += async (_, ea) =>
-            {
-                // Also fires on a broker basic.cancel (e.g. queue deleted) - connection recovery can't
-                // fix that, so this is the one case needing a manual restart via the outer retry loop.
-                logger.EmailConsumerCancelled(string.Join(',', ea.ConsumerTags));
-
-                try
-                {
-                    await idleSignal.CancelAsync();
-                }
-                catch (ObjectDisposedException)
-                {
-                    // idleSignal already disposed
-                }
-            };
+            SignalIdleOnChannelLoss(channel, consumer, idleSignal);
 
             await channel.BasicConsumeAsync(
                 RabbitMqEmailPublisher.QueueName,
@@ -114,28 +87,40 @@ public sealed class EmailDeliveryConsumer(
         }
     }
 
-    private async Task HandleDeliveryAsync(IChannel channel, BasicDeliverEventArgs ea, CancellationToken ct)
+    private void SignalIdleOnChannelLoss(
+        IChannel channel,
+        AsyncEventingBasicConsumer consumer,
+        CancellationTokenSource idleSignal
+    )
     {
-        EmailEnvelope? evt;
+        channel.ChannelShutdownAsync += async (_, _) => await TryCancelAsync(idleSignal);
+
+        consumer.UnregisteredAsync += async (_, ea) =>
+        {
+            // Also fires on a broker basic.cancel (e.g. queue deleted) - connection recovery can't
+            // fix that, so this is the one case needing a manual restart via the outer retry loop.
+            logger.EmailConsumerCancelled(string.Join(',', ea.ConsumerTags));
+            await TryCancelAsync(idleSignal);
+        };
+    }
+
+    private static async Task TryCancelAsync(CancellationTokenSource idleSignal)
+    {
         try
         {
-            evt = JsonSerializer.Deserialize<EmailEnvelope>(ea.Body.Span);
+            await idleSignal.CancelAsync();
         }
-        catch (JsonException ex)
+        catch (ObjectDisposedException)
         {
-            logger.EmailMessageMalformed(ex);
-            await NackWithoutRequeueAsync(channel, ea.DeliveryTag, ct);
-            return;
+            // idleSignal already disposed
         }
+    }
 
-        if (
-            evt is null || evt.NotificationId == Guid.Empty || string.IsNullOrWhiteSpace(
-                evt.Recipient
-            ) || string.IsNullOrWhiteSpace(evt.Subject) || string.IsNullOrWhiteSpace(evt.HtmlBody)
-        )
+    private async Task HandleDeliveryAsync(IChannel channel, BasicDeliverEventArgs ea, CancellationToken ct)
+    {
+        EmailEnvelope? evt = await ReadEnvelopeOrDeadLetterAsync(channel, ea, ct);
+        if (evt is null)
         {
-            logger.EmailMessageMalformed(null);
-            await NackWithoutRequeueAsync(channel, ea.DeliveryTag, ct);
             return;
         }
 
@@ -184,20 +169,58 @@ public sealed class EmailDeliveryConsumer(
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            logger.EmailMessageHandlingFailed(ex);
+            await RejectForRetryAsync(channel, ea.DeliveryTag, ex, ct);
+        }
+    }
 
-            // Delay before RabbitMQ's own delivery-limit retry. Must reject, not nack - nack doesn't
-            // count as a delivery attempt and would requeue forever (RabbitMQ 4.3 quorum queues).
-            await Task.Delay(SendFailureDelay, clock, ct);
+    // Null when the body is malformed; that delivery is already dead-lettered.
+    private async Task<EmailEnvelope?> ReadEnvelopeOrDeadLetterAsync(
+        IChannel channel,
+        BasicDeliverEventArgs ea,
+        CancellationToken ct
+    )
+    {
+        EmailEnvelope? evt;
+        try
+        {
+            evt = JsonSerializer.Deserialize<EmailEnvelope>(ea.Body.Span);
+        }
+        catch (JsonException ex)
+        {
+            logger.EmailMessageMalformed(ex);
+            await NackWithoutRequeueAsync(channel, ea.DeliveryTag, ct);
+            return null;
+        }
 
-            try
-            {
-                await channel.BasicRejectAsync(ea.DeliveryTag, requeue: true, ct);
-            }
-            catch (Exception nackEx) when (nackEx is not OperationCanceledException)
-            {
-                logger.EmailNackFailed(nackEx);
-            }
+        if (
+            evt is null || evt.NotificationId == Guid.Empty || string.IsNullOrWhiteSpace(
+                evt.Recipient
+            ) || string.IsNullOrWhiteSpace(evt.Subject) || string.IsNullOrWhiteSpace(evt.HtmlBody)
+        )
+        {
+            logger.EmailMessageMalformed(null);
+            await NackWithoutRequeueAsync(channel, ea.DeliveryTag, ct);
+            return null;
+        }
+
+        return evt;
+    }
+
+    private async Task RejectForRetryAsync(IChannel channel, ulong deliveryTag, Exception ex, CancellationToken ct)
+    {
+        logger.EmailMessageHandlingFailed(ex);
+
+        // Delay before RabbitMQ's own delivery-limit retry. Must reject, not nack - nack doesn't
+        // count as a delivery attempt and would requeue forever (RabbitMQ 4.3 quorum queues).
+        await Task.Delay(SendFailureDelay, clock, ct);
+
+        try
+        {
+            await channel.BasicRejectAsync(deliveryTag, requeue: true, ct);
+        }
+        catch (Exception nackEx) when (nackEx is not OperationCanceledException)
+        {
+            logger.EmailNackFailed(nackEx);
         }
     }
 
