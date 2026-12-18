@@ -1,15 +1,19 @@
 <Project>
-  <!-- 1. Global Compiler Settings -->
+  <!-- 1. Global Compiler Settings: the single source for TFM, language version, and the warning bar. -->
   <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <LangVersion>15.0</LangVersion>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    
-    <!-- HOTFIX: Split Level (Version) and Mode (Strictness) -->
+
+    <!-- Level = rule-set version, Mode = strictness. -->
+    <EnableNETAnalyzers>true</EnableNETAnalyzers>
     <AnalysisLevel>latest</AnalysisLevel>
     <AnalysisMode>recommended</AnalysisMode>
-    
+
     <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
-    <TreatWarningsAsErrors>false</TreatWarningsAsErrors> 
+    <WarningLevel>9999</WarningLevel>
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
   </PropertyGroup>
 
   <!-- 2. Global Analyzers (Applied to non-test projects only) -->

@@ -1,23 +1,6 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-	<TargetFramework>net11.0</TargetFramework>
-	<ImplicitUsings>enable</ImplicitUsings>
-	<Nullable>enable</Nullable>
-	<LangVersion>latest</LangVersion>
-
-	<TreatWarningsAsErrors>false</TreatWarningsAsErrors>
-	<WarningLevel>9999</WarningLevel>
-	<EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
-
-	<!-- AnalysisLevel/AnalysisMode inherited from Directory.Build.props (latest / recommended) -->
-	<EnableNETAnalyzers>true</EnableNETAnalyzers>
-
-	<!-- Meziantou left at its default rule set: keeps the high-value async/correctness/
-	security rules at warning, drops stylistic pedantry (trailing commas, record-class
-	spelling, filename matching). 'all-warnings' promotes every rule and was pure noise
-	for a learning project. -->
-
 	<GenerateDocumentationFile>false</GenerateDocumentationFile>
   </PropertyGroup>
 

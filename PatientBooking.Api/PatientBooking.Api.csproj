@@ -1,19 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
 
   <PropertyGroup>
-	<TargetFramework>net11.0</TargetFramework>
-	<Nullable>enable</Nullable>
-	<ImplicitUsings>enable</ImplicitUsings>
-	<LangVersion>latest</LangVersion>
 	<GenerateDocumentationFile>true</GenerateDocumentationFile>
 	<NoWarn>$(NoWarn);1591</NoWarn>
 
-	<TreatWarningsAsErrors>false</TreatWarningsAsErrors>
-	<WarningLevel>9999</WarningLevel>
-	<EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
-
-	<!-- AnalysisLevel/AnalysisMode inherited from Directory.Build.props (latest / recommended) -->
-	<EnableNETAnalyzers>true</EnableNETAnalyzers>
 	<UserSecretsId>a6c0da1f-e840-4008-afe1-d1d2c8ab67cf</UserSecretsId>
   </PropertyGroup>
 
