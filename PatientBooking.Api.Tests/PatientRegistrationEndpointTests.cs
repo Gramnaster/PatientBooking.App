@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using PatientBooking.Api.Application.DTOs.Auth;
 using PatientBooking.Api.Application.Messaging;
@@ -122,5 +123,32 @@ public sealed class PatientRegistrationEndpointTests(BookingEndpointTestFixture 
             .EmailOutboxMessages
             .CountAsync(m => m.Recipient == email, ct);
         Assert.Equal(1, outboxRowsForThisRecipient);
+    }
+
+    [Fact]
+    public async Task RegisterAsync_BreachedPassword_ReturnsValidationProblemAndQueuesNothing()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        using HttpClient client = fixture.CreateClient();
+        string email = $"{Guid.NewGuid():N}@patientbooking.test";
+        RegisterUserDto registerDto = new()
+        {
+            Email = email,
+            Password = BookingEndpointTestFixture.BreachedPassword,
+            FirstName = "Breached",
+            LastName = "Password",
+        };
+
+        using HttpResponseMessage response = await client.PostAsJsonAsync("/api/Auth/register", registerDto, ct);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        ValidationProblemDetails? problem = await response.Content.ReadFromJsonAsync<ValidationProblemDetails>(ct);
+        Assert.NotNull(problem);
+        Assert.True(problem.Errors.ContainsKey(nameof(RegisterUserDto.Password)));
+
+        // Registration commits the account and its confirmation email together, so no outbox row means no account.
+        await using PatientBookingDbContext db = fixture.CreateRawDbContext();
+        int outboxRowsForThisRecipient = await db.EmailOutboxMessages.CountAsync(m => m.Recipient == email, ct);
+        Assert.Equal(0, outboxRowsForThisRecipient);
     }
 }

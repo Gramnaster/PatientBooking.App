@@ -4,10 +4,12 @@ using DotNet.Testcontainers.Builders;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using PatientBooking.Api.Application.Contracts;
 using PatientBooking.Api.Application.DTOs.Auth;
 using PatientBooking.Api.Domain;
 using PatientBooking.Api.Infrastructure.Persistence;
@@ -24,6 +26,9 @@ namespace PatientBooking.Api.Tests.Infrastructure;
 // rest, not a hand-assembled service call.
 public sealed class BookingEndpointTestFixture : WebApplicationFactory<Program>, IAsyncLifetime
 {
+    // The only password the HIBP fake reports as breached.
+    public const string BreachedPassword = "Breached-P@ssw0rd1";
+
     private const string PatientPassword = "P@ssw0rd1234!";
 
     private readonly MsSqlContainer sqlContainer = new MsSqlBuilder("mcr.microsoft.com/mssql/server:2022-latest").Build();
@@ -94,6 +99,10 @@ public sealed class BookingEndpointTestFixture : WebApplicationFactory<Program>,
                 options => options.UseSqlServer(sqlContainer.GetConnectionString()).EnableServiceProviderCaching(false)
             );
         });
+
+        builder.ConfigureTestServices(
+            services => services.AddSingleton<IBreachedPasswordChecker>(new KnownBreachedPasswordChecker(BreachedPassword))
+        );
     }
 
     // Registers via the real endpoint, confirms the email directly (bypassing the "click the link"
