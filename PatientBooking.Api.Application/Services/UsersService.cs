@@ -444,6 +444,7 @@ public class UsersService(
         {
             UserId = userId,
             TokenHash = HashToken(rawToken),
+            CreatedAtUtc = clock.GetUtcNow(),
             ExpiresAtUtc = clock.GetUtcNow().AddDays(jwtOptions.Value.RefreshTokenDurationInDays),
         };
 
