@@ -19,4 +19,8 @@ public class JwtSettings
 
     [Range(1, int.MaxValue)]
     public int RefreshTokenDurationInDays { get; set; }
+
+    // Hard cap on a rotated refresh-token chain, counted from the login that started it.
+    [Range(1, int.MaxValue)]
+    public int AbsoluteRefreshSessionDurationInDays { get; set; }
 }

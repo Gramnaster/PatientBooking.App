@@ -392,10 +392,20 @@ public class UsersService(
             return Result<LoginResponseDto>.Failure(new ResultError(nameof(ErrorCodes.Forbid), _invalidRefreshTokens));
         }
 
-        var rawReplacement = GenerateRawToken();
-        var replacement = BuildRefreshToken(existing.UserId, rawReplacement);
+        // Rows issued before the cap start their absolute window at their first rotation.
+        var now = clock.GetUtcNow();
+        var sessionExpiresAtUtc = existing.SessionExpiresAtUtc ?? now.AddDays(
+            jwtOptions.Value.AbsoluteRefreshSessionDurationInDays
+        );
+        if (sessionExpiresAtUtc <= now)
+        {
+            return Result<LoginResponseDto>.Failure(new ResultError(nameof(ErrorCodes.Forbid), _invalidRefreshTokens));
+        }
 
-        existing.RevokedAtUtc = clock.GetUtcNow();
+        var rawReplacement = GenerateRawToken();
+        var replacement = BuildRefreshToken(existing.UserId, rawReplacement, sessionExpiresAtUtc);
+
+        existing.RevokedAtUtc = now;
         existing.ReplacedByTokenHash = replacement.TokenHash;
         patientBookingDbContext.RefreshTokens.Add(replacement);
 
@@ -439,14 +449,20 @@ public class UsersService(
 
         await patientBookingDbContext.SaveChangesAsync(ct);
     }
-    private RefreshToken BuildRefreshToken(string userId, string rawToken) =>
-        new()
+    // Sliding expiry per token, never past the session's absolute end.
+    private RefreshToken BuildRefreshToken(string userId, string rawToken, DateTimeOffset sessionExpiresAtUtc)
+    {
+        var now = clock.GetUtcNow();
+        var slidingExpiresAtUtc = now.AddDays(jwtOptions.Value.RefreshTokenDurationInDays);
+        return new()
         {
             UserId = userId,
             TokenHash = HashToken(rawToken),
-            CreatedAtUtc = clock.GetUtcNow(),
-            ExpiresAtUtc = clock.GetUtcNow().AddDays(jwtOptions.Value.RefreshTokenDurationInDays),
+            CreatedAtUtc = now,
+            ExpiresAtUtc = slidingExpiresAtUtc < sessionExpiresAtUtc ? slidingExpiresAtUtc : sessionExpiresAtUtc,
+            SessionExpiresAtUtc = sessionExpiresAtUtc,
         };
+    }
 
     private async Task<string> GenerateTokenAsync(ApplicationUser user, CancellationToken ct)
     {
@@ -737,7 +753,8 @@ public class UsersService(
         var accessToken = await GenerateTokenAsync(user, ct);
         var rawRefreshToken = GenerateRawToken();
 
-        patientBookingDbContext.RefreshTokens.Add(BuildRefreshToken(user.Id, rawRefreshToken));
+        var sessionExpiresAtUtc = clock.GetUtcNow().AddDays(jwtOptions.Value.AbsoluteRefreshSessionDurationInDays);
+        patientBookingDbContext.RefreshTokens.Add(BuildRefreshToken(user.Id, rawRefreshToken, sessionExpiresAtUtc));
         await patientBookingDbContext.SaveChangesAsync(ct);
 
         await loginNotificationSender.SendLoginNotificationAsync(user, ipAddress, clock.GetUtcNow(), ct);

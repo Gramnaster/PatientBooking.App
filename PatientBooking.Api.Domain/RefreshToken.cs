@@ -27,6 +27,9 @@ public class RefreshToken
     // Not nullable becauase every token has a creation moment
     public DateTimeOffset CreatedAtUtc { get; set; }
 
+    // End of the login session this token belongs to; rotation never extends it. Null on rows issued before the cap.
+    public DateTimeOffset? SessionExpiresAtUtc { get; set; }
+
     // Null = still active. Set the moment the token is used (rotation) or explicity logged out
     public DateTimeOffset? RevokedAtUtc { get; set; }
 
