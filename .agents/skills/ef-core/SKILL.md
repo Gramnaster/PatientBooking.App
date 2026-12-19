@@ -10,18 +10,20 @@ description: >
 
 # EF Core and SQL Server
 
-## Layout (until Phase 2 extracts Infrastructure)
+## Layout
 
 | Piece | Location |
 |---|---|
-| `PatientBookingDbContext` (Identity store included) | `PatientBooking.Api.Domain/PatientBookingDbContext.cs` |
-| `IEntityTypeConfiguration<T>` classes | `PatientBooking.Api.Domain/Configurations/` |
-| Migrations | `PatientBooking.Api.Domain/Migrations/` (all analyzers off there, per `.editorconfig`) |
-| Encryption converters | `PatientBooking.Api.Domain/Security/` (`PersonalDataProtector`, `LookupProtector`) |
-| Queries and writes | `PatientBooking.Api.Application/Services/` |
+| `PatientBookingDbContext` (Identity store included) | `PatientBooking.Api.Infrastructure/Persistence/PatientBookingDbContext.cs` |
+| `IEntityTypeConfiguration<T>` classes | `PatientBooking.Api.Infrastructure/Persistence/Configurations/` |
+| Migrations | `PatientBooking.Api.Infrastructure/Persistence/Migrations/` (all analyzers off there, per `.editorconfig`) |
+| Encryption converters | `PatientBooking.Api.Infrastructure/Security/` (`PersonalDataProtector`, `LookupProtector`) |
+| Application's view of the context | `PatientBooking.Api.Application/Abstractions/Persistence/IPatientBookingDbContext.cs` |
+| Queries and writes | `PatientBooking.Api.Application/Services/`, through `IPatientBookingDbContext` |
 
-Phase 2 moves the DbContext, configurations, migrations, and Identity stores into
-`PatientBooking.Api.Infrastructure`. The migration history must stay intact through that move.
+A new `DbSet` that Application queries goes on both `PatientBookingDbContext` and
+`IPatientBookingDbContext`. `PersonalDataProtector`'s Data Protection purpose is a pinned literal
+that still names the old `Domain.Security` namespace; never change it, or stored PII becomes unreadable.
 
 The connection string `ConnectionStrings:PatientBookingDbConnectionString` comes from
 `dotnet user-secrets` locally and environment variables on the server, never `appsettings*.json`.
@@ -91,8 +93,8 @@ await tx.CommitAsync(ct);
 
 ```sh
 dotnet tool restore                                   # pinned dotnet-ef 11.x
-dotnet ef migrations add <Name> --project PatientBooking.Api.Domain --startup-project PatientBooking.Api
-dotnet ef migrations has-pending-model-changes --project PatientBooking.Api.Domain --startup-project PatientBooking.Api
+dotnet ef migrations add <Name> --project PatientBooking.Api.Infrastructure --startup-project PatientBooking.Api
+dotnet ef migrations has-pending-model-changes --project PatientBooking.Api.Infrastructure --startup-project PatientBooking.Api
 ```
 
 - Apply with the app's migrate mode (`dotnet run --project PatientBooking.Api -- --migrate`), which runs

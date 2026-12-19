@@ -34,7 +34,7 @@ Then add the extra checks the change type needs:
   returns 200 and an `[Authorize]` route returns 401 without a token, then stop
   `PatientBooking.Api.exe`.
 - **Model check** for entities, configurations, or `PatientBookingDbContext`:
-  `dotnet ef migrations has-pending-model-changes --project PatientBooking.Api.Domain --startup-project PatientBooking.Api`.
+  `dotnet ef migrations has-pending-model-changes --project PatientBooking.Api.Infrastructure --startup-project PatientBooking.Api`.
 - **Vulnerability scan** for packages (step 5).
 - **Container check** for `Dockerfile` or `docker-compose.yml`: `docker compose config`.
 

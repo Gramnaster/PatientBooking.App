@@ -13,13 +13,13 @@ rules apply it; where a generic kit default differs, this file and `AGENTS.md` w
 ## Layers and dependencies
 
 - **Dependency direction is inward.** Domain depends on nothing it does not own. Application depends on Domain. Infrastructure depends on Application and Domain. Presentation composes everything.
-- **Current drift (fixed in Phase 2, not before):** `Api.Domain` holds the DbContext, SQL Server, Identity stores, and migrations; `Api.Application` holds RabbitMQ, MailKit, and Google clients. The fix is extracting `PatientBooking.Api.Infrastructure`, not renaming in place.
+- **Infrastructure owns the adapters.** `PatientBooking.Api.Infrastructure` holds `PatientBookingDbContext`, entity configurations, migrations, the Data Protection converters, Identity services, RabbitMQ, MailKit, and Google token validation. Application reaches them only through its ports in `Abstractions/` (`IPatientBookingDbContext`, `IPasswordSignInChecker`, `IGoogleTokenValidator`, `IAccountEmailSender`). `ICurrentUser` is the one port the Api project implements (`HttpContextCurrentUser`).
 - **Boundaries are enforced by project references.** If two layers must not couple, they have no reference. Run `get_project_graph` before adding a project or reference.
 - **Vertical slices (Phase 4).** Application code moves from god-services (`UsersService`, `BookingServices`) into `Features/<Feature>/` folders. Until then, add code to the existing service for its area.
 
 ## Data access
 
-- **No repository pattern over EF Core.** Inject `PatientBookingDbContext` directly; it is already the unit of work and repository, and a wrapper hides change tracking, batching, and compiled queries.
+- **No repository pattern over EF Core.** Application services inject `IPatientBookingDbContext` (DbSets, `Database`, `ChangeTracker`, `SaveChangesAsync`); Infrastructure, the Api project, and the tests use `PatientBookingDbContext`. The context is already the unit of work and repository, and a wrapper hides change tracking, batching, and compiled queries.
 
 ## Shared kernel
 

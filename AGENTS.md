@@ -34,29 +34,35 @@ measurement found.
   `PatientBooking.Api.exe` after a smoke run (it locks build output).
 - **JP writes his own code.** Outside an explicitly assigned task (such as a modernization
   phase), suggest changes instead of editing source, config, or infra files.
+- **Work directly on `master`.** No feature branches. Commits still need JP's ask, and pushes
+  still need his approval.
 
 ## Architecture
 
-Current layout (four projects, dependencies point inward):
+Current layout (five projects, dependencies point inward):
 
 ```
-PatientBooking.Api.Domain        → entities + (for now) EF Core DbContext, SQL Server, Identity, Migrations, Security
-PatientBooking.Api.Application   → services/use cases + (for now) RabbitMQ, MailKit, Google auth clients
-PatientBooking.Api.Common        → shared contracts, config models, Result types; no business logic
-PatientBooking.Api               → presentation: MVC controllers, background services, Program.cs
+PatientBooking.Api.Common          → shared contracts, config models, Result types; no business logic
+PatientBooking.Api.Domain          → entities (ApplicationUser on Identity.Stores); references Common
+PatientBooking.Api.Application     → services/use cases + ports (IPatientBookingDbContext, ICurrentUser, ...); references Common, Domain
+PatientBooking.Api.Infrastructure  → PatientBookingDbContext, configurations, migrations, Security, Identity, RabbitMQ, MailKit, Google; references Application, Domain
+PatientBooking.Api                 → presentation: MVC controllers, background services, Program.cs; references Application, Infrastructure
 ```
 
 - **Presentation today is MVC controllers** (`[ApiController]` + attribute routing), thin and
   delegating to Application services. **Target (Phase 5): Minimal APIs** with one `IEndpoint`
   per feature and `TypedResults`. Until Phase 5 lands, extend the controllers; do not mix in
   Minimal API endpoints piecemeal.
-- **Target layering (Phases 2 to 4):** extract `PatientBooking.Api.Infrastructure` (DbContext,
-  SQL Server, Identity stores, RabbitMQ, MailKit, Google), then reorganize Application into
-  vertical slices (`Features/<Feature>`). Do not start that extraction outside its phase.
+- **Remaining layering work (Phases 3 to 5):** Phase 2 extracted `PatientBooking.Api.Infrastructure`
+  (done). Phase 3 moves rules into Domain with C# 15 unions, Phase 4 reorganizes Application into
+  vertical slices (`Features/<Feature>`), and Phase 5 cuts over to Minimal APIs. Do not start a
+  phase's restructuring outside that phase.
 - **Domain:** moderate rules (double-booking prevention, cancellation windows, provider
   availability). Entities carry behavior for those rules; do not invent aggregates or domain
   events beyond what a rule needs.
-- **Data access:** inject `PatientBookingDbContext` directly; no repository wrapper.
+- **Data access:** no repository wrapper. Application services inject the
+  `IPatientBookingDbContext` port; Infrastructure, the Api project (Program.cs, filters,
+  background services), and the tests use `PatientBookingDbContext` itself.
   Keep explicit `.Select(...)` projections wherever encrypted `ApplicationUser` columns are read
   (Mapperly cannot safely project EF `ValueConverter` columns); `BookingProjectionTests` guards it.
 
