@@ -168,6 +168,17 @@ HSTS (`Strict-Transport-Security`, 30-day default) is sent outside Development. 
 The container also serves `/health/live` (no dependencies) and `/health/ready` (checks SQL Server,
 503 when it cannot connect). Both are anonymous, skip rate limiting, and are not in OpenAPI.
 
+## Local Aspire AppHost versus what Dokploy deploys
+
+`PatientBooking.AppHost` (Aspire 17) runs the stack on a developer machine only: `aspire start --apphost
+PatientBooking.AppHost/PatientBooking.AppHost.csproj`. Dokploy never sees it. Dokploy builds the root
+`Dockerfile` and runs the hand-written root `docker-compose.yml`, which is the single deploy source
+([ADR 008](../.claude/knowledge/decisions/008-aspire17-apphost-and-dokploy-compose.md) records why Aspire's
+Compose publisher was probed and not adopted). Nothing in the Dokploy Environment tab, the volumes, or the
+rollback steps in this runbook changed with Phase 7. The Dockerfile gained one `COPY` line for
+`PatientBooking.ServiceDefaults`, so a deploy built from an older commit and a newer one differ only by that
+project.
+
 ## RabbitMQ
 
 Supply `RABBITMQ_USER` and `RABBITMQ_PASSWORD` in Dokploy's Compose **Environment** editor before
@@ -188,6 +199,24 @@ Then browse `http://localhost:15672` and sign in with a broker operator account 
 a management tag and the required vhost permissions. An untagged application account
 cannot log into this UI, even when its API connection works. See
 [management permissions](https://www.rabbitmq.com/docs/management#permissions).
+
+### Check the node name before recreating `rabbitmq`
+
+The `rabbitmq` service sets no `hostname:`, so Docker uses the container ID as the hostname, and RabbitMQ
+derives its node name (`rabbit@<hostname>`) and its data directory from it. A recreated container gets a new
+hostname, so the broker can start with an empty node while the old data stays in the `rabbitmq-data`
+volume under the old node name. Before any step that recreates this container (a Compose change to the
+service, `--force-recreate`, or a full redeploy that changes its definition), record the live name from the
+**RabbitMQ container terminal**:
+
+```sh
+rabbitmqctl status | grep -i "^Node name"
+ls /var/lib/rabbitmq/mnesia
+```
+
+After the redeploy, run the same two commands. If the node name changed, the queues, policies, and users
+live under the old directory. Restore the old name for the new container (an explicit `hostname:` set to the
+old value) rather than recreating the topology. The commands were run against the local dev broker, where `rabbitmqctl status` prints `Node name: rabbit@<container id>` and `mnesia` holds one directory per past container. This repo's root `docker-compose.yml` was not changed for this in Phase 7, and the check has not been run against the real VPS.
 
 ### Existing-broker account setup
 

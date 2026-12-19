@@ -39,15 +39,24 @@ measurement found.
 
 ## Architecture
 
-Current layout (five projects, dependencies point inward):
+Current layout (five layers plus two host-side projects, dependencies point inward):
 
 ```
 PatientBooking.Api.Common          → shared contracts, config models, Outcome/AppError types; no business logic
 PatientBooking.Api.Domain          → entities (ApplicationUser on Identity.Stores); references Common
 PatientBooking.Api.Application     → feature slices (Features/<Area>/<UseCase>/) + ports in Abstractions/ (IPatientBookingDbContext, ICurrentUser, ...); references Common, Domain
 PatientBooking.Api.Infrastructure  → PatientBookingDbContext, configurations, migrations, Security, Identity, RabbitMQ, MailKit, Google; references Application, Domain
-PatientBooking.Api                 → presentation: Minimal API endpoints (Features/), background services, Program.cs; references Application, Infrastructure
+PatientBooking.Api                 → presentation: Minimal API endpoints (Features/), background services, Program.cs; references Application, Infrastructure, ServiceDefaults
+PatientBooking.ServiceDefaults     → OpenTelemetry, service discovery, /health/live + /health/ready mapping; shared by hosts, references no layer
+PatientBooking.AppHost             → Aspire 17 local orchestration only (SQL Server, RabbitMQ, smtp4dev, Api, manual migrator); builds the Api, never deployed
 ```
+
+- **Local orchestration (Phase 7, done).** `aspire start --apphost PatientBooking.AppHost/PatientBooking.AppHost.csproj`
+  (or `aspire run`) boots SQL Server, RabbitMQ, smtp4dev, and the Api with the live OTel dashboard. `aspire` is
+  not always on `PATH`; the WinGet link is `%LOCALAPPDATA%\Microsoft\WinGet\Links\aspire.exe`. The AppHost
+  does not migrate: run `aspire resource migrator start` once. `docker/dev.compose.yaml` stays as the
+  `dotnet watch` + Seq fallback. The AppHost never generates Dokploy's file; the hand-written root
+  `docker-compose.yml` is the only deploy source (ADR 008). Stop `aspire` after every smoke run.
 
 - **Presentation is Minimal APIs (Phase 5, done).** One `internal sealed <UseCase>Endpoint : IEndpoint`
   per feature in `PatientBooking.Api/Features/<Area>/`, mapping a full literal route, `.WithName`,
@@ -91,7 +100,7 @@ PatientBooking.Api                 → presentation: Minimal API endpoints (Feat
   and the HMAC `LookupProtector` makes them queryable. Never log PII at Information or below.
 - **Every endpoint is explicitly authorized.** `.RequireAuthorization(...)` or `.AllowAnonymous()`
   on every `IEndpoint` route; `get_endpoint_map` must report 0 unmarked routes. The health
-  probes (`/health/live`, `/health/ready`) are `.AllowAnonymous()` and `.ShortCircuit()`, so they skip auth and rate limiting.
+  probes (`/health/live`, `/health/ready`, mapped by `ServiceDefaults.MapDefaultEndpoints()`) are `.AllowAnonymous()` and `.ShortCircuit()`, so they skip auth and rate limiting.
 - **Links and origins come from config.** `App:PublicBaseUrl` (required `https` origin outside
   Development) builds email links; `Cors:AllowedOrigins` is empty by default, which denies every
   cross-origin request. See ADR 007 for the Bearer-only assumption behind `EnableForHttps` compression.
@@ -107,7 +116,8 @@ PatientBooking.Api                 → presentation: Minimal API endpoints (Feat
 | Mapping | Riok.Mapperly (source generator) |
 | Validation | FluentValidation + body DataAnnotations at the API boundary (`RequestValidationFilterFactory`; `BindingFailureFilterFactory` for missing parameters) |
 | Errors | C# 15 `Outcome`/`Outcome<T>` unions over a `closed` `AppError` for expected failures, ProblemDetails with `extensions.code` via `Errors/Problems.cs` + `GlobalExceptionHandler` |
-| Observability | Serilog (console, file, Seq) + OpenTelemetry (traces + metrics, OTLP) |
+| Observability | Serilog (console, file, Seq) for structured logs; OpenTelemetry (traces + metrics, OTLP) via `ServiceDefaults`, including RabbitMQ publish/consume spans |
+| Orchestration | Aspire 17 `AppHost` for local runs (`Aspire.Hosting.*` 17.0.2); Dokploy deploys the root `docker-compose.yml` |
 | API docs | `Microsoft.AspNetCore.OpenApi` + Scalar (not Swashbuckle) |
 | Tests | xUnit v3 on Microsoft.Testing.Platform, Testcontainers (SQL Server, RabbitMQ, smtp4dev) |
 

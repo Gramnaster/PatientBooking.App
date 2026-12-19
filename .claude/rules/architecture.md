@@ -17,6 +17,12 @@ rules apply it; where a generic kit default differs, this file and `AGENTS.md` w
 - **Boundaries are enforced by project references.** If two layers must not couple, they have no reference. Run `get_project_graph` before adding a project or reference.
 - **Vertical slices (Phase 4, done).** Each use case is a folder `Features/<Area>/<UseCase>/` holding its request DTO, validator, and one `public sealed <UseCase>Handler` with `HandleAsync(..., CancellationToken)`. Code shared by two or more slices of an area goes in `Features/<Area>/Common/` (not `Shared`, which CA1716 rejects). Register each new handler in `ApplicationModule.AddApplication()`; its `IEndpoint` takes it as a `HandleAsync` parameter resolved from DI. Never reintroduce a per-area service class or interface.
 
+## Hosting projects (Phase 7)
+
+- **`PatientBooking.ServiceDefaults`** holds `AddServiceDefaults()` (OpenTelemetry, service discovery, the `ready` health-check collection) and `MapDefaultEndpoints()` (`/health/live`, `/health/ready` with `.ShortCircuit()` and `.AllowAnonymous()`). The Api is its only consumer, it references no layer project, and it adds no default resilience handler because the HIBP client carries its own.
+- **`PatientBooking.AppHost`** is local orchestration only (`aspire start`). It references the Api with `ReferenceOutputAssembly="false"` (so navigator's `get_project_graph` shows no edge for it) and is not copied into the Dockerfile. It never generates deploy files: Dokploy deploys the hand-written root `docker-compose.yml` (ADR 008).
+- **Both use the plain `Microsoft.NET.Sdk`** with central package versions. `Aspire.AppHost.Sdk` is obsolete in Aspire 17 and fails the build with ASPIRE012.
+
 ## Data access
 
 - **No repository pattern over EF Core.** Slice handlers inject `IPatientBookingDbContext` (DbSets, `Database`, `ChangeTracker`, `SaveChangesAsync`); Infrastructure, the Api project, and the tests use `PatientBookingDbContext`. The context is already the unit of work and repository, and a wrapper hides change tracking, batching, and compiled queries.

@@ -326,3 +326,24 @@ above, none of them about the email architecture:
 
 Not verified on the real VPS - all three corrections are grounded in Docker's and Dokploy's own
 documentation plus this repo's actual `docker-compose.yml`, not in an actual run of the procedure.
+
+## Phase 7: Aspire AppHost added, Dokploy file unchanged (2026-12-19)
+
+`PatientBooking.AppHost` (Aspire 17) and `PatientBooking.ServiceDefaults` were added for local runs. Dokploy
+still builds the root `Dockerfile` and runs the hand-written root `docker-compose.yml`; nothing generates it.
+JP chose that after a measured probe of `Aspire.Hosting.Docker` 17.0.2 (see ADR 008 section 7): the publisher
+needed a callback that rewrote most of the file, and its raw output added a second forwarded-headers pass,
+connection-string variables that embed the password, and an `aspire` network. The Dockerfile gained one
+`COPY` line for the ServiceDefaults `.csproj`, because its restore layer lists every project the Api references.
+The AppHost is not copied into the image.
+
+**Open risk (pre-existing, found by an independent review, not fixed here):** the `rabbitmq` service has no
+`hostname:`. RabbitMQ's node name and data directory follow the container hostname, which changes whenever
+the container is recreated. Before recreating it, read the live node name with `rabbitmqctl status` and compare
+it with the directory under `/var/lib/rabbitmq/mnesia`; the runbook has the steps. Pinning `hostname:` is a
+Compose change for a later phase and must use the value the live broker already reports. `inferred` from
+RabbitMQ's documented node-naming behavior and Docker's default hostname, not run on the VPS.
+
+Two other pre-existing items from the same review, both unchanged: `api` publishes `8080:8080` (the compose file's own
+comment says it is safe only while the VPS firewall blocks 8080), and the SQL Server healthcheck passes the SA password to `sqlcmd -P` in the process
+arguments inside the container.
