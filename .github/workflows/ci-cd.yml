@@ -20,9 +20,10 @@ jobs:
           dotnet-version: "11.0.x"
 
       - run: dotnet restore PatientBooking.App.slnx
+      - run: dotnet format PatientBooking.App.slnx --verify-no-changes --no-restore
       - run: dotnet build PatientBooking.App.slnx -c Release --no-restore
-      # dotnet test intentionally omitted - no test project exists yet (see testing.md).
-      # Add it here once xUnit + WebApplicationFactory + Testcontainers land.
+      # Testcontainers uses the runner's Docker; the fixtures generate their own keys, so no secrets.
+      - run: dotnet test PatientBooking.App.slnx -c Release --no-build
 
       # Dokploy builds this same Dockerfile directly from the repo on deploy - no GHCR push here
       # anymore. Build it (unpushed) so a broken Dockerfile fails fast in CI instead of only
