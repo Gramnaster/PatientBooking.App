@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <UserSecretsId>7c1b5f0e-3b0a-4d6e-9a53-2f8d6c4e1a90</UserSecretsId>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Aspire.Hosting.AppHost" />
+    <PackageReference Include="Aspire.Hosting.Dotnet" />
+    <PackageReference Include="Aspire.Hosting.RabbitMQ" />
+    <PackageReference Include="Aspire.Hosting.SqlServer" />
+    <!-- Lifts the transitive 10.0.15 past GHSA-jhxf-6qff-p2jg (NU1903). -->
+    <PackageReference Include="Microsoft.Bcl.Cryptography" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- AddDotnetProject takes a path, so this reference only builds the Api first and keeps the AppHost to Api graph edge. -->
+    <ProjectReference Include="..\PatientBooking.Api\PatientBooking.Api.csproj" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+
+</Project>

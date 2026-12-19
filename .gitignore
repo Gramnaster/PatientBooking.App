@@ -5,6 +5,8 @@
 
 # docker-compose secrets (see .env.example for the template) - never commit real values
 .env
+.env.*
+!.env*.example
 
 # local dev-infra compose secrets (see docker/.env.dev.example for the template)
 docker/.env.dev

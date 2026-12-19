@@ -140,6 +140,10 @@ dotnet_diagnostic.CA1515.severity = none
 [PatientBooking.Api/Features/**.cs]
 dotnet_diagnostic.CA1812.severity = none
 
+# MA0048: AppHost.cs is the Aspire entry file by convention; its top-level statements compile to class Program.
+[PatientBooking.AppHost/AppHost.cs]
+dotnet_diagnostic.MA0048.severity = none
+
 # xUnit v3 requires public test classes, and their fixtures/collections share that accessibility.
 [PatientBooking.Api.Tests/**.cs]
 dotnet_diagnostic.CA1515.severity = none
