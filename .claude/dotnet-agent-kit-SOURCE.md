@@ -17,7 +17,7 @@
 | `rules/workflow.md` | IndustrialHinterlands | Verbatim |
 | `rules/coding-style.md` | IndustrialHinterlands + previous PatientBooking comment rules | Analyzer table matched to this repo's `.editorconfig` |
 | `rules/testing.md`, `packages.md` | IndustrialHinterlands | Rewritten for SQL Server/RabbitMQ/smtp4dev Testcontainers and root-level central package management |
-| `rules/architecture.md` | Previous PatientBooking | Controllers-vs-Minimal-API conflict removed: MVC now, `IEndpoint` at Phase 5 |
+| `rules/architecture.md` | Previous PatientBooking | Controllers-vs-Minimal-API conflict removed: `IEndpoint` Minimal APIs since Phase 5 |
 | `rules/security.md`, `error-handling.md` | Previous PatientBooking | Repo specifics added (user-secrets, Data Protection key ring, Result codes) |
 | `rules/agents.md`, `git-workflow.md`, `hooks.md`, `performance.md`, `priorities.md` | Previous PatientBooking | Kept; hook paths fixed |
 | `knowledge/dotnet-whats-new.md` | New | Full .NET 11 / C# 15 / ASP.NET Core 11 / EF Core 11 coverage, checked against Microsoft Learn "What's new" pages on 2026-12-18 |

@@ -1,91 +1,88 @@
 ---
 name: minimal-api
 description: >
-  HTTP endpoints for this repo: today's thin MVC controllers over BaseApiController
-  and Outcome<T>, and the Phase 5 target of one IEndpoint per feature with
-  TypedResults, endpoint filters, ProblemDetails, OpenAPI 3.2, and explicit
-  authorization. Use when adding, changing, reviewing, or migrating a route.
+  HTTP endpoints for this repo: one IEndpoint per feature under PatientBooking.Api/Features/,
+  discovered by MapEndpoints(), returning TypedResults unions built from Outcome/Outcome<T>,
+  with group-level binding and validation filters, ProblemDetails with extensions.code,
+  OpenAPI 3.2, and explicit authorization. Use when adding, changing, or reviewing a route.
 ---
 
-# Endpoints (MVC today, Minimal APIs at Phase 5)
+# Endpoints (Minimal APIs)
 
-Endpoints stay thin: bind HTTP, call one Application service method, and translate its
-`Outcome`/`Outcome<T>`. Business rules (double booking, cancellation windows, opening hours) live
-in the service or entity, never in the endpoint.
+Endpoints stay thin: bind HTTP, call one slice handler, and translate its `Outcome`/`Outcome<T>`.
+Business rules (double booking, cancellation windows, opening hours) live in the handler or
+entity, never in the endpoint. Phase 5 moved all 39 routes off MVC; there are no controllers.
 
-## Current state: MVC controllers
+## Where things live
 
 | Piece | Location |
 |---|---|
-| Controllers | `PatientBooking.Api/Controllers/<Resource>Controller.cs` |
-| Outcome to ProblemDetails mapping | `BaseApiController.ToActionResult`, status from `AppErrorStatusCodes.For` |
-| Boundary validation | `PatientBooking.Api/Filters/ValidationFilter.cs` (FluentValidation, global MVC filter) |
-| Unexpected exceptions | `PatientBooking.Api/Handlers/GlobalExceptionHandler.cs` |
-| Handlers, DTOs, validators | `PatientBooking.Api.Application/Features/<Area>/<UseCase>/` (shared types in `Features/<Area>/Common/`), registered in `ApplicationModule.cs` |
+| Endpoints | `PatientBooking.Api/Features/<Area>/<UseCase>Endpoint.cs` (`internal sealed`, one per feature) |
+| Discovery | `Endpoints/IEndpoint.cs`, `Endpoints/EndpointRouteBuilderExtensions.cs` (`MapEndpoints()`, sorted by full name) |
+| Composition | `ApiModule.cs`: `AddApi()` (JSON enums as strings, `ThrowOnBadRequest = false`, ProblemDetails, authorization policies, OpenAPI) and `MapApi()` (one group with both filter factories) |
+| Outcome to HTTP | `Endpoints/OutcomeResults.cs` (`ToOk`, `ToNoContent`), `Errors/Problems.cs` (`For`, `StatusCodeFor`, `Validation`) |
+| Boundary validation | `Filters/RequestValidationFilterFactory.cs` (body DataAnnotations, then FluentValidation `IValidator<T>`) |
+| Binding failures | `Filters/BindingFailureFilterFactory.cs` (missing body, header, or query value: 400 ValidationProblem, or 415 when a body arrives with no Content-Type) |
+| Authorization policies | `Authorization/` (`AuthorizationPolicies.AdminOrEmployee` + its handler) |
+| Unexpected exceptions | `Handlers/GlobalExceptionHandler.cs` |
+| Handlers, DTOs, validators | `PatientBooking.Api.Application/Features/<Area>/<UseCase>/`, registered in `ApplicationModule.cs` |
 
 ```csharp
-[Route("api/[controller]")]
-[ApiController]
-[Authorize(Roles = "Patient")]
-public class BookingController(IBookingService bookingService) : BaseApiController
+internal sealed class DeleteClinicEndpoint : IEndpoint
 {
-    [HttpGet("{id:int}")]
-    public async Task<ActionResult<GetBookingDto>> GetBookingAsync(int id, CancellationToken ct) =>
-        ToActionResult(await bookingService.GetByIdAsync(id, ct));
-}
-```
-
-- Every controller or action carries `[Authorize]` (roles: `Admin`, `Employee`, `Patient`) or
-  `[AllowAnonymous]`. Confirm with `get_endpoint_map`: 0 `unmarked` rows (39 routes at Phase 1).
-- Route constraints (`{id:int}`) reject malformed IDs before the action runs.
-- Expected failures come back as a closed `AppError` case (`NotFoundError`, `ConflictError`,
-  `ForbiddenError`, ...) with a stable `<module>.<reason>` code. `ToActionResult` turns it into
-  RFC 9457 ProblemDetails with the code in `extensions.code`. Do not catch exceptions here.
-- Writes that clients may retry take an `Idempotency-Key` header (see `BookingController`).
-- Until Phase 5, add routes as controller actions. Do not mix single Minimal API endpoints in.
-
-## Phase 5 target: one `IEndpoint` per feature
-
-```csharp
-internal sealed class CancelBooking : IEndpoint
-{
-    public void MapEndpoint(IEndpointRouteBuilder app) =>
-        app.MapDelete("/api/Booking/{id:int}", HandleAsync)
-            .WithName("CancelBooking")
-            .WithTags("Booking")
-            .RequireAuthorization(policy => policy.RequireRole("Patient"));
+    public void Map(IEndpointRouteBuilder endpoints)
+    {
+        endpoints
+            .MapDelete("/api/Clinic/{id:int}", HandleAsync)
+            .WithName("DeleteClinic")
+            .WithSummary("Deletes a clinic (Admin).")
+            .WithTags("Clinic")
+            .RequireAuthorization(new AuthorizeAttribute { Roles = "Admin" });
+    }
 
     private static async Task<Results<NoContent, ProblemHttpResult>> HandleAsync(
-        int id, IBookingService bookings, CancellationToken ct) =>
-        await bookings.CancelBookingAsync(id, ct) switch
-        {
-            Success => TypedResults.NoContent(),
-            AppError error => TypedResults.Problem(
-                detail: error.Detail,
-                statusCode: AppErrorStatusCodes.For(error),
-                extensions: new Dictionary<string, object?> { ["code"] = error.Code }),
-        };
+        int id,
+        DeleteClinicHandler handler,
+        CancellationToken ct
+    ) => OutcomeResults.ToNoContent(await handler.HandleAsync(id, ct));
 }
 ```
 
-- `app.MapEndpoints()` discovers every `IEndpoint` in the assembly; `Program.cs` never lists routes.
-- Return `TypedResults` through `Results<...>` so OpenAPI learns each status without `.Produces`.
-- Services return the C# 15 unions `Outcome`/`Outcome<T>` (Phase 3), so the switch above is
-  exhaustive with no discard arm, and `AppErrorStatusCodes.For` has no discard arm either. In an
-  async method, CA1508 misreads union switch arms as always true: use a one-site `#pragma` with
-  that reason. An `AppError` converts to both unions, so never overload a helper on `Outcome` and
-  `Outcome<T>`.
-- Keep route paths and casing byte-identical to the MVC routes (`/api/Booking/...`). A changed
-  path is a breaking change that needs JP's approval.
-- `.WithName(...)` on every route; names become OpenAPI operation IDs, so keep them stable.
+- Map the full literal route (no route-prefix groups), so `get_endpoint_map` resolves every path.
+  Paths and casing stay byte-identical (`/api/Booking/...`); a changed path needs JP's approval.
+- Every route carries `.WithName` (the OpenAPI operationId, keep it stable), `.WithSummary`,
+  `.WithTags`, and explicit auth: `.AllowAnonymous()`, `.RequireAuthorization()`,
+  `.RequireAuthorization(new AuthorizeAttribute { Roles = "Patient" })`, or a named policy such as
+  `AuthorizationPolicies.AdminOrEmployee`. Never the policy-builder lambda overload: it adds no
+  `IAuthorizeData`, so `BearerSecurityRequirementOperationTransformer` drops Bearer from OpenAPI.
+  Confirm with `get_endpoint_map`: 39 `minimal-api` rows, 0 `unmarked`.
+- `HandleAsync` takes the slice handler (resolved from DI, no attribute) and `CancellationToken`
+  last, and returns `Results<Ok<T>, ProblemHttpResult>` or `Results<NoContent, ProblemHttpResult>`.
+  Keep the status codes the route already has: do not switch an existing 200 to `Created`.
+- Body parameters carry `[FromBody]` and keep the name the validators and clients expect; the
+  binding filter reports a missing value under that name. Headers use
+  `[FromHeader(Name = "Idempotency-Key")]` (see `CreateBookingEndpoint`).
+- XML docs on `HandleAsync` reach OpenAPI only when the method is `internal`: the XML comment
+  generator skips `private` members.
+- Expected failures come back as a closed `AppError` case with a stable `<module>.<reason>` code.
+  `Problems.For` turns it into RFC 9457 ProblemDetails with `extensions.code`; type, title, and
+  `traceId` come from `IProblemDetailsService`. Do not catch exceptions here.
+- Switches over `Outcome`/`AppError` have no discard arm. In an async method, CA1508 misreads union
+  switch arms as always true, which is why `OutcomeResults` switches in non-async helpers. An
+  `AppError` converts to both unions, so never overload a helper on `Outcome` and `Outcome<T>`.
 
 ## Validation and filters (ASP.NET Core 11)
 
-- FluentValidation stays the boundary validator. In Minimal APIs run it from an endpoint filter
-  and answer `TypedResults.ValidationProblem(errors)`.
+- `RequestValidationFilterFactory` runs once per endpoint that has a `[FromBody]` parameter:
+  body DataAnnotations (plus implicit required for non-nullable references) first, then every
+  registered `IValidator<T>`. Failures answer `TypedResults.ValidationProblem` with
+  `code: validation-failed`. Endpoints never add validation filters one by one.
+- With `ThrowOnBadRequest = false`, only missing-value binding failures reach endpoint filters
+  (status already 400). Malformed JSON is answered by the framework before filters run; a
+  `CustomizeProblemDetails` hook adds `code: validation-failed` to those for `IEndpoint` routes.
+  A non-JSON Content-Type gets an empty 415, which `UseStatusCodePages` gives a ProblemDetails body.
 - Built-in `AddValidation()` also supports `AsyncValidationAttribute` and
-  `IAsyncValidatableObject`, with localized messages through `AddLocalization()`.
-- Endpoint filters now run even when parameter binding fails, so a filter can shape the 400.
+  `IAsyncValidatableObject`; this repo does not use it, so FluentValidation stays the one source.
 - `[ShortCircuit]` (or `.ShortCircuit()`) ends the pipeline right after routing; use it for
   health probes only, never for authorized routes.
 
@@ -94,12 +91,13 @@ internal sealed class CancelBooking : IEndpoint
 `Microsoft.AspNetCore.OpenApi` 11 emits OpenAPI 3.2 by default (opt back with
 `options.OpenApiVersion = OpenApiSpecVersion.OpenApi3_1`), marks `[Obsolete]` actions
 `deprecated: true`, and describes binary responses as `format: binary`. The Bearer scheme comes
-from `OpenApi/BearerSecuritySchemeTransformer.cs`. `MapOpenApi()` and `MapScalarApiReference()`
+from `OpenApi/BearerSecuritySchemeTransformer.cs`; `BearerSecurityRequirementOperationTransformer.cs` adds the requirement to every operation with `IAuthorizeData` and no `IAllowAnonymous`. `MapOpenApi()` and `MapScalarApiReference()`
 are public in every environment by choice (solo project, doubles as docs).
 
 ## Done for an endpoint
 
 - `get_endpoint_map` shows the intended authorization on every new or moved route.
+- `/openapi/v1.json` lists the route with its operationId, status codes, and Bearer only if authorized.
 - Integration tests cover 401, cross-patient 404, valid input, and invalid input
   (`aspnet-testing` skill).
 - `dotnet build PatientBooking.App.slnx` stays at 0 warnings.

@@ -19,7 +19,8 @@ token, or session scheme beside these (`AGENTS.md`, Security guardrails).
 |---|---|
 | Identity, JWT Bearer, Data Protection, rate limiter setup | `PatientBooking.Api/Program.cs` |
 | Login, refresh, 2FA, Google, account deletion | `PatientBooking.Api.Application/Features/Auth/<UseCase>/` (token issuing in `Features/Auth/Common/TokenIssuer.cs`) |
-| Auth routes | `PatientBooking.Api/Controllers/AuthController.cs` |
+| Auth routes | `PatientBooking.Api/Features/Auth/<UseCase>Endpoint.cs` (one `IEndpoint` per route group) |
+| Policies | `PatientBooking.Api/Authorization/` (`AuthorizationPolicies.AdminOrEmployee`, registered in `ApiModule.AddApi()`) |
 | Settings | `Common/Models/Config/JwtSettings.cs`, `GoogleAuthSettings.cs`, `LookupProtectionSettings.cs` |
 | Refresh token entity | `PatientBooking.Api.Domain/RefreshToken.cs` (SHA-256 hash only, `[Timestamp]` row version) |
 | Breached passwords | `HaveIBeenPwnedPasswordChecker` (typed `HttpClient`, k-anonymity range API) |
@@ -42,13 +43,16 @@ token, or session scheme beside these (`AGENTS.md`, Security guardrails).
 
 Roles are derived from profile tables, not `IdentityRole` (`ResolveRoleAsync`): a row in
 `Admins` means `Admin`, an active `Employees` row means `Employee`, a `Patients` row means
-`Patient`. The role becomes a claim in the issued JWT, and controllers use
-`[Authorize(Roles = "...")]`. `AddRoles` is not part of the design; do not introduce role
+`Patient`. The role becomes a claim in the issued JWT, and endpoints use
+`.RequireAuthorization(new AuthorizeAttribute { Roles = "..." })`; clinic-staff routes use the
+`AdminOrEmployee` policy, whose handler checks the employee's clinic against the `clinicId` route value. `AddRoles` is not part of the design; do not introduce role
 tables.
 
 ## Rules for every change
 
-- Every controller or action has `[Authorize]`/`[Authorize(Roles = ...)]` or `[AllowAnonymous]`.
+- Every `IEndpoint` route has `.RequireAuthorization(...)` or `.AllowAnonymous()`. Pass roles as an
+  `AuthorizeAttribute` or a named policy, never the policy-builder lambda (it hides the route from
+  the OpenAPI Bearer transformer).
   `get_endpoint_map` must report 0 unmarked routes.
 - Scope data by the caller inside the query (current user's patient ID), and answer 404, not 403,
   for another patient's resource so IDs cannot be probed.

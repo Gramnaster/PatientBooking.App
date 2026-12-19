@@ -10,7 +10,7 @@ description: >
 ## Shape
 
 - File-scoped namespaces. One top-level type per file, named after the type.
-- `internal` by default. Make a type `public` only when another assembly, MVC controller discovery, DI resolution from the test assembly, or the test framework needs it.
+- `internal` by default. Make a type `public` only when another assembly, DI resolution from the test assembly, or the test framework needs it.
 - `sealed` on every class not built for inheritance.
 - Primary constructors for injected dependencies. The parameter is the field, so write no `_field` copies.
 - `sealed record` for request and response DTOs and value objects.
@@ -40,7 +40,7 @@ Production projects run SonarAnalyzer, Roslynator, Meziantou, AsyncFixer, IDispo
 
 | Rule | Trigger | Fix |
 |---|---|---|
-| CA1515 | `public` type in the Api project | Make it `internal`. Controllers, background services, and tests are exempt in `.editorconfig`; `Program` keeps a scoped suppression for `WebApplicationFactory<Program>` |
+| CA1515 | `public` type in the Api project | Make it `internal`. Background services and tests are exempt in `.editorconfig`, and `Problems`/`OutcomeResults` keep scoped suppressions for `AppErrorMappingTests`; `Program` keeps a scoped suppression for `WebApplicationFactory<Program>` |
 | CA1812 | Internal class only created by DI or a generic registration | `[SuppressMessage("Performance", "CA1812", Justification = "Activated by ...")]` naming the registration |
 | CA1819 | Array property | Return `IReadOnlyList<T>`; EF `[Timestamp] byte[]` keeps a scoped suppression |
 | CA2227 | Settable collection property | Get-only with an initializer |

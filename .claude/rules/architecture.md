@@ -5,17 +5,17 @@ rules apply it; where a generic kit default differs, this file and `AGENTS.md` w
 
 ## Presentation
 
-- **Today: MVC controllers.** `[ApiController]` + attribute routing under `PatientBooking.Api/Controllers/`, each action one service call translated by `BaseApiController.ToActionResult`. Add routes as controller actions until Phase 5.
-- **Phase 5 target: Minimal APIs.** One `IEndpoint` per feature in its own file, discovered by `app.MapEndpoints()`, returning `TypedResults`. `Program.cs` never lists routes inline or calls per-feature `Map*Endpoints()` methods.
-- **No partial migration.** Do not add single Minimal API endpoints beside the controllers before Phase 5; mixed styles make the cutover harder to verify.
-- **Route stability.** Paths and casing (`/api/Booking/...`) stay byte-identical through the cutover; a changed path needs JP's approval.
+- **Minimal APIs (Phase 5, done).** One `internal sealed <UseCase>Endpoint : IEndpoint` per feature under `PatientBooking.Api/Features/<Area>/`, discovered by `MapEndpoints()` (reflection, sorted by full name) inside `ApiModule.MapApi()`. Each maps a full literal route with `.WithName`, `.WithSummary`, `.WithTags`, and explicit `.RequireAuthorization(...)` or `.AllowAnonymous()`, and its static `HandleAsync` takes the slice handler plus `CancellationToken` and returns `OutcomeResults.ToOk`/`ToNoContent`. `Program.cs` never lists routes inline or calls per-feature `Map*Endpoints()` methods.
+- **No MVC.** There are no controllers, `AddControllers()`, or MVC filters. Cross-cutting request work is a group-level endpoint filter factory in `PatientBooking.Api/Filters/` (`BindingFailureFilterFactory`, `RequestValidationFilterFactory`), and role or clinic checks are authorization policies (`AuthorizationPolicies.AdminOrEmployee`).
+- **Role checks need `IAuthorizeData`.** Use `.RequireAuthorization()`, `.RequireAuthorization(new AuthorizeAttribute { Roles = "..." })`, or a named policy. The policy-builder lambda overload adds no `IAuthorizeData`, so `BearerSecurityRequirementOperationTransformer` would drop the Bearer requirement from OpenAPI.
+- **Route stability.** Paths and casing (`/api/Booking/...`) stay byte-identical; a changed path needs JP's approval.
 
 ## Layers and dependencies
 
 - **Dependency direction is inward.** Domain depends on nothing it does not own. Application depends on Domain. Infrastructure depends on Application and Domain. Presentation composes everything.
 - **Infrastructure owns the adapters.** `PatientBooking.Api.Infrastructure` holds `PatientBookingDbContext`, entity configurations, migrations, the Data Protection converters, Identity services, RabbitMQ, MailKit, and Google token validation. Application reaches them only through its ports in `Abstractions/` (`IPatientBookingDbContext`, `IPasswordSignInChecker`, `IGoogleTokenValidator`, `IAccountEmailSender`). `ICurrentUser` is the one port the Api project implements (`HttpContextCurrentUser`).
 - **Boundaries are enforced by project references.** If two layers must not couple, they have no reference. Run `get_project_graph` before adding a project or reference.
-- **Vertical slices (Phase 4, done).** Each use case is a folder `Features/<Area>/<UseCase>/` holding its request DTO, validator, and one `public sealed <UseCase>Handler` with `HandleAsync(..., CancellationToken)`. Code shared by two or more slices of an area goes in `Features/<Area>/Common/` (not `Shared`, which CA1716 rejects). Register each new handler in `ApplicationModule.AddApplication()`; controllers take it as a `[FromServices]` action parameter. Never reintroduce a per-area service class or interface.
+- **Vertical slices (Phase 4, done).** Each use case is a folder `Features/<Area>/<UseCase>/` holding its request DTO, validator, and one `public sealed <UseCase>Handler` with `HandleAsync(..., CancellationToken)`. Code shared by two or more slices of an area goes in `Features/<Area>/Common/` (not `Shared`, which CA1716 rejects). Register each new handler in `ApplicationModule.AddApplication()`; its `IEndpoint` takes it as a `HandleAsync` parameter resolved from DI. Never reintroduce a per-area service class or interface.
 
 ## Data access
 

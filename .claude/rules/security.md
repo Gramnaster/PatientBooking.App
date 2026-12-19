@@ -41,7 +41,7 @@ db.Database.ExecuteSqlRaw("SELECT * FROM Orders WHERE Id = '" + id + "'");
 
 ## Authentication and Authorization
 
-- **Always add `[Authorize]` or `[AllowAnonymous]` explicitly on every controller or endpoint.** Ambiguous auth is a security hole. Never rely on a global default without also making intent explicit at the endpoint level.
+- **Always add `[Authorize]` or `[AllowAnonymous]` explicitly on every endpoint (`.RequireAuthorization(...)` / `.AllowAnonymous()` on Minimal APIs).** Ambiguous auth is a security hole. Never rely on a global default without also making intent explicit at the endpoint level.
 
 ```csharp
 // DO

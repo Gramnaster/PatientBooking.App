@@ -75,8 +75,8 @@ public sealed class BookingCancellationEndpointTests(BookingEndpointTestFixture 
 ## Coverage expectations for an endpoint
 
 401 without a token, 404 for another patient's resource, the happy path, and invalid input
-(400 with ProblemDetails). Endpoint changes in Phase 5 must keep every existing assertion
-unchanged; the 24 baseline tests are the regression floor.
+(400 with ProblemDetails). Endpoint changes must keep every existing assertion unchanged; the
+64 tests after Phase 5 are the regression floor.
 
 ## Gaps
 

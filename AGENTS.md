@@ -46,21 +46,23 @@ PatientBooking.Api.Common          → shared contracts, config models, Outcome/
 PatientBooking.Api.Domain          → entities (ApplicationUser on Identity.Stores); references Common
 PatientBooking.Api.Application     → feature slices (Features/<Area>/<UseCase>/) + ports in Abstractions/ (IPatientBookingDbContext, ICurrentUser, ...); references Common, Domain
 PatientBooking.Api.Infrastructure  → PatientBookingDbContext, configurations, migrations, Security, Identity, RabbitMQ, MailKit, Google; references Application, Domain
-PatientBooking.Api                 → presentation: MVC controllers, background services, Program.cs; references Application, Infrastructure
+PatientBooking.Api                 → presentation: Minimal API endpoints (Features/), background services, Program.cs; references Application, Infrastructure
 ```
 
-- **Presentation today is MVC controllers** (`[ApiController]` + attribute routing), thin and
-  each action resolving its slice handler with `[FromServices]`. **Target (Phase 5): Minimal APIs**
-  with one `IEndpoint` per feature and `TypedResults`. Until Phase 5 lands, extend the controllers;
-  do not mix in Minimal API endpoints piecemeal.
+- **Presentation is Minimal APIs (Phase 5, done).** One `internal sealed <UseCase>Endpoint : IEndpoint`
+  per feature in `PatientBooking.Api/Features/<Area>/`, mapping a full literal route, `.WithName`,
+  `.WithSummary`, explicit auth, and a static `HandleAsync` that takes the slice handler and
+  `CancellationToken` and returns a `TypedResults` union through `OutcomeResults.ToOk`/`ToNoContent`.
+  `ApiModule.MapApi()` maps every `IEndpoint` (reflection, sorted by name) under one group carrying
+  `BindingFailureFilterFactory` and `RequestValidationFilterFactory`, so a new route never edits
+  `Program.cs`. No MVC controllers: do not reintroduce `AddControllers`.
 - **Application is vertical slices (Phase 4, done).** Each use case lives in
   `Features/<Area>/<UseCase>/` (Auth, Bookings, Clinics, Employees) with its request DTO, validator,
   and one `public sealed <UseCase>Handler` exposing `HandleAsync(..., CancellationToken)`. Code two
   or more slices of one area share sits in `Features/<Area>/Common/` (`Common`, not `Shared`: CA1716
   rejects the VB keyword). `ApplicationModule.AddApplication()` registers every handler explicitly
   (scoped, no MediatR, no assembly scan) plus the validators. A new use case is a new slice folder
-  and one registration line. Phase 5 (Minimal APIs) is the remaining layering work; do not start it
-  outside that phase.
+  and one registration line, plus its `IEndpoint` in the Api project.
 - **Domain:** moderate rules (double-booking prevention, cancellation windows, provider
   availability). Entities carry behavior for those rules; do not invent aggregates or domain
   events beyond what a rule needs.
@@ -87,8 +89,8 @@ PatientBooking.Api                 → presentation: MVC controllers, background
   before touching RabbitMQ, the outbox, consumer retries, or email.
 - **PII stays encrypted.** `PersonalDataProtector` (Data Protection) encrypts personal columns
   and the HMAC `LookupProtector` makes them queryable. Never log PII at Information or below.
-- **Every endpoint is explicitly authorized.** `[Authorize]` or `[AllowAnonymous]` on every
-  controller/action; `get_endpoint_map` must report 0 unmarked routes.
+- **Every endpoint is explicitly authorized.** `.RequireAuthorization(...)` or `.AllowAnonymous()`
+  on every `IEndpoint` route; `get_endpoint_map` must report 0 unmarked routes.
 
 ## Tech stack
 
@@ -99,8 +101,8 @@ PatientBooking.Api                 → presentation: MVC controllers, background
 | Messaging | `RabbitMQ.Client` 7.x (raw), transactional outbox |
 | Email | MailKit / MimeKit |
 | Mapping | Riok.Mapperly (source generator) |
-| Validation | FluentValidation at the API boundary (`ValidationFilter`) |
-| Errors | C# 15 `Outcome`/`Outcome<T>` unions over a `closed` `AppError` for expected failures, ProblemDetails with `extensions.code` + `GlobalExceptionHandler` |
+| Validation | FluentValidation + body DataAnnotations at the API boundary (`RequestValidationFilterFactory`; `BindingFailureFilterFactory` for missing parameters) |
+| Errors | C# 15 `Outcome`/`Outcome<T>` unions over a `closed` `AppError` for expected failures, ProblemDetails with `extensions.code` via `Errors/Problems.cs` + `GlobalExceptionHandler` |
 | Observability | Serilog (console, file, Seq) + OpenTelemetry (traces + metrics, OTLP) |
 | API docs | `Microsoft.AspNetCore.OpenApi` + Scalar (not Swashbuckle) |
 | Tests | xUnit v3 on Microsoft.Testing.Platform, Testcontainers (SQL Server, RabbitMQ, smtp4dev) |
@@ -179,7 +181,7 @@ Generic C# skills live in `~/.claude/skills` / `~/.agents/skills` (`modern-cshar
 `dependency-injection`, `error-handling`, `migrate`, ...) and the `dotnet-web-api@jp-local`
 plugin. Never add a generic skill under the repo: a repo copy shadows the user-level one.
 The repo `minimal-api` and `verify` override their user-level namesakes on purpose: they
-carry this repo's Phase 5 endpoint shape and Done-means gate.
+carry this repo's `IEndpoint` shape and Done-means gate.
 
 Read the matching knowledge file before the work it covers:
 

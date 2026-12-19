@@ -30,12 +30,12 @@ approval of the exact command.
 
 ```
 Commit 3f2a91c "feat: add booking cancellation window"
-  PatientBooking.Api.Application/Services/BookingServices.cs
-  PatientBooking.Api/Controllers/BookingController.cs
+  PatientBooking.Api.Application/Features/Bookings/CancelBooking/CancelBookingHandler.cs
+  PatientBooking.Api/Features/Bookings/CancelBookingEndpoint.cs
   PatientBooking.Api.Tests/BookingCancellationEndpointTests.cs
 
 Handoff (.claude/handoff.md)
-  Pending: ownership check on GET /api/Booking/{id} (BookingController.cs), then the
+  Pending: ownership check on GET /api/Booking/{id} (GetBookingEndpoint.cs), then the
   cross-patient 404 test.
   Context: feature/booking-cancellation at 3f2a91c
 ```
