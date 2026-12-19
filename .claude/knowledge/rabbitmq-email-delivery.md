@@ -8,7 +8,7 @@ email delivery.
 ## Evidence and scope
 
 - Source inspected on the review date: the shared publisher/dispatcher/consumer, both
-  feature services (`BookingServices`, `UsersService`), the test project, Compose, and
+  feature code (then `BookingServices`/`UsersService`, now the `BookingPlacement` and `RegisterHandler` slices), the test project, Compose, and
   the deployment runbook.
 - This session **consolidated** what was previously two separate, structurally
   identical pipelines (booking confirmation and patient registration confirmation - each
@@ -16,11 +16,11 @@ email delivery.
   policy) into one shared pipeline. See "Current flow and ownership" below.
 - Confirmation resend, password reset, and login notifications are still traced
   separately and still send synchronously via `SmtpIdentityEmailSender` -
-  `UsersService.SendConfirmationEmailAsync` (used only by `ResendConfirmationEmailAsync`),
+  `ResendConfirmationHandler` (the resend-confirmation slice),
   `SendPasswordResetCodeAsync`/`SendPasswordResetLinkAsync`, and
   `SendLoginNotificationAsync` were deliberately left unchanged; only booking and
   registration confirmation go through the outbox.
-- **Employee registration (`EmployeeService.CreateEmployeeAsync`) sends no email at
+- **Employee registration (`CreateEmployeeHandler`) sends no email at
   all today** - not synchronously, not through any outbox. This was true before this
   change and is still true after it; employee-invitation email work is explicitly out
   of scope for this consolidation. Do not assume an employee email exists yet.
@@ -33,8 +33,8 @@ email delivery.
 One shared pipeline delivers every background-sent email kind (booking confirmation,
 registration confirmation, and any future kind):
 
-1. A feature service (`BookingServices.EnqueueConfirmationAsync`,
-   `UsersService.EnqueueConfirmationEmailAsync`) **composes** the email - Subject and
+1. A feature slice (`BookingPlacement.EnqueueConfirmationAsync`,
+   `RegisterHandler.EnqueueConfirmationEmailAsync`) **composes** the email - Subject and
    HtmlBody, using its own domain data (a decrypted patient name, a confirmation link) -
    and stages an `EmailOutboxMessage` row in the exact same database transaction as the
    business operation it belongs to (the booking insert; the Identity user + Patient
@@ -168,19 +168,19 @@ policy is needed.
 
 Source locations (relative to the repository root):
 
-- `PatientBooking.Api.Application/Services/BookingServices.cs`
-- `PatientBooking.Api.Application/Services/UsersService.cs`
-- `PatientBooking.Api.Application/Services/SmtpIdentityEmailSender.cs`
+- `PatientBooking.Api.Application/Features/Bookings/Common/BookingPlacement.cs`
+- `PatientBooking.Api.Application/Features/Auth/Register/RegisterHandler.cs`
+- `PatientBooking.Api.Infrastructure/Email/SmtpIdentityEmailSender.cs`
 - `PatientBooking.Api.Application/Messaging/EmailEnvelope.cs`
-- `PatientBooking.Api.Application/Messaging/RabbitMqEmailPublisher.cs`
-- `PatientBooking.Api.Application/Messaging/RabbitMqConnectionProvider.cs`
-- `PatientBooking.Api.Application/Contracts/IEmailEventPublisher.cs`
-- `PatientBooking.Api.Application/Contracts/IEmailTransportSender.cs`
+- `PatientBooking.Api.Infrastructure/Messaging/RabbitMqEmailPublisher.cs`
+- `PatientBooking.Api.Infrastructure/Messaging/RabbitMqConnectionProvider.cs`
+- `PatientBooking.Api.Application/Abstractions/Messaging/IEmailEventPublisher.cs`
+- `PatientBooking.Api.Application/Abstractions/Email/IEmailTransportSender.cs`
 - `PatientBooking.Api/BackgroundServices/EmailOutboxDispatcher.cs`
 - `PatientBooking.Api/BackgroundServices/EmailDeliveryConsumer.cs`
 - `PatientBooking.Api.Domain/EmailOutboxMessage.cs`,
   `PatientBooking.Api.Domain/SentEmailNotification.cs`
-- `PatientBooking.Api.Domain/Migrations/20260910135147_ConsolidateEmailDelivery.cs`
+- `PatientBooking.Api.Infrastructure/Persistence/Migrations/20260910135147_ConsolidateEmailDelivery.cs`
 - `PatientBooking.Api.Tests/EmailDeliveryConsumerTests.cs`
 - `PatientBooking.Api.Tests/PatientRegistrationEndpointTests.cs`
 - `PatientBooking.Api.Tests/BookingConfirmationEmailEndpointTests.cs`
@@ -253,7 +253,7 @@ places together, deliberately, rather than re-pulling the floating tag.
   into a future unrelated change.
 - Registration's confirmation-link expiry (`EmailEnvelope.ExpiresAtUtc`) is aligned to
   ASP.NET Core Identity's default `DataProtectionTokenProviderOptions.TokenLifespan`
-  (1 day) via `UsersService.ConfirmationLinkLifespan` - not an arbitrary timeout. If
+  (1 day) via `RegisterHandler.ConfirmationLinkLifespan` - not an arbitrary timeout. If
   that Identity default is ever configured explicitly in `Program.cs`, update the
   constant to match, or the queued email's expiry and the token's actual validity will
   drift apart.

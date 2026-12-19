@@ -44,23 +44,27 @@ Current layout (five projects, dependencies point inward):
 ```
 PatientBooking.Api.Common          → shared contracts, config models, Outcome/AppError types; no business logic
 PatientBooking.Api.Domain          → entities (ApplicationUser on Identity.Stores); references Common
-PatientBooking.Api.Application     → services/use cases + ports (IPatientBookingDbContext, ICurrentUser, ...); references Common, Domain
+PatientBooking.Api.Application     → feature slices (Features/<Area>/<UseCase>/) + ports in Abstractions/ (IPatientBookingDbContext, ICurrentUser, ...); references Common, Domain
 PatientBooking.Api.Infrastructure  → PatientBookingDbContext, configurations, migrations, Security, Identity, RabbitMQ, MailKit, Google; references Application, Domain
 PatientBooking.Api                 → presentation: MVC controllers, background services, Program.cs; references Application, Infrastructure
 ```
 
 - **Presentation today is MVC controllers** (`[ApiController]` + attribute routing), thin and
-  delegating to Application services. **Target (Phase 5): Minimal APIs** with one `IEndpoint`
-  per feature and `TypedResults`. Until Phase 5 lands, extend the controllers; do not mix in
-  Minimal API endpoints piecemeal.
-- **Remaining layering work (Phases 4 and 5):** Phase 2 extracted `PatientBooking.Api.Infrastructure`
-  and Phase 3 moved rules into Domain entities with C# 15 unions (both done). Phase 4 reorganizes Application into
-  vertical slices (`Features/<Feature>`), and Phase 5 cuts over to Minimal APIs. Do not start a
-  phase's restructuring outside that phase.
+  each action resolving its slice handler with `[FromServices]`. **Target (Phase 5): Minimal APIs**
+  with one `IEndpoint` per feature and `TypedResults`. Until Phase 5 lands, extend the controllers;
+  do not mix in Minimal API endpoints piecemeal.
+- **Application is vertical slices (Phase 4, done).** Each use case lives in
+  `Features/<Area>/<UseCase>/` (Auth, Bookings, Clinics, Employees) with its request DTO, validator,
+  and one `public sealed <UseCase>Handler` exposing `HandleAsync(..., CancellationToken)`. Code two
+  or more slices of one area share sits in `Features/<Area>/Common/` (`Common`, not `Shared`: CA1716
+  rejects the VB keyword). `ApplicationModule.AddApplication()` registers every handler explicitly
+  (scoped, no MediatR, no assembly scan) plus the validators. A new use case is a new slice folder
+  and one registration line. Phase 5 (Minimal APIs) is the remaining layering work; do not start it
+  outside that phase.
 - **Domain:** moderate rules (double-booking prevention, cancellation windows, provider
   availability). Entities carry behavior for those rules; do not invent aggregates or domain
   events beyond what a rule needs.
-- **Data access:** no repository wrapper. Application services inject the
+- **Data access:** no repository wrapper. Slice handlers inject the
   `IPatientBookingDbContext` port; Infrastructure, the Api project (Program.cs, filters,
   background services), and the tests use `PatientBookingDbContext` itself.
   Keep explicit `.Select(...)` projections wherever encrypted `ApplicationUser` columns are read

@@ -15,11 +15,11 @@ rules apply it; where a generic kit default differs, this file and `AGENTS.md` w
 - **Dependency direction is inward.** Domain depends on nothing it does not own. Application depends on Domain. Infrastructure depends on Application and Domain. Presentation composes everything.
 - **Infrastructure owns the adapters.** `PatientBooking.Api.Infrastructure` holds `PatientBookingDbContext`, entity configurations, migrations, the Data Protection converters, Identity services, RabbitMQ, MailKit, and Google token validation. Application reaches them only through its ports in `Abstractions/` (`IPatientBookingDbContext`, `IPasswordSignInChecker`, `IGoogleTokenValidator`, `IAccountEmailSender`). `ICurrentUser` is the one port the Api project implements (`HttpContextCurrentUser`).
 - **Boundaries are enforced by project references.** If two layers must not couple, they have no reference. Run `get_project_graph` before adding a project or reference.
-- **Vertical slices (Phase 4).** Application code moves from god-services (`UsersService`, `BookingServices`) into `Features/<Feature>/` folders. Until then, add code to the existing service for its area.
+- **Vertical slices (Phase 4, done).** Each use case is a folder `Features/<Area>/<UseCase>/` holding its request DTO, validator, and one `public sealed <UseCase>Handler` with `HandleAsync(..., CancellationToken)`. Code shared by two or more slices of an area goes in `Features/<Area>/Common/` (not `Shared`, which CA1716 rejects). Register each new handler in `ApplicationModule.AddApplication()`; controllers take it as a `[FromServices]` action parameter. Never reintroduce a per-area service class or interface.
 
 ## Data access
 
-- **No repository pattern over EF Core.** Application services inject `IPatientBookingDbContext` (DbSets, `Database`, `ChangeTracker`, `SaveChangesAsync`); Infrastructure, the Api project, and the tests use `PatientBookingDbContext`. The context is already the unit of work and repository, and a wrapper hides change tracking, batching, and compiled queries.
+- **No repository pattern over EF Core.** Slice handlers inject `IPatientBookingDbContext` (DbSets, `Database`, `ChangeTracker`, `SaveChangesAsync`); Infrastructure, the Api project, and the tests use `PatientBookingDbContext`. The context is already the unit of work and repository, and a wrapper hides change tracking, batching, and compiled queries.
 
 ## Shared kernel
 

@@ -19,7 +19,7 @@ description: >
 | Migrations | `PatientBooking.Api.Infrastructure/Persistence/Migrations/` (all analyzers off there, per `.editorconfig`) |
 | Encryption converters | `PatientBooking.Api.Infrastructure/Security/` (`PersonalDataProtector`, `LookupProtector`) |
 | Application's view of the context | `PatientBooking.Api.Application/Abstractions/Persistence/IPatientBookingDbContext.cs` |
-| Queries and writes | `PatientBooking.Api.Application/Services/`, through `IPatientBookingDbContext` |
+| Queries and writes | `PatientBooking.Api.Application/Features/<Area>/<UseCase>/*Handler.cs`, through `IPatientBookingDbContext` |
 
 A new `DbSet` that Application queries goes on both `PatientBookingDbContext` and
 `IPatientBookingDbContext`. `PersonalDataProtector`'s Data Protection purpose is a pinned literal

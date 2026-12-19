@@ -18,7 +18,7 @@ token, or session scheme beside these (`AGENTS.md`, Security guardrails).
 | Piece | Location |
 |---|---|
 | Identity, JWT Bearer, Data Protection, rate limiter setup | `PatientBooking.Api/Program.cs` |
-| Login, refresh, 2FA, Google, account deletion | `PatientBooking.Api.Application/Services/UsersService.cs` |
+| Login, refresh, 2FA, Google, account deletion | `PatientBooking.Api.Application/Features/Auth/<UseCase>/` (token issuing in `Features/Auth/Common/TokenIssuer.cs`) |
 | Auth routes | `PatientBooking.Api/Controllers/AuthController.cs` |
 | Settings | `Common/Models/Config/JwtSettings.cs`, `GoogleAuthSettings.cs`, `LookupProtectionSettings.cs` |
 | Refresh token entity | `PatientBooking.Api.Domain/RefreshToken.cs` (SHA-256 hash only, `[Timestamp]` row version) |

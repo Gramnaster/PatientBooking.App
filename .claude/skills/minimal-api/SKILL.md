@@ -21,7 +21,7 @@ in the service or entity, never in the endpoint.
 | Outcome to ProblemDetails mapping | `BaseApiController.ToActionResult`, status from `AppErrorStatusCodes.For` |
 | Boundary validation | `PatientBooking.Api/Filters/ValidationFilter.cs` (FluentValidation, global MVC filter) |
 | Unexpected exceptions | `PatientBooking.Api/Handlers/GlobalExceptionHandler.cs` |
-| Services and DTOs | `PatientBooking.Api.Application/Services/`, `DTOs/<Area>/`, `Validators/` |
+| Handlers, DTOs, validators | `PatientBooking.Api.Application/Features/<Area>/<UseCase>/` (shared types in `Features/<Area>/Common/`), registered in `ApplicationModule.cs` |
 
 ```csharp
 [Route("api/[controller]")]

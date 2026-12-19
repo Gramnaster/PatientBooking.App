@@ -201,7 +201,7 @@ As of the 2026-09-10 consolidation, booking confirmation and patient-registratio
 a single delivery pipeline instead of two separate ones: one outbox table
 (`EmailOutboxMessages`), one dedup table (`SentEmailNotifications`), one queue (`email-delivery`),
 one failed queue (`email-delivery.failed`), one dispatcher (`EmailOutboxDispatcher`), and one
-consumer (`EmailDeliveryConsumer`). `BookingServices`/`UsersService` each compose their own
+consumer (`EmailDeliveryConsumer`). `BookingPlacement`/`RegisterHandler` each compose their own
 Subject/HtmlBody before staging a row - the shared consumer never inspects what kind of email it's
 sending, so adding another ordinary email type does not require another table, queue, dispatcher, or
 consumer. See `.claude/knowledge/rabbitmq-email-delivery.md` for the contributor walkthrough of
