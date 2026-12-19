@@ -52,4 +52,34 @@ See [../net11-modernization-handoff.md](../net11-modernization-handoff.md) for e
 ---
 
 ## Completed Implementation & Empirical Results (filled at Phase 6 close-out)
-- *Pending Phase 6 execution.*
+Executed 2026-12-19 on `master` (committed as `57de789`..`5a3956d`), task by task from [phase-6-tasks.md](phase-6-tasks.md).
+
+### What changed
+- **Runtime async (Task 1):** `<Features>$(Features);runtime-async=on</Features>` in `Directory.Build.props`, all 6 projects including tests. No incompatibility, so it was not scoped (`measured`: Release 0/0, 64/64 in 2m 16s vs 2m 10s baseline).
+- **Native OpenTelemetry (Task 2):** tracing uses `AddSource("Microsoft.AspNetCore")`; metrics use `AddMeter` for the built-in Hosting, Server.Kestrel, Routing, Diagnostics, RateLimiting, Authentication, Authorization, Identity, and MemoryPool meters. `OpenTelemetry.Instrumentation.AspNetCore` removed after a listener probe showed identical span tags with and without it (ADR 007).
+- **Compression (Task 3):** zstd, Brotli, Gzip (default `Fastest` levels), `EnableForHttps = true`, `application/problem+json` added to the MIME list, `UseResponseCompression` after forwarded headers. BREACH rationale (Bearer-only; the Identity API cookie authenticates nothing) in ADR 007.
+- **Health (Task 4):** `/health/live` (no checks) and `/health/ready` (`DatabaseReadinessHealthCheck` via `CanConnectAsync`, 503 when down), both `.ShortCircuit().AllowAnonymous().ExcludeFromDescription()`, status-only JSON. No health packages were installed, so none needed removing.
+- **Security (Task 5, risk list):** HSTS outside Development placed after `UseForwardedHeaders`; `Problems.WriteEmptyStatusProblemAsync` gives empty 401/403/404/415 a ProblemDetails body via `TryWriteAsync`; fail-closed CORS (`Cors:AllowedOrigins`, exact origins validated at start, no credentials); `App:PublicBaseUrl` (exact https origin required outside Development via `ValidateOnStart`) drives `ICurrentUser.Origin`; `App__PublicBaseUrl: ${PUBLIC_BASE_URL}` in compose and `.env.example`.
+- **CI fixture and flake (Task 6):** `BookingEndpointTestFixture` injects random JWT and lookup keys and the container connection string through `UseSetting`, so tests need no user secrets; `MessagingTestFixture` uses `PoolBlockingPeriod=NeverBlock`.
+- **Tests (Task 7):** 80 new tests in `HealthAndOpenApiEndpointTests`, `ClinicEndpointTests`, `EmployeeEndpointTests`, `ClinicBookingEndpointTests`, `AuthPipelineEndpointTests`, plus `ProblemDetailsAssertions` and admin/employee/clinic/patient fixture helpers. Covers cross-clinic isolation (404, other clinic's booking untouched), employee 403 on admin routes, CORS allow/deny, forged-Host link origin. `RefreshTokenSessionCapEndpointTests` already covered the refresh cap.
+- **CI (Task 8):** `.github/workflows/ci-cd.yml` runs format, Release build, and `dotnet test -c Release --no-build`; permissions stay `contents: read`, no secrets.
+- **Docs (Task 9):** `docs/deployment.md` (PUBLIC_BASE_URL, CORS, HSTS, health), `AGENTS.md` invariants, `minimal-api` skill (both copies), `dotnet-whats-new.md` verify marks, ADR 007.
+
+### Verification gate (final tree, `measured`)
+| Check | Result |
+|---|---|
+| `dotnet build PatientBooking.App.slnx -c Release` | 0 warnings, 0 errors |
+| `dotnet format PatientBooking.App.slnx --verify-no-changes` | exit 0 |
+| `dotnet test PatientBooking.App.slnx` | total 144, failed 0, succeeded 144, skipped 0 (4m 20s) |
+| `dotnet ef migrations has-pending-model-changes` | "No changes have been made to the model since the last migration." |
+| `dotnet list ... package --vulnerable --include-transitive` | none |
+| `/openapi/v1.json` | byte-identical to the Task 1 snapshot (SHA-256 `1D25D2E9…B41A`), 3.2.0, 39 operations, no `/health` path |
+| Live smoke (Development) | `/health/live` 200, `/health/ready` 200, `Content-Encoding: zstd`, 401 `application/problem+json` + `WWW-Authenticate: Bearer`, no HSTS in Development; HSTS present in Production behind `X-Forwarded-Proto: https` (Task 5 smoke) |
+| Navigator (after reload) | 6-project inward graph; 39 `minimal-api` routes, 0 unmarked, 0 controllers (`MapHealthChecks` routes are not listed, lesson 48); `detect_antipatterns` over 220 production files: 0 high + 11 medium (all AP005), 0 AP009; `get_diagnostics` 208 errors, every one a lesson-22 C# 15 parse artifact (`closed`/`union`/`Outcome`/`AppError`/`Success`), none in a Phase 6 file |
+| Docker | `docker build -t patientbooking-api:verify .` succeeded, no NETSDK1064; `docker compose config --quiet` exit 0; the image's `dotnet PatientBooking.Api.dll --migrate` in Production without `App:PublicBaseUrl` reached `MigrateAsync` and failed only on the unreachable SQL host (`SqlException`, no `OptionsValidationException`) |
+| CI | workflow edited and each command run locally; not yet run on GitHub Actions (Linux runner unverified until pushed) |
+| Other | 0 discard arms in production code; 0 CR bytes in new/edited files (`Directory.Packages.props` normalized from CRLF to LF, `i/lf w/lf`); `.claude/skills/` == `.agents/skills/` |
+
+### Open items for JP
+- **Identity API host trust (`inferred` from ASP.NET Core source, GPT-6.3 Astra review):** `MapIdentityApi` under `/api/defaultauth` builds its own confirmation links from the request host, bypassing `App:PublicBaseUrl`. Behind Traefik's Host routing it is hard to reach, but fixing it means removing or changing those routes, which needs your approval.
+- **Development link-origin fallback is untested:** the shared fixture now sets `App:PublicBaseUrl`, and `HttpContextCurrentUser` is internal with no `InternalsVisibleTo`.
