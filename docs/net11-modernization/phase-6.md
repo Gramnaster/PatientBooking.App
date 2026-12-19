@@ -41,13 +41,13 @@ See [../net11-modernization-handoff.md](../net11-modernization-handoff.md) for e
    - Update `.github/workflows/ci-cd.yml` to run `dotnet format PatientBooking.App.slnx --verify-no-changes`, `dotnet build PatientBooking.App.slnx -c Release --no-restore`, `dotnet test PatientBooking.App.slnx -c Release --no-build` (on `ubuntu-latest` where Docker is available for Testcontainers), and the Docker image build check.
    - Verify `Dockerfile` builds cleanly (`docker build .` if Docker Desktop is running) and `docs/deployment.md` reflects the new `PatientBooking.Api.Infrastructure` migration project path.
 
-## Verification Gate (Phase 6 - Final Initiative Gate)
+## Verification Gate (Phase 6)
 - Build: `dotnet build PatientBooking.App.slnx -c Release` passes with **0 warnings / 0 errors** under `TreatWarningsAsErrors=true`, `WarningLevel=9999`, `AnalysisMode=All`, and `<Features>runtime-async=on</Features>`.
 - Format: `dotnet format PatientBooking.App.slnx --verify-no-changes` exits `0`.
 - Tests (Docker Desktop running): Full `PatientBooking.Api.Tests` suite passes (**all 24 baseline tests + all new Phase 3 & Phase 6 tests**).
 - Roslyn MCP: `get_project_graph` (clean inward 5-project graph), `get_endpoint_map` (**0 unmarked auth routes**, **0 MVC controllers**), `get_diagnostics` (**0**), `detect_antipatterns` (**0 high-confidence**, **0 `AP009`**), `get_nuget_packages` (**0 unused packages**).
 - Docker: `docker build -t patientbooking-api:verify .` succeeds (verify `--migrate` entrypoint still works).
-- Close-out: Update `docs/net11-modernization-handoff.md` marking all 6 phases `DONE` with cumulative before/after metrics vs Pre-Phase-1 (`8815d6c`).
+- Close-out: Update `docs/net11-modernization-handoff.md` marking Phase 6 `DONE` with new lessons, fill Phase 6 results below, and end with a ready-to-paste Phase 7 prompt referencing `AGENTS.md`, `docs/net11-modernization-handoff.md`, and ONLY `docs/net11-modernization/phase-7.md`.
 
 ---
 

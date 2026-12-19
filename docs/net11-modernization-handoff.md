@@ -2,7 +2,7 @@
 
 Created: 2026-12-18.
 Workhorse model: Claude Opus 5.5 (High).
-Goal: Turn `PatientBooking.App` into a flagship `.NET 11` / `C# 15` ASP.NET Core reference architecture built for LLM-assisted engineering: up-to-date `.NET 11` skills and `dotnet-agent-kit` v0.15.0 tooling, strict compiler-enforced Clean Architecture + Vertical Slices (`Infrastructure` extracted), rich domain invariants with C# 15 `union`/`closed` outcomes, Minimal APIs (`IEndpoint` + `TypedResults` unions + ASP.NET Core 11 validation/filters), `runtime-async=on`, native OpenTelemetry tracing, Zstandard compression, `[ShortCircuit]` health probes, and CI-enforced tests.
+Goal: Turn `PatientBooking.App` into a flagship `.NET 11` / `C# 15` ASP.NET Core reference architecture built for LLM-assisted engineering: up-to-date `.NET 11` skills and `dotnet-agent-kit` v0.15.0 tooling, strict compiler-enforced Clean Architecture + Vertical Slices (`Infrastructure` extracted), rich domain invariants with C# 15 `union`/`closed` outcomes, Minimal APIs (`IEndpoint` + `TypedResults` unions + ASP.NET Core 11 validation/filters), `runtime-async=on`, native OpenTelemetry tracing, Zstandard compression, `[ShortCircuit]` health probes, CI-enforced tests, and Aspire 17 orchestration (`AppHost` + `ServiceDefaults` + Docker Compose publishing for Dokploy).
 
 Read this index and ONLY the single `phase-N.md` file for your assigned phase.
 
@@ -12,7 +12,7 @@ Read this index and ONLY the single `phase-N.md` file for your assigned phase.
 - OS / CPU: Windows, 12th Gen Intel Core i9-12900HX (16 cores / 24 logical processors).
 - .NET SDK installed: `11.0.101` (also `10.0.405`, `10.0.401`, `10.0.116`, `9.0.321`).
 - Global tools: `cwm.roslynnavigator` `0.15.0`, `csharpier` `1.2.5`, `curb-cli` `0.7.2`, `dotnet-ef` `10.0.10` (stale vs EF Core 11; Phase 1 pinned local `dotnet-ef` `11.0.1` in `.config/dotnet-tools.json`).
-- Docker Desktop: stopped during Stage 0 (`dockerDesktopLinuxEngine` pipe absent); running (server 29.10.1) at the Phase 1 close-out, when the full suite passed 24/24. Start Docker Desktop before running the Testcontainers test gate in Phases 2 to 6.
+- Docker Desktop: stopped during Stage 0 (`dockerDesktopLinuxEngine` pipe absent); running (server 29.10.1) at the Phase 1 close-out, when the full suite passed 24/24. Start Docker Desktop before running the Testcontainers test gate in Phases 2 to 7.
 
 ### Saved Baselines & Snapshots
 - Pre-Phase-1 frozen baseline: branch `chore/user-level-skills`, commit `8815d6c1ec8e088ab8dbd77bb9353a6980a149a0` (working tree had 1 local change: `M .claude/settings.local.json`).
@@ -70,3 +70,4 @@ Read this index and ONLY the single `phase-N.md` file for your assigned phase.
 | Phase 4: Vertical Slices Reorganization (Application) | PENDING | [phase-4.md](net11-modernization/phase-4.md) | Target: Feature-folder slices replacing god-services (`UsersService`, `BookingServices`), 64+ tests green |
 | Phase 5: Minimal APIs Cutover (`IEndpoint` + `TypedResults`) | PENDING | [phase-5.md](net11-modernization/phase-5.md) | Target: All 39 routes on Minimal APIs + ASP.NET Core 11 filters/validation/OpenAPI 3.2, 0 unmarked auth |
 | Phase 6: .NET 11 Runtime, Observability, Security & CI | PENDING | [phase-6.md](net11-modernization/phase-6.md) | Target: `runtime-async=on`, native OTel, `zstd`, `[ShortCircuit]` health probes, HSTS/CORS, CI tests green |
+| Phase 7: Aspire 17 Orchestration, ServiceDefaults & Dokploy Compose | PENDING | [phase-7.md](net11-modernization/phase-7.md) | Target: `AppHost` + `ServiceDefaults` (`aspire run` + live OTel Dashboard + `aspire agent init`), `Aspire.Hosting.Docker` `aspire publish` cutover for Dokploy |
