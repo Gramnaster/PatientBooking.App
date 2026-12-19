@@ -53,9 +53,24 @@ public static class InfrastructureModule
 
     private static void AddSettings(IServiceCollection services)
     {
-        services.AddOptions<EmailSettings>().BindConfiguration("EmailSettings");
-        services.AddOptions<RabbitMqSettings>().BindConfiguration("RabbitMq");
-        services.AddOptions<LookupProtectionSettings>().BindConfiguration("LookupProtection");
+        services
+            .AddOptions<EmailSettings>()
+            .BindConfiguration("EmailSettings")
+            .ValidateDataAnnotations()
+            .ValidateOnStart();
+        services
+            .AddOptions<RabbitMqSettings>()
+            .BindConfiguration("RabbitMq")
+            .ValidateDataAnnotations()
+            .ValidateOnStart();
+        services
+            .AddOptions<LookupProtectionSettings>()
+            .BindConfiguration("LookupProtection")
+            .ValidateDataAnnotations()
+            .ValidateOnStart();
+
+        // Optional: an empty ClientId makes every Google ID token fail audience validation.
+        services.AddOptions<GoogleAuthSettings>().BindConfiguration("Authentication:Google");
         services.AddOptions<AdminSeedSettings>().BindConfiguration("AdminSeed");
     }
 

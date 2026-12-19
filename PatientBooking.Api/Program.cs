@@ -117,8 +117,12 @@ try
         .AddEntityFrameworkStores<PatientBookingDbContext>();
 
     // Adds JWT as the default scheme
-    // WIP: Complete the setup of checking JWTsettings, along the other schemes required
-    builder.Services.Configure<JwtSettings>(builder.Configuration.GetSection("JwtSettings"));
+    builder
+        .Services
+        .AddOptions<JwtSettings>()
+        .BindConfiguration("JwtSettings")
+        .ValidateDataAnnotations()
+        .ValidateOnStart();
 
     // Fail fast if key is missing rather than issuing tokens none can validate
     var jwtSettings = builder.Configuration.GetSection("JwtSettings").Get<JwtSettings>() ?? new JwtSettings();

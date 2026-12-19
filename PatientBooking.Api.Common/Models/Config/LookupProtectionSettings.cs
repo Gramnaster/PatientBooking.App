@@ -1,3 +1,5 @@
+using System.ComponentModel.DataAnnotations;
+
 namespace PatientBooking.Api.Common.Models.Config;
 
 // Backs LookupProtectorKeyRing - Key is absent from appsettings.json, same handling as
@@ -5,5 +7,6 @@ namespace PatientBooking.Api.Common.Models.Config;
 // since fed straight into HMACSHA256 as the key material
 public class LookupProtectionSettings
 {
+    [Required]
     public string Key { get; set; } = string.Empty;
 }
