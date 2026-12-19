@@ -3,9 +3,9 @@
 See [../net11-modernization-handoff.md](../net11-modernization-handoff.md) for environment, frozen baselines, hard rules, and carried-forward lessons.
 
 ## Target Metrics
-- **Single-command local dev (`PatientBooking.AppHost`):** `aspire run` boots SQL Server 2022, RabbitMQ (`4.3.4-management-alpine`), `smtp4dev` (local run mode only), and `PatientBooking.Api` on the host with wired connection strings, health-gated SQL startup, non-blocking RabbitMQ startup, and the live Aspire OpenTelemetry Dashboard showing end-to-end traces across HTTP -> EF Core -> `EmailOutboxDispatcher` -> RabbitMQ -> `EmailDeliveryConsumer` -> `smtp4dev`.
-- **Shared telemetry & defaults (`PatientBooking.ServiceDefaults`):** Consolidates OpenTelemetry (OTLP traces, metrics, logs), standard HTTP resilience, service discovery, and `[ShortCircuit]` health probes (`/health/live`, `/health/ready`) without duplicating Phase 6's registrations or breaking Serilog.
-- **Aspire-generated production Docker Compose for Dokploy (`Aspire.Hosting.Docker`):** `aspire publish` generates the production `docker-compose.yml` from `AppHost` via `AddDockerComposeEnvironment`, `ConfigureComposeFile`, and `PublishAsDockerComposeService`, preserving every Dokploy and operational invariant (external `dokploy-network`, named `api-keys` Data Protection volume, `sqlserver-data` and `rabbitmq-data` volumes, `./Logs:/app/Logs`, loopback-only `127.0.0.1:15672:15672`, no public `1433`/`5672`, manual `migrator` under `profiles: ["tools"]`, non-blocking RabbitMQ startup, and zero committed secrets).
+- **Single-command local dev (`PatientBooking.AppHost`):** `aspire run` boots SQL Server 2022, RabbitMQ (`4.3.4-management-alpine`), `smtp4dev` (local run mode only), and `PatientBooking.Api` on the host with wired connection strings, health-gated SQL startup, non-blocking RabbitMQ startup, and the live Aspire OpenTelemetry Dashboard. **Revised at Gate 2:** a booking or registration produces two traces, not one. Trace 1 covers HTTP -> SQL (including the `EmailOutboxMessages` insert). Trace 2 covers `EmailOutboxDispatcher` -> RabbitMQ publish -> `EmailDeliveryConsumer` -> SQL dedup (`SentEmailNotifications`), with the consumer span parented to the publish span. Joining the two needs the outbox row to carry a `traceparent`, which is deferred to the PostgreSQL/Workflow outbox phases (an EF migration on `EmailOutboxMessage`). OpenTelemetry exports traces and metrics; Serilog still handles structured logging.
+- **Shared telemetry & defaults (`PatientBooking.ServiceDefaults`):** Consolidates OpenTelemetry (OTLP traces and metrics, plus the RabbitMQ.Client publish/consume sources), service discovery, and `[ShortCircuit]` health probes (`/health/live`, `/health/ready`) without duplicating Phase 6's registrations or breaking Serilog.
+- **Dokploy Compose stays hand-written (revised at Gate 2, option C):** `Aspire.Hosting.Docker` was probed and not adopted (ADR 008 section 7). The root `docker-compose.yml` is untouched and remains the single deploy source, and its Dokploy and operational invariants hold (external `dokploy-network`, named `api-keys` Data Protection volume, `sqlserver-data` and `rabbitmq-data` volumes, `./Logs:/app/Logs`, loopback-only `127.0.0.1:15672:15672`, no public `1433`/`5672`, manual `migrator` under `profiles: ["tools"]`, non-blocking RabbitMQ startup, and zero committed secrets).
 - **AI agent integration:** `aspire@aspire-skills` is already installed globally (Claude Code plugin + user `.agents/skills/`), so Phase 7 only verifies `aspire doctor` and optional `--mcp` live-runtime wiring without dropping skill files into repo `.claude/skills/` or breaking `.claude/skills/` <-> `.agents/skills/` parity.
 - **Solution & test health:** 0 warnings / 0 errors under `TreatWarningsAsErrors=true`, `WarningLevel=9999`, `AnalysisMode=All`, `<Features>runtime-async=on</Features>`; `dotnet format --verify-no-changes` clean; full Testcontainers integration suite remains green (all Phase 6 tests preserved).
 
@@ -67,5 +67,40 @@ See [../net11-modernization-handoff.md](../net11-modernization-handoff.md) for e
 
 ---
 
-## Completed Implementation & Empirical Results (filled at Phase 7 close-out)
-- *Pending Phase 7 execution.*
+## Completed Implementation & Empirical Results (2026-12-19, committed on `master`, `d225e37`..`ccc25c9`)
+
+**Plan deviations (JP's Gate 2 decisions):** the Compose cutover became option C. `Aspire.Hosting.Docker` was probed and removed, `aspire publish` is not part of the workflow, the root `docker-compose.yml` is untouched, and CI has no publish step (ADR 008 section 7). `docker/dev.compose.yaml` stays as the `dotnet watch` + Seq fallback. The ServiceDefaults project has no default resilience handler, because the HIBP client keeps its own (1 s attempt, 3 s total). The Dockerfile gained one `COPY` line for the ServiceDefaults `.csproj`.
+
+**What shipped**
+- `PatientBooking.ServiceDefaults`: `AddServiceDefaults()` (OpenTelemetry traces + metrics over OTLP, service discovery, health-check collection) and `MapDefaultEndpoints()` (`/health/live`, `/health/ready`, both `.ShortCircuit()` and anonymous). The Api's inline OTel block, five package references, and `HealthEndpoints.cs` moved here. Sources now include `RabbitMQ.Client.Publisher` and `RabbitMQ.Client.Subscriber`.
+- `PatientBooking.AppHost`: SQL Server 2022 (`sqlserver-data`), RabbitMQ `4.3.4-management-alpine` (`rabbitmq-data`), smtp4dev, `api`, and an explicit-start `migrator` (`--migrate`), all on Aspire 17.0.2 with `AddDotnetProject`. `api` does not wait for RabbitMQ.
+- ADR 008 (Accepted), and updated `AGENTS.md`, `architecture.md`, `docs/deployment.md`, and `aspnet-dokploy-deployment.md`.
+
+**Measured on the final tree**
+| Check | Result |
+|:--|:--|
+| Release build, `runtime-async=on` | 0 warnings / 0 errors |
+| `dotnet format --verify-no-changes` | exit 0 |
+| `dotnet test` (MTP) | 144 total / 0 failed / 144 succeeded (4m 09s). The first full run failed 9 tests, all in `MessagingTestFixture.InitializeAsync` with a Docker named-pipe `TimeoutException`; none reached an assertion, and the re-run passed. |
+| `has-pending-model-changes` | none |
+| `dotnet list package --vulnerable --include-transitive` | none in any project |
+| `docker compose config --quiet` (dummy env), `git diff` on root compose | exit 0, unchanged |
+| `docker build -t patientbooking-api:verify .` | exit 0 |
+| Production `--migrate`, no `App:PublicBaseUrl`, unreachable SQL | reaches "Applying database migrations..." and fails on the SQL connection, with no options-validation error |
+| Live `/health/live`, `/health/ready` (via `aspire start`) | 200 `{"status":"Healthy"}`, 200 with `database: Healthy` |
+| OpenAPI | 39 operations, no `/health` path; identical to the Task 1 snapshot except the `servers[0].url` port (`50569` under Aspire vs `5199`) |
+| Navigator | 8 projects; 39 `minimal-api` routes, 0 unmarked; 0 high / 11 medium (all AP005) antipatterns; no `AppHost -> Api` edge (the reference has `ReferenceOutputAssembly="false"`) |
+| `aspire doctor` | 7 passed, 2 warnings (duplicate HTTPS dev certs, static Aspire skills in `~/.agents/skills`), 0 failed |
+| Skills parity | 15 files in each directory, 0 differences; no Aspire skill copied into the repo |
+| Line endings | 0 CR bytes in the 18 modified or new files checked; `Dockerfile` and the `.slnx` working copies were normalized to LF |
+| Discard arms | none in `Common/Results` or `Api/Errors` |
+| CI (`.github/workflows/ci-cd.yml`) | No edit needed: it restores, format-checks, builds, and tests `PatientBooking.App.slnx`, which lists both new projects, and builds the Dockerfile. `restore`, `format --verify-no-changes --no-restore`, and `build -c Release --no-restore` passed 0/0 in a clean Linux `dotnet/sdk:11.0` container with no Aspire CLI; the test step was run locally (144/144) because it needs the runner's Docker. |
+| `.gitignore` | Added `.env.*` with `!.env*.example`, so `.env.prod` and `docker/.env.prod` are ignored while `.env.example` and `docker/.env.dev.example` stay tracked; `git ls-files -ci --exclude-standard` lists only the pre-existing `.claude/settings.local.json`. `aspire-output/` is not ignored because nothing generates it. |
+
+**Trace result (RabbitMQ spans added, `measured` with `aspire otel spans`):**
+- Trace 1: `POST /api/Auth/register` server span, the Identity and Patient inserts, the HIBP GET, and `INSERT [EmailOutboxMessages]`.
+- Trace 2: `publish email-delivery` (producer) and `deliver email-delivery` (consumer, parented to the producer with a link), with `SELECT` and `INSERT [SentEmailNotifications]` as children of `deliver`.
+- The dispatcher's SQL polling spans are separate single-span traces, and the HTTP trace ID differs from the publish trace ID because the outbox row carries no trace context. Linking them is deferred to the PostgreSQL/Workflow outbox phases.
+- The `email-delivery` queue depth was not read through the management API because the generated password is masked in `aspire describe`; delivery is shown by the message arriving in smtp4dev and the dedup insert.
+
+**Not verified:** Dokploy's Traefik labels and the real `dokploy-network` (offline), the RabbitMQ node-name risk on the VPS, and whether `aspire start` changed the local dev-certificate trust state (no `aspire certs` command was run; `aspire doctor` still reports the duplicate-certificate warning that existed before).
