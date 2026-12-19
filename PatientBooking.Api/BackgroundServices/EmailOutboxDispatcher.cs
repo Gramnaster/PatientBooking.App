@@ -81,15 +81,13 @@ public sealed class EmailOutboxDispatcher(
         catch (JsonException ex)
         {
             logger.EmailOutboxMessageMalformed(ex, message.Id);
-            message.DispatchAttempts++;
-            message.LastError = ex.Message;
+            message.RecordDispatchFailure(ex.Message);
             return;
         }
 
         if (evt is null)
         {
-            message.DispatchAttempts++;
-            message.LastError = "Payload deserialized to null.";
+            message.RecordDispatchFailure("Payload deserialized to null.");
             return;
         }
 
@@ -99,22 +97,18 @@ public sealed class EmailOutboxDispatcher(
         if (evt.ExpiresAtUtc is { } expiresAtUtc && expiresAtUtc <= now)
         {
             logger.EmailOutboxMessageExpired(message.Id);
-            message.ExpiredAtUtc = now;
-            message.LastError = "Expired before dispatch.";
+            message.MarkExpired(now);
             return;
         }
 
         bool published = await publisher.PublishEmailAsync(evt, ct);
-        message.DispatchAttempts++;
-
         if (published)
         {
-            message.DispatchedAtUtc = now;
-            message.LastError = null;
+            message.MarkDispatched(now);
         }
         else
         {
-            message.LastError = "Publish was not confirmed by the broker.";
+            message.RecordDispatchFailure("Publish was not confirmed by the broker.");
         }
     }
 }
