@@ -1,0 +1,66 @@
+# PatientBooking.App .NET 11 / C# 15 Architecture Modernization: Phase-by-Phase Handoff
+
+Created: 2026-12-18.
+Workhorse model: Claude Opus 5.5 (High).
+Goal: Turn `PatientBooking.App` into a flagship `.NET 11` / `C# 15` ASP.NET Core reference architecture built for LLM-assisted engineering: up-to-date `.NET 11` skills and `dotnet-agent-kit` v0.15.0 tooling, strict compiler-enforced Clean Architecture + Vertical Slices (`Infrastructure` extracted), rich domain invariants with C# 15 `union`/`closed` outcomes, Minimal APIs (`IEndpoint` + `TypedResults` unions + ASP.NET Core 11 validation/filters), `runtime-async=on`, native OpenTelemetry tracing, Zstandard compression, `[ShortCircuit]` health probes, and CI-enforced tests.
+
+Read this index and ONLY the single `phase-N.md` file for your assigned phase.
+
+## 1. Environment, Frozen Baselines, and Hard Rules
+
+### Environment (measured, 2026-12-18)
+- OS / CPU: Windows, 12th Gen Intel Core i9-12900HX (16 cores / 24 logical processors).
+- .NET SDK installed: `11.0.101` (also `10.0.405`, `10.0.401`, `10.0.116`, `9.0.321`).
+- Global tools: `cwm.roslynnavigator` `0.15.0`, `csharpier` `1.2.5`, `curb-cli` `0.7.2`, `dotnet-ef` `10.0.10` (stale vs EF Core 11; Phase 1 pinned local `dotnet-ef` `11.0.1` in `.config/dotnet-tools.json`).
+- Docker Desktop: stopped during Stage 0 (`dockerDesktopLinuxEngine` pipe absent); running (server 29.10.1) at the Phase 1 close-out, when the full suite passed 24/24. Start Docker Desktop before running the Testcontainers test gate in Phases 2 to 6.
+
+### Saved Baselines & Snapshots
+- Pre-Phase-1 frozen baseline: branch `chore/user-level-skills`, commit `8815d6c1ec8e088ab8dbd77bb9353a6980a149a0` (working tree had 1 local change: `M .claude/settings.local.json`).
+- Pre-Phase-1 build (`dotnet build PatientBooking.App.slnx --no-restore --verbosity quiet`): `0 Error(s)`, `8 Warning(s)` (all `MA0051` method length).
+- Pre-Phase-1 Roslyn MCP (`cwm-roslyn-navigator`): 5 projects (all `net11.0`), 39 MVC endpoints (`0` unmarked auth), `0` compiler diagnostics, `1` high-confidence antipattern (`AP010` at `BookingServices.cs:167`), `18` medium findings (`11` `AP005`, `7` `AP009` in `AuthController.cs`), `48` NuGet references (`8` unused in code + `EF Core` unused in `Api.Common`).
+- Pre-Phase-1 test discovery (`PatientBooking.Api.Tests\bin\Debug\net11.0\PatientBooking.Api.Tests.exe --list-tests`): **24 tests** across 7 classes (`BookingCancellationEndpointTests`: 7, `BookingConfirmationEmailEndpointTests`: 1, `BookingProjectionTests`: 1, `EmailDeliveryConsumerTests`: 8, `EmailDeliveryMigrationCompatibilityTests`: 1, `PatientRegistrationEndpointTests`: 2, `SmtpIdentityEmailSenderTests`: 4).
+
+### Hard Invariants & Stop-Gates
+1. **Build bar:** From end of Phase 1 onward, `dotnet build PatientBooking.App.slnx` must pass with **0 warnings / 0 errors** under `TreatWarningsAsErrors=true`, `WarningLevel=9999`, and `AnalysisMode=All`.
+2. **Test bar:** All **24 baseline tests** in `PatientBooking.Api.Tests` must stay green without weakening assertions (additional tests added in later phases raise the floor; **30 after Phase 2**). Run via the built MTP `.exe` or `dotnet test` once `global.json` sets `"runner": "Microsoft.Testing.Platform"` (verify live when Docker Desktop is running).
+3. **Operational & security invariants:**
+   - Preserve manual `--migrate` CLI mode in `Program.cs` (never auto-migrate at app startup; see `.claude/knowledge/aspnet-dokploy-deployment.md`).
+   - Preserve the consolidated `EmailOutboxMessage` -> `email-delivery` RabbitMQ quorum queue pipeline (`BasicRejectAsync(requeue: true)`, dedup via `SentEmailNotifications`, expiry checks; see `.claude/knowledge/rabbitmq-email-delivery.md`).
+   - Preserve encrypted PII storage (`PersonalDataProtector` + HMAC `LookupProtector`) and every endpoint's explicit authorization (`get_endpoint_map` must report `0` unmarked routes).
+   - Never add or commit real secrets, connection strings, or `appsettings.Production.json`.
+4. **Git boundaries:** Do not run `git commit`, `git push`, `git stash`, or `git reset`. Leave commits to JP.
+5. **Approval gates:** Show exact diffs/SQL and stop for JP's approval before any destructive or data-dropping EF Core migration, breaking route path change, or outward-facing push/deploy.
+
+## 2. Carried-Forward Lessons
+1. **Shadowed `.agents/skills/` (`measured`, Stage 0):** Commits `3d4088d` and `8815d6c` pruned `.claude/skills/` to 5 repo skills but left 48 stale `.NET 10` skills in `.agents/skills/`, shadowing 13 newer user-level skills in `~/.agents/skills/`. Always keep `.claude/skills/` and `.agents/skills/` strictly synced.
+2. **xUnit v3 MTP runner (`measured`, Stage 0 + `.claude/knowledge/rabbitmq-email-delivery.md`):** `PatientBooking.Api.Tests.csproj` uses `<UseMicrosoftTestingPlatformRunner>true</UseMicrosoftTestingPlatformRunner>`, and tests run sequentially (`xunit.runner.json`). Without `global.json` setting `"test": { "runner": "Microsoft.Testing.Platform" }`, `dotnet test` fails and you must run `PatientBooking.Api.Tests\bin\Debug\net11.0\PatientBooking.Api.Tests.exe`.
+3. **Windows CLI (`measured`, Stage 0):** Set `$env:DOTNET_CLI_TELEMETRY_OPTOUT='1'` in PowerShell. Stop any running `PatientBooking.Api.exe` after smoke checks so build outputs are not locked.
+4. **Encrypted PII projections (`measured`, `BookingMapper.cs`):** Mapperly cannot safely auto-project EF Core `ValueConverter`-encrypted columns in all shapes. Keep explicit `.Select(...)` projections where `ApplicationUser` encrypted properties are queried, and keep `BookingProjectionTests` green.
+5. **`global.json` now selects MTP (`measured`, Phase 1):** `dotnet test PatientBooking.App.slnx` works directly (lesson 2's `.exe` fallback is no longer needed). Without Docker, `dotnet test ... --list-tests` proves discovery only.
+6. **NU1903 under warnings-as-errors (`measured`, Phase 1):** `Microsoft.Data.SqlClient` / `IdentityModel` pull `Microsoft.Bcl.Cryptography` 10.0.2 (GHSA-jhxf-6qff-p2jg), which now fails restore. `PatientBooking.Api.Domain` pins it directly at 11.0.1. Move that pin with the project that owns SqlClient in Phase 2.
+7. **Transitive pins stay matched (`measured`, nuspec checks):** EF Core SqlServer 11.0.1 needs `Microsoft.Data.SqlClient` 7.1.2; `Microsoft.AspNetCore.OpenApi` 11.0.1 needs `Microsoft.OpenApi` [3.11.0, 4); `Serilog.AspNetCore` 11.0.1 needs `Serilog.Sinks.File` 7.0.0. MailKit/MimeKit 5 and the analyzer packages were not bumped (own change each).
+8. **Analyzer configuration (`measured`, `.editorconfig`):** CA2007 (343 hits, no sync context in ASP.NET Core) and CA1062 (nullable already enforces it) are `none`; CA1515 is off for `PatientBooking.Api/{Controllers,BackgroundServices}` and the test project. `IndexOf(char, int)` trips CA1307 and its fix trips CA1865: search a span instead (`text.AsSpan(start).IndexOf('"')`). MA0051 limits are 120 lines / 80 statements (JP raised them during Phase 1).
+9. **Tooling (`measured`, SDK 11.0.101):** `dotnet new tool-manifest` writes `dotnet-tools.json` at the repo root; the manifest lives in `.config/`. Run `dotnet tool restore` then `dotnet ef ...` (local 11.0.1, not the stale global 10.0.10). `.claude/hooks/pre-bash-guard.sh` blocks `rm -rf`; delete intended folders with PowerShell `Remove-Item -LiteralPath` after checking the target.
+10. **Skill shadowing (`measured`, Phase 1):** Repo `minimal-api` and `verify` intentionally override user-level skills of the same name (project-specific content, as in `IndustrialHinterlands.App`); every other repo skill name is unique. Generic skills live in `~/.claude/skills`, `~/.agents/skills`, and the `dotnet-web-api@jp-local` plugin (1.1.0). After editing that plugin, run `claude plugin marketplace update jp-local`.
+11. **Format gate (`measured`, Phase 1):** `dotnet format --verify-no-changes` on SDK 11 flagged `IMPORTS` ordering in two untouched-since-baseline files (`dotnet_sort_system_directives_first = true`); fixed by sorting. Run the format gate before reporting, not only the build.
+12. **MA0051 helpers stay meaningful (`measured`, Phase 1 close-out):** with limits at 120 lines / 80 statements, extract only a block that carries its own rule (such as `ValidateAppointmentSlotAsync`). Do not split one-line queries or the transaction/retry flow into wrappers; JP had those inlined again so `SaveChangesAsync` and `CommitAsync` read together.
+13. **`post-test-analyze.sh` does not parse MTP output (`measured`, Phase 1 close-out):** piping a passing 24-test MTP run through it printed "All 0 test(s) passed". Read the MTP `Test run summary` block (`total`, `failed`, `succeeded`) as the evidence until the hook is fixed.
+14. **Data Protection purposes must be literals (`measured`, Phase 2):** `PersonalDataProtector` derived its purpose from `typeof(T).FullName`, so moving the namespace would have made every stored PII ciphertext unreadable. The purpose is now pinned as `"PatientBooking.Api.Domain.Security.PersonalDataProtector"` and guarded by `InfrastructureCompatibilityTests`. Never rename that string.
+15. **EF 11 `migrations add` quirks (`measured`, Phase 2):** it named the class `_<timestamp>_<Name>` (rename it by hand) and rewrote the model snapshot in file-scoped style, which produces a large whitespace-only diff. Migrations now live in `PatientBooking.Api.Infrastructure`: pass `--project PatientBooking.Api.Infrastructure --startup-project PatientBooking.Api`.
+16. **NU1903 follows `System.IdentityModel.Tokens.Jwt` too (`measured`, Phase 2):** lesson 6's `Microsoft.Bcl.Cryptography` 11.0.1 pin now sits on Infrastructure (owns SqlClient) **and** Application (references the JWT package). Restore fails if either is dropped.
+17. **`IEmailSender<TUser>` is shared-framework only (`measured`, Phase 2):** it is not in `Microsoft.Extensions.Identity.Core`, which is one reason Infrastructure keeps `<FrameworkReference Include="Microsoft.AspNetCore.App" />`. Application reaches email through its own `IAccountEmailSender` port.
+18. **Moved namespaces break import order (`measured`, Phase 2):** swapping `using` lines after a `git mv` left `Infrastructure.*` ahead of `Common.*` in `EmailTestFixture.cs`. The build stayed 0/0, but the format gate failed with `IMPORTS`. Run `dotnet format --verify-no-changes` after any namespace move.
+19. **SQL-outage recovery test can time out on a slow run (`inferred`, Phase 2):** `EmailDeliveryConsumerTests.HandleDeliveryAsync_SqlServerUnavailableThenRecovers_AllMessagesEventuallyProcessed` failed once during a 4m 43s full run, then passed alone (35.7s) and in a 1m 41s full run. Re-run it alone before suspecting the code. Isolate one test with `dotnet test PatientBooking.App.slnx -- --filter-method "*Name*"`. Never weaken its assertion.
+20. **CRLF files and Python edits (`measured`, Phase 2):** Python's default newline handling converts CRLF working-tree files to LF. Open with `newline=''`, or use the Edit tool.
+21. **`git diff` against HEAD spans two phases (`measured`, Phase 2):** Phases 1 and 2 are both uncommitted on top of `8815d6c`, so a file's diff can show Phase 1 analyzer fixes (MA0051 extractions, CA2234 `Uri`, CA1031 pragmas) beside Phase 2 changes. Attribute a change to a phase only after checking that phase's doc.
+
+## 3. Phase Index
+
+| Phase | Status | Spec & Results File | Headline Result (vs Pre-Phase-1) |
+|:--|:--|:--|:--|
+| Phase 1: Skills, Agent Kit & Build Baseline Refresh | DONE (2026-12-18, uncommitted) | [phase-1.md](net11-modernization/phase-1.md) | 8 warnings → **0 warnings / 0 errors** under `TreatWarningsAsErrors` + `AnalysisMode=All`; 48 stale `.agents/skills` → 11 synced repo skills; 7 unused packages removed; `global.json` + local `dotnet-ef` 11.0.1; **24/24 tests passed** via `dotnet test` on MTP |
+| Phase 2: Extract Infrastructure & Fix Layer/Config Bugs | DONE (2026-12-19, uncommitted) | [phase-2.md](net11-modernization/phase-2.md) | 4 production projects → **5 inward layers** (`Infrastructure` extracted; Application drops the ASP.NET FrameworkReference, RabbitMQ, MailKit, MimeKit and Google; Domain keeps only `Identity.Stores`); **4 verified bugs fixed** (GoogleAuth binding, absolute refresh-session cap, HIBP on registration, `AP010` 1 → 0); additive migration #20; **30/30 tests** (24 + 6), 0/0 build, format clean, 39 routes / 0 unmarked |
+| Phase 3: Rich Domain Invariants & C# 15 Unions | PENDING | [phase-3.md](net11-modernization/phase-3.md) | Target: Encapsulated domain rules + C# 15 `union`/`closed` outcomes replacing string `ErrorCodes` |
+| Phase 4: Vertical Slices Reorganization (Application) | PENDING | [phase-4.md](net11-modernization/phase-4.md) | Target: Feature-folder slices replacing god-services (`UsersService`, `BookingServices`), 24/24 tests green |
+| Phase 5: Minimal APIs Cutover (`IEndpoint` + `TypedResults`) | PENDING | [phase-5.md](net11-modernization/phase-5.md) | Target: All 39 routes on Minimal APIs + ASP.NET Core 11 filters/validation/OpenAPI 3.2, 0 unmarked auth |
+| Phase 6: .NET 11 Runtime, Observability, Security & CI | PENDING | [phase-6.md](net11-modernization/phase-6.md) | Target: `runtime-async=on`, native OTel, `zstd`, `[ShortCircuit]` health probes, HSTS/CORS, CI tests green |
