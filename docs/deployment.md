@@ -142,6 +142,32 @@ The command uses EF Core's [MigrateAsync API](https://learn.microsoft.com/en-us/
 The standard [dotnet ef CLI](https://learn.microsoft.com/en-us/ef/core/cli/dotnet)
 requires SDK/tooling and project files that are not included in this runtime image.
 
+## Public URL, CORS, and HSTS
+
+Supply `PUBLIC_BASE_URL` in Dokploy's Compose **Environment** editor before deploying:
+
+```dotenv
+PUBLIC_BASE_URL=https://api.example.com
+```
+
+Compose maps it to `App__PublicBaseUrl`. Email confirmation and password-reset links are built
+from it instead of the request's `Host` header. Outside Development the API refuses to start
+unless it is an exact `https` origin: scheme, host, and optional port, with no path, query, or
+fragment (a trailing slash is ignored). The `migrator` service does not need it, because
+`--migrate` exits before the host starts and runs that validation.
+
+CORS is closed by default: `Cors:AllowedOrigins` is empty, so browsers on other origins cannot
+call the API. To allow a browser client, add an exact origin to the `api` service in
+`docker-compose.yml`, for example `Cors__AllowedOrigins__0: ${CORS_ALLOWED_ORIGIN_0}`, and set
+`CORS_ALLOWED_ORIGIN_0` in Dokploy. Do not add that mapping with an empty value: binding turns it
+into an empty entry, and startup rejects it. Credentials are never allowed (the API is Bearer-only).
+
+HSTS (`Strict-Transport-Security`, 30-day default) is sent outside Development. It runs after
+`UseForwardedHeaders`, so it sees Traefik's `X-Forwarded-Proto: https`.
+
+The container also serves `/health/live` (no dependencies) and `/health/ready` (checks SQL Server,
+503 when it cannot connect). Both are anonymous, skip rate limiting, and are not in OpenAPI.
+
 ## RabbitMQ
 
 Supply `RABBITMQ_USER` and `RABBITMQ_PASSWORD` in Dokploy's Compose **Environment** editor before

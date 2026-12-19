@@ -80,7 +80,9 @@ internal sealed class DeleteClinicEndpoint : IEndpoint
 - With `ThrowOnBadRequest = false`, only missing-value binding failures reach endpoint filters
   (status already 400). Malformed JSON is answered by the framework before filters run; a
   `CustomizeProblemDetails` hook adds `code: validation-failed` to those for `IEndpoint` routes.
-  A non-JSON Content-Type gets an empty 415, which `UseStatusCodePages` gives a ProblemDetails body.
+  Empty 401, 403, 404, and 415 responses (auth challenges, unmatched routes, non-JSON Content-Type)
+  get a ProblemDetails body from `UseStatusCodePages` (`Problems.WriteEmptyStatusProblemAsync`);
+  405 and other statuses stay empty.
 - Built-in `AddValidation()` also supports `AsyncValidationAttribute` and
   `IAsyncValidatableObject`; this repo does not use it, so FluentValidation stays the one source.
 - `[ShortCircuit]` (or `.ShortCircuit()`) ends the pipeline right after routing; use it for

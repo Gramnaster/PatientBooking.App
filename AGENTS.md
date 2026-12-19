@@ -90,7 +90,11 @@ PatientBooking.Api                 → presentation: Minimal API endpoints (Feat
 - **PII stays encrypted.** `PersonalDataProtector` (Data Protection) encrypts personal columns
   and the HMAC `LookupProtector` makes them queryable. Never log PII at Information or below.
 - **Every endpoint is explicitly authorized.** `.RequireAuthorization(...)` or `.AllowAnonymous()`
-  on every `IEndpoint` route; `get_endpoint_map` must report 0 unmarked routes.
+  on every `IEndpoint` route; `get_endpoint_map` must report 0 unmarked routes. The health
+  probes (`/health/live`, `/health/ready`) are `.AllowAnonymous()` and `.ShortCircuit()`, so they skip auth and rate limiting.
+- **Links and origins come from config.** `App:PublicBaseUrl` (required `https` origin outside
+  Development) builds email links; `Cors:AllowedOrigins` is empty by default, which denies every
+  cross-origin request. See ADR 007 for the Bearer-only assumption behind `EnableForHttps` compression.
 
 ## Tech stack
 

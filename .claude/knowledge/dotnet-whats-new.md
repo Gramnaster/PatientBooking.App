@@ -66,16 +66,18 @@ generics, null-conditional assignment `a?.B = c`, implicit span conversions) are
   400; `RouteHandlerOptions.ThrowOnBadRequest` stays `false` outside Development **(verify)**.
 - **`[ShortCircuit]` attribute** (`[ShortCircuit]`, `[ShortCircuit(404)]`) on controllers,
   actions, or endpoints ends the pipeline right after routing, like `.ShortCircuit()`. Phase 6
-  uses it for health probes only **(verify)**.
+  uses `.ShortCircuit()` for `/health/live` and `/health/ready` only.
 - **HTTP `QUERY`:** map with `app.MapMethods("/search", ["QUERY"], handler)`; the method is still
   an IETF proposal **(verify)**.
 - **Native tracing:** ASP.NET Core emits activities on the `Microsoft.AspNetCore` source; add
   `.WithTracing(t => t.AddSource("Microsoft.AspNetCore"))` instead of the
   `OpenTelemetry.Instrumentation.AspNetCore` package for traces. Metrics still come from the
-  built-in meters (`AddMeter("Microsoft.AspNetCore.Hosting", ...)`) as in .NET 8+; the native
-  change is tracing only **(verify)**.
+  built-in meters (`AddMeter("Microsoft.AspNetCore.Hosting", ...)`) as in .NET 8+. Measured in
+  Phase 6 (ADR 007): native spans carry the same semantic-convention tags as the 1.22.0 package,
+  which this repo dropped.
 - **Zstandard compression:** response compression and request decompression gain a `zstd`
-  provider configured through `ZstandardCompressionProviderOptions` (quality 1 to 22) **(verify)**.
+  provider (`ZstandardCompressionProvider`, options type `ZstandardCompressionProviderOptions`);
+  measured in Phase 6, where `Accept-Encoding: zstd` returns `Content-Encoding: zstd`.
 - **SignalR:** server `EnableAuthenticationRefresh = true` in `MapHub` options with client
   `WithAuthenticationRefresh(...)` re-authenticates long-lived connections; client
   `InvokeAsync(..., cancellationToken)` can now cancel non-streaming invocations **(verify)**.
