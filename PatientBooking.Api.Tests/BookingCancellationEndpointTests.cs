@@ -107,13 +107,19 @@ public sealed class BookingCancellationEndpointTests(BookingEndpointTestFixture 
     {
         CancellationToken ct = TestContext.Current.CancellationToken;
         (HttpClient client, _) = await fixture.CreatePatientClientAsync("Faye", "Cortez", ct);
-        GetBookingDto created = await CreateBookingAsync(client, DateTimeOffset.UtcNow.AddDays(33), ct);
+        GetBookingDto first = await CreateBookingAsync(client, DateTimeOffset.UtcNow.AddDays(33), ct);
+        GetBookingDto second = await CreateBookingAsync(client, DateTimeOffset.UtcNow.AddDays(47), ct);
 
         using HttpResponseMessage listResponse = await client.GetAsync(new Uri("/api/Booking", UriKind.Relative), ct);
         listResponse.EnsureSuccessStatusCode();
         List<GetBookingDto> bookings = (await listResponse.Content.ReadFromJsonAsync<List<GetBookingDto>>(JsonOptions, ct))!;
 
-        GetBookingDto listed = Assert.Single(bookings, b => b.Id == created.Id);
+        // Two bookings share one PatientId but not one Id, so at most one can collide with it by identity seed.
+        GetBookingDto firstListed = Assert.Single(bookings, b => b.Id == first.Id);
+        GetBookingDto secondListed = Assert.Single(bookings, b => b.Id == second.Id);
+        Assert.Equal(firstListed.PatientId, secondListed.PatientId);
+        Assert.NotEqual(firstListed.Id, secondListed.Id);
+        GetBookingDto listed = firstListed.Id != firstListed.PatientId ? firstListed : secondListed;
         Assert.NotEqual(0, listed.Id);
         Assert.NotEqual(listed.Id, listed.PatientId);
         Assert.StartsWith("A", listed.BookingNumber, StringComparison.Ordinal);

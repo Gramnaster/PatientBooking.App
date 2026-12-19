@@ -1,5 +1,6 @@
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Security.Cryptography;
 using DotNet.Testcontainers.Builders;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Identity;
@@ -13,6 +14,8 @@ using PatientBooking.Api.Application.Abstractions.Identity;
 using PatientBooking.Api.Application.Features.Auth.Common;
 using PatientBooking.Api.Application.Features.Auth.Login;
 using PatientBooking.Api.Application.Features.Auth.Register;
+using PatientBooking.Api.Application.Features.Employees.Common;
+using PatientBooking.Api.Application.Features.Employees.CreateEmployee;
 using PatientBooking.Api.Domain;
 using PatientBooking.Api.Infrastructure.Persistence;
 using Testcontainers.MsSql;
@@ -31,9 +34,15 @@ public sealed class BookingEndpointTestFixture : WebApplicationFactory<Program>,
     // The only password the HIBP fake reports as breached.
     public const string BreachedPassword = "Breached-P@ssw0rd1";
 
+    // The one origin Cors:AllowedOrigins admits, and the origin email links are built from.
+    public const string AllowedCorsOrigin = "https://allowed.test";
+    public const string PublicBaseUrl = "https://public.test";
+
     private const string PatientPassword = "P@ssw0rd1234!";
 
     private readonly MsSqlContainer sqlContainer = new MsSqlBuilder("mcr.microsoft.com/mssql/server:2022-latest").Build();
+    private readonly string jwtKey = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
+    private readonly string lookupKey = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
     private readonly string dataProtectionKeyPath = Path.Combine(Path.GetTempPath(), $"pb-dp-{Guid.NewGuid():N}");
 
     public int ClinicId { get; private set; }
@@ -66,10 +75,14 @@ public sealed class BookingEndpointTestFixture : WebApplicationFactory<Program>,
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
-        // Development loads user secrets, so the real JwtSettings/LookupProtection keys already
-        // configured for local dev apply here too - only the values below need overriding for an
-        // isolated test run against a throwaway container.
         builder.UseEnvironment(Environments.Development);
+
+        // Host settings, so CI needs no user secrets: Program.cs reads these eagerly, before ConfigureAppConfiguration applies.
+        builder.UseSetting("ConnectionStrings:PatientBookingDbConnectionString", sqlContainer.GetConnectionString());
+        builder.UseSetting("JwtSettings:Key", jwtKey);
+        builder.UseSetting("LookupProtection:Key", lookupKey);
+        builder.UseSetting("Cors:AllowedOrigins:0", AllowedCorsOrigin);
+        builder.UseSetting("App:PublicBaseUrl", PublicBaseUrl);
         builder.ConfigureAppConfiguration((_, config) =>
         {
             config.AddInMemoryCollection(new Dictionary<string, string?>
@@ -161,6 +174,82 @@ public sealed class BookingEndpointTestFixture : WebApplicationFactory<Program>,
 
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", login.Token);
         return (client, registered.Id, email);
+    }
+
+    // No API creates an admin (AdminSeed is blank here), so the account and its Admin profile are written
+    // directly, then signed in through the real login endpoint.
+    public async Task<HttpClient> CreateAdminClientAsync(CancellationToken ct)
+    {
+        (string userId, string email) = await CreateConfirmedUserAsync("Admin");
+        await using PatientBookingDbContext db = CreateRawDbContext();
+        db.Admins.Add(new Admin { UserId = userId, CreatedAtUtc = DateTimeOffset.UtcNow });
+        await db.SaveChangesAsync(ct);
+
+        return await SignInAsync(email, ct);
+    }
+
+    // Seeds an Employee profile at the clinic (the admin API route has its own tests), then signs in as them.
+    public async Task<(HttpClient Client, int EmployeeId)> CreateEmployeeClientAsync(int clinicId, CancellationToken ct)
+    {
+        (string userId, string email) = await CreateConfirmedUserAsync("Employee");
+        await using PatientBookingDbContext db = CreateRawDbContext();
+        Employee employee = new() { UserId = userId, ClinicId = clinicId, CreatedAtUtc = DateTimeOffset.UtcNow };
+        db.Employees.Add(employee);
+        await db.SaveChangesAsync(ct);
+
+        return (await SignInAsync(email, ct), employee.Id);
+    }
+
+    // A patient profile without a login, for tests where staff book on someone's behalf.
+    public async Task<int> CreatePatientProfileAsync(CancellationToken ct)
+    {
+        (string userId, _) = await CreateConfirmedUserAsync("Patient");
+        await using PatientBookingDbContext db = CreateRawDbContext();
+        Patient patient = new() { UserId = userId, CreatedAtUtc = DateTimeOffset.UtcNow };
+        db.Patients.Add(patient);
+        await db.SaveChangesAsync(ct);
+        return patient.Id;
+    }
+
+    // Seeds a clinic with the default week (Monday to Saturday, 06:00 to 22:00 UTC).
+    public async Task<int> CreateClinicAsync(CancellationToken ct)
+    {
+        await using PatientBookingDbContext db = CreateRawDbContext();
+        Clinic clinic = Clinic.Create($"Clinic {Guid.NewGuid():N}", "1 Seed Street", DateTimeOffset.UtcNow);
+        db.Clinics.Add(clinic);
+        await db.SaveChangesAsync(ct);
+        return clinic.Id;
+    }
+
+    private async Task<(string UserId, string Email)> CreateConfirmedUserAsync(string lastName)
+    {
+        string email = $"{Guid.NewGuid():N}@patientbooking.test";
+        await using AsyncServiceScope scope = Services.CreateAsyncScope();
+        UserManager<ApplicationUser> userManager = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+        ApplicationUser user = new()
+        {
+            Email = email,
+            UserName = email,
+            FirstName = "Test",
+            LastName = lastName,
+            EmailConfirmed = true,
+            CreatedAtUtc = DateTimeOffset.UtcNow,
+        };
+        IdentityResult created = await userManager.CreateAsync(user, PatientPassword);
+        Assert.True(created.Succeeded, "Seeded account creation failed.");
+        return (user.Id, email);
+    }
+
+    private async Task<HttpClient> SignInAsync(string email, CancellationToken ct)
+    {
+        HttpClient client = CreateClient();
+        LoginUserDto loginDto = new() { Email = email, Password = PatientPassword };
+        using HttpResponseMessage loginResponse = await client.PostAsJsonAsync("/api/Auth/login", loginDto, ct);
+        loginResponse.EnsureSuccessStatusCode();
+        LoginResponseDto login = (await loginResponse.Content.ReadFromJsonAsync<LoginResponseDto>(ct))!;
+
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", login.Token);
+        return client;
     }
 
     // A fresh DbContext against the same container - used only for raw scalar SQL reads (bypassing

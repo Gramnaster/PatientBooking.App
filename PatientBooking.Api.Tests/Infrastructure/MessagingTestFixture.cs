@@ -6,6 +6,7 @@ using System.Text.Json;
 using DotNet.Testcontainers.Builders;
 using DotNet.Testcontainers.Containers;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -62,6 +63,13 @@ public sealed class MessagingTestFixture : IAsyncLifetime
 
     private readonly HttpClient smtpApi = new();
     private readonly HttpClient rabbitMqManagementApi = new();
+
+    // NeverBlock: the pool blocking period (5s → 60s) would outlast the recovery window after a container restart.
+    private string SqlConnectionString =>
+        new SqlConnectionStringBuilder(sqlContainer.GetConnectionString())
+        {
+            PoolBlockingPeriod = PoolBlockingPeriod.NeverBlock,
+        }.ConnectionString;
 
     public RabbitMqSettings RabbitMqSettings { get; private set; } = null!;
     public EmailSettings EmailSettings { get; private set; } = null!;
@@ -144,7 +152,7 @@ public sealed class MessagingTestFixture : IAsyncLifetime
     public PatientBookingDbContext CreateRawDbContext()
     {
         DbContextOptions<PatientBookingDbContext> options = new DbContextOptionsBuilder<PatientBookingDbContext>()
-            .UseSqlServer(sqlContainer.GetConnectionString())
+            .UseSqlServer(SqlConnectionString)
             .Options;
 
         return new PatientBookingDbContext(options, new PassthroughPersonalDataProtector(), new PassthroughLookupProtector());
@@ -161,7 +169,7 @@ public sealed class MessagingTestFixture : IAsyncLifetime
         services.AddLogging(b => b.AddSimpleConsole(o => o.SingleLine = true).SetMinimumLevel(LogLevel.Information));
         services.AddSingleton(TimeProvider.System);
 
-        services.AddDbContext<PatientBookingDbContext>(o => o.UseSqlServer(sqlContainer.GetConnectionString()));
+        services.AddDbContext<PatientBookingDbContext>(o => o.UseSqlServer(SqlConnectionString));
         services.AddSingleton<IPersonalDataProtector, PassthroughPersonalDataProtector>();
         services.AddSingleton<ILookupProtector, PassthroughLookupProtector>();
 
