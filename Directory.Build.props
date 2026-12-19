@@ -14,6 +14,9 @@
     <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
     <WarningLevel>9999</WarningLevel>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+
+    <!-- .NET 11 runtime-managed async: no compiler state machines, collapsed async stack traces. -->
+    <Features>$(Features);runtime-async=on</Features>
   </PropertyGroup>
 
   <!-- 2. Global Analyzers (Applied to non-test projects only) -->
