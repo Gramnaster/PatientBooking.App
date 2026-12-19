@@ -5,15 +5,19 @@ Solo, personal/learning project. This file is the canonical instruction document
 coding agent in this repository: `CLAUDE.md` and `GEMINI.md` only import it, and Codex loads
 it natively. Edit policy here, never in those pointers.
 
-The repo is mid-way through a phased modernization into a .NET 11 reference architecture.
-Read [docs/net11-modernization-handoff.md](docs/net11-modernization-handoff.md) and only the
-`phase-N.md` you were assigned before working on that initiative.
+The repo is mid-way through a 13-phase modernization into a .NET 11 reference architecture
+(Phases 1 to 7 done, Phases 8 to 13 planned). Read
+[docs/net11-modernization-handoff.md](docs/net11-modernization-handoff.md) and only the
+`phase-N.md` (and `phase-N-tasks.md`, when present) you were assigned before working on that
+initiative.
 
 ## Priorities
 
-Resolve tradeoffs in this order: correctness, security, simplicity, readability,
-testability, performance (`.claude/rules/priorities.md`). Optimize only a hot path that a
-measurement found.
+Resolve tradeoffs in this order: **correctness, security, performance, simplicity**
+(`.claude/rules/priorities.md`). Correctness and security always beat speed; once both hold,
+eliminate unnecessary allocations, reflection, and database round trips using measured numbers
+(`BenchmarkDotNet`, `EXPLAIN (ANALYZE)`, `k6`) rather than guesswork. Simplicity prevents
+speculative abstractions that do not buy correctness, security, or measured speed.
 
 ## How to work in this project
 
