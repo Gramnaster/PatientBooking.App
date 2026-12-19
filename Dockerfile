@@ -11,6 +11,7 @@ COPY PatientBooking.Api.Domain/PatientBooking.Api.Domain.csproj PatientBooking.A
 COPY PatientBooking.Api.Application/PatientBooking.Api.Application.csproj PatientBooking.Api.Application/
 COPY PatientBooking.Api.Infrastructure/PatientBooking.Api.Infrastructure.csproj PatientBooking.Api.Infrastructure/
 COPY PatientBooking.Api/PatientBooking.Api.csproj PatientBooking.Api/
+COPY PatientBooking.ServiceDefaults/PatientBooking.ServiceDefaults.csproj PatientBooking.ServiceDefaults/
 RUN dotnet restore PatientBooking.Api/PatientBooking.Api.csproj
 
 COPY . .

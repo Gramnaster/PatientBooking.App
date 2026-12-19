@@ -11,10 +11,6 @@ using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
-using OpenTelemetry;
-using OpenTelemetry.Metrics;
-using OpenTelemetry.Resources;
-using OpenTelemetry.Trace;
 using PatientBooking.Api;
 using PatientBooking.Api.Application;
 using PatientBooking.Api.Application.Abstractions.Identity;
@@ -23,11 +19,11 @@ using PatientBooking.Api.Common.Models.Config;
 using PatientBooking.Api.Domain;
 using PatientBooking.Api.Errors;
 using PatientBooking.Api.Handlers;
-using PatientBooking.Api.Health;
 using PatientBooking.Api.Identity;
 using PatientBooking.Api.Infrastructure;
 using PatientBooking.Api.Infrastructure.Identity;
 using PatientBooking.Api.Infrastructure.Persistence;
+using PatientBooking.ServiceDefaults;
 using Scalar.AspNetCore;
 using Serilog;
 using Serilog.Enrichers.Span;
@@ -75,34 +71,7 @@ try
             .WithProperty("Application", builder.Environment.ApplicationName)
     );
 
-    builder
-        .Services
-        .AddOpenTelemetry()
-        .ConfigureResource(resource => resource.AddService(builder.Environment.ApplicationName))
-        .WithTracing(
-            tracing => tracing
-                // ASP.NET Core 11 emits the OTel HTTP server span natively, so no instrumentation package.
-                .AddSource("Microsoft.AspNetCore")
-                .AddHttpClientInstrumentation()
-                .AddSqlClientInstrumentation()
-        )
-        .WithMetrics(
-            metrics => metrics
-                .AddMeter(
-                    "Microsoft.AspNetCore.Hosting",
-                    "Microsoft.AspNetCore.Server.Kestrel",
-                    "Microsoft.AspNetCore.Routing",
-                    "Microsoft.AspNetCore.Diagnostics",
-                    "Microsoft.AspNetCore.RateLimiting",
-                    "Microsoft.AspNetCore.Authentication",
-                    "Microsoft.AspNetCore.Authorization",
-                    "Microsoft.AspNetCore.Identity",
-                    "Microsoft.AspNetCore.MemoryPool"
-                )
-                .AddHttpClientInstrumentation()
-                .AddRuntimeInstrumentation()
-        )
-        .UseOtlpExporter();
+    builder.AddServiceDefaults();
 
     // SQL Server, Identity stores' DbContext, PII protection, SMTP, RabbitMQ, HIBP, Google
     builder.Services.AddInfrastructure(builder.Configuration, builder.Environment);
@@ -326,7 +295,7 @@ try
     app.UseAuthorization();
 
     // Short-circuited probes bypass auth, rate limiting, and OpenAPI.
-    app.MapHealthEndpoints();
+    app.MapDefaultEndpoints();
 
     // Every IEndpoint under Features/, discovered by MapEndpoints()
     app.MapApi();
