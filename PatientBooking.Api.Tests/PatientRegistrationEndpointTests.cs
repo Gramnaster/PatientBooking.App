@@ -4,7 +4,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
-using PatientBooking.Api.Application.DTOs.Auth;
+using PatientBooking.Api.Application.Features.Auth.Register;
 using PatientBooking.Api.Application.Messaging;
 using PatientBooking.Api.Domain;
 using PatientBooking.Api.Infrastructure.Persistence;
@@ -13,7 +13,7 @@ using Xunit;
 
 namespace PatientBooking.Api.Tests;
 
-// Endpoint-level regression tests for registration background-delivery: UsersService.RegisterAsync
+// Endpoint-level regression tests for registration background-delivery: RegisterHandler
 // stages an EmailOutboxMessage in the same transaction instead of awaiting SMTP, and composes the
 // confirmation email itself (EmailDeliveryConsumerTests covers the shared transport/dedup/retry
 // pipeline generically - this file only proves registration's own composition and transaction

@@ -1,9 +1,7 @@
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
-using PatientBooking.Api.Application.Abstractions.Identity;
-using PatientBooking.Api.Application.Contracts;
-using PatientBooking.Api.Application.DTOs.Booking;
-using PatientBooking.Api.Application.Services;
+using PatientBooking.Api.Application.Features.Bookings.Common;
+using PatientBooking.Api.Application.Features.Bookings.GetClinicBooking;
 using PatientBooking.Api.Common.Results;
 using PatientBooking.Api.Domain;
 using PatientBooking.Api.Infrastructure.Persistence;
@@ -17,7 +15,7 @@ namespace PatientBooking.Api.Tests;
 public sealed class BookingProjectionTests(MessagingTestFixture fixture)
 {
     [Fact]
-    public async Task GetByIdForClinicAsync_EncryptedPatientNames_ReturnsDecryptedFullName()
+    public async Task HandleAsync_EncryptedPatientNames_ReturnsDecryptedFullName()
     {
         // Arrange: use real protection and a separate EF model cache from the passthrough fixture.
         await using var fixtureDb = fixture.CreateRawDbContext();
@@ -54,21 +52,11 @@ public sealed class BookingProjectionTests(MessagingTestFixture fixture)
         db.ChangeTracker.Clear();
 
         // Act: exercise the same projection used to populate booking outbox messages.
-        IBookingService service = new BookingServices(db, new NoRequestCurrentUser(), TimeProvider.System);
-        var result = await service.GetByIdForClinicAsync(clinic.Id, booking.Id, TestContext.Current.CancellationToken);
+        var handler = new GetClinicBookingHandler(db);
+        var result = await handler.HandleAsync(clinic.Id, booking.Id, TestContext.Current.CancellationToken);
 
         // Assert
         Success<GetBookingDto> success = Assert.IsType<Success<GetBookingDto>>(result.Value);
         Assert.Equal("Dela Cruz, Jane", success.Value.PatientFullName);
-    }
-
-    // Same as an HttpContextAccessor with no request: clinic reads never consult the caller.
-    private sealed class NoRequestCurrentUser : ICurrentUser
-    {
-        public string UserId => string.Empty;
-
-        public string? IpAddress => null;
-
-        public string Origin => throw new InvalidOperationException("No active HTTP request.");
     }
 }

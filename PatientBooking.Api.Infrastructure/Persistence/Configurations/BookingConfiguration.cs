@@ -40,7 +40,7 @@ public class BookingConfiguration : IEntityTypeConfiguration<Booking>
         builder.HasIndex(b => new { b.PatientId, b.IdempotencyKey, }).IsUnique();
 
         // One FirstTimeBooking = 1 row per (PatientId, ClinicId)
-        // DB-level backstop for surcharge in BookingServices
+        // DB-level backstop for surcharge in BookingPlacement
         // In case two requests for a patient's first visit to the same clinic land at same instant
         builder
             .HasIndex(b => new { b.PatientId, b.ClinicId, })

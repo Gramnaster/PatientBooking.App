@@ -1,14 +1,24 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using PatientBooking.Api.Application.Contracts;
-using PatientBooking.Api.Application.DTOs.Booking;
+using PatientBooking.Api.Application.Features.Bookings.CancelBooking;
+using PatientBooking.Api.Application.Features.Bookings.Common;
+using PatientBooking.Api.Application.Features.Bookings.CreateBooking;
+using PatientBooking.Api.Application.Features.Bookings.GetBooking;
+using PatientBooking.Api.Application.Features.Bookings.GetMyBookings;
 
 namespace PatientBooking.Api.Controllers;
 
+// Constructor injection, not [FromServices]: the <see cref> docs below render action signatures into
+// the OpenAPI document, so action parameters stay exactly (id, ct).
 [Route("api/[controller]")]
 [ApiController]
 [Authorize(Roles = "Patient")]
-public class BookingController(IBookingService bookingService) : BaseApiController
+public class BookingController(
+    GetMyBookingsHandler getMyBookings,
+    GetBookingHandler getBooking,
+    CreateBookingHandler createBooking,
+    CancelBookingHandler cancelBooking
+) : BaseApiController
 {
     /// <summary>Lists the caller's own bookings, most recent appointment first.</summary>
     /// <returns>
@@ -18,7 +28,7 @@ public class BookingController(IBookingService bookingService) : BaseApiControll
     [HttpGet]
     public async Task<ActionResult<IReadOnlyList<GetBookingDto>>> GetMyBookings(CancellationToken ct)
     {
-        var result = await bookingService.GetMyBookingsAsync(ct);
+        var result = await getMyBookings.HandleAsync(ct);
         return ToActionResult(result);
     }
 
@@ -28,7 +38,7 @@ public class BookingController(IBookingService bookingService) : BaseApiControll
     [HttpGet("{id:int}")]
     public async Task<ActionResult<GetBookingDto>> GetBookingAsync(int id, CancellationToken ct)
     {
-        var result = await bookingService.GetByIdAsync(id, ct);
+        var result = await getBooking.HandleAsync(id, ct);
         return ToActionResult(result);
     }
 
@@ -41,7 +51,7 @@ public class BookingController(IBookingService bookingService) : BaseApiControll
         CancellationToken ct
     )
     {
-        var result = await bookingService.CreateBookingAsync(dto, idempotencyKey, ct);
+        var result = await createBooking.HandleAsync(dto, idempotencyKey, ct);
         return ToActionResult(result);
     }
 
@@ -59,7 +69,7 @@ public class BookingController(IBookingService bookingService) : BaseApiControll
     [HttpDelete("{id:int}")]
     public async Task<IActionResult> CancelBookingAsync(int id, CancellationToken ct)
     {
-        var result = await bookingService.CancelBookingAsync(id, ct);
+        var result = await cancelBooking.HandleAsync(id, ct);
         return ToActionResult(result);
     }
 }

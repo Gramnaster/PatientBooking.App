@@ -1,7 +1,7 @@
 using System.Collections.ObjectModel;
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
-using PatientBooking.Api.Application.Contracts;
+using PatientBooking.Api.Application.Abstractions.Messaging;
 using PatientBooking.Api.Application.Messaging;
 using RabbitMQ.Client;
 

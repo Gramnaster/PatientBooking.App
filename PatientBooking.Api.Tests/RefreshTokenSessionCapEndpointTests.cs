@@ -5,7 +5,7 @@ using System.Text;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
-using PatientBooking.Api.Application.DTOs.Auth;
+using PatientBooking.Api.Application.Features.Auth.Common;
 using PatientBooking.Api.Common.Models.Config;
 using PatientBooking.Api.Domain;
 using PatientBooking.Api.Infrastructure.Persistence;
@@ -88,7 +88,7 @@ public sealed class RefreshTokenSessionCapEndpointTests(BookingEndpointTestFixtu
         Assert.InRange(replacement.ExpiresAtUtc, expectedSlidingEnd - Tolerance, expectedSlidingEnd + Tolerance);
     }
 
-    // Mirrors UsersService's storage format: only the SHA-256 hex of the raw token is persisted.
+    // Mirrors RefreshTokenSecrets' storage format: only the SHA-256 hex of the raw token is persisted.
     private static string HashToken(string rawToken) =>
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(rawToken)));
 

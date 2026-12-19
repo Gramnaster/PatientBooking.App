@@ -1,4 +1,4 @@
-using PatientBooking.Api.Application.Contracts;
+using PatientBooking.Api.Application.Abstractions.Identity;
 
 namespace PatientBooking.Api.Tests.Infrastructure;
 

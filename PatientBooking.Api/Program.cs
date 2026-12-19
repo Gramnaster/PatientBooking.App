@@ -3,7 +3,6 @@ using System.Security.Claims;
 using System.Text;
 using System.Text.Json.Serialization;
 using System.Threading.RateLimiting;
-using FluentValidation;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.HttpOverrides;
@@ -17,10 +16,8 @@ using OpenTelemetry;
 using OpenTelemetry.Metrics;
 using OpenTelemetry.Resources;
 using OpenTelemetry.Trace;
+using PatientBooking.Api.Application;
 using PatientBooking.Api.Application.Abstractions.Identity;
-using PatientBooking.Api.Application.Contracts;
-using PatientBooking.Api.Application.Services;
-using PatientBooking.Api.Application.Validators.Clinic;
 using PatientBooking.Api.BackgroundServices;
 using PatientBooking.Api.Common.Models.Config;
 using PatientBooking.Api.Domain;
@@ -177,17 +174,11 @@ try
     builder.Services.AddHttpContextAccessor();
     builder.Services.AddScoped<ICurrentUser, HttpContextCurrentUser>();
 
-    // Register own business-logic services
-    builder.Services.AddScoped<IUsersService, UsersService>();
-    builder.Services.AddScoped<IClinicService, ClinicServices>();
-    builder.Services.AddScoped<IBookingService, BookingServices>();
-    builder.Services.AddScoped<IEmployeeService, EmployeeService>();
+    // Feature-slice handlers and their FluentValidation validators
+    builder.Services.AddApplication();
 
     // Singletons
     builder.Services.AddSingleton(TimeProvider.System);
-
-    // FluentValidation - One call registers every IValidator<T> in App assembly
-    builder.Services.AddValidatorsFromAssemblyContaining<CreateClinicDtoValidator>();
 
     // Outbox → RabbitMQ → SMTP background pipeline
     builder.Services.AddHostedService<EmailDeliveryConsumer>();

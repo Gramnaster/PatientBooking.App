@@ -7,7 +7,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using MimeKit;
 using MimeKit.Text;
-using PatientBooking.Api.Application.Contracts;
+using PatientBooking.Api.Application.Abstractions.Email;
 using PatientBooking.Api.Common.Models.Config;
 using PatientBooking.Api.Domain;
 

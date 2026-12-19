@@ -4,7 +4,7 @@ using System.ComponentModel.DataAnnotations.Schema;
 namespace PatientBooking.Api.Domain;
 
 /// <summary>
-/// Persistent refresh token, backing UsersService.RefreshTokenAsync/RevokeRefreshTokenAsync.
+/// Persistent refresh token, backing the RefreshSession and Logout auth slices.
 /// Only a SHA-256 hash of the token is stored - same as not storing plaintext passwords.
 /// </summary>
 public class RefreshToken

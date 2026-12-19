@@ -1,6 +1,6 @@
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
-using PatientBooking.Api.Application.Contracts;
+using PatientBooking.Api.Application.Abstractions.Messaging;
 using PatientBooking.Api.Application.Messaging;
 using PatientBooking.Api.Domain;
 using PatientBooking.Api.Infrastructure.Persistence;
@@ -8,7 +8,7 @@ using PatientBooking.Api.Infrastructure.Persistence;
 namespace PatientBooking.Api.BackgroundServices;
 
 // Relays EmailOutboxMessage rows (written transactionally alongside the business operation they
-// belong to - see BookingServices.EnqueueConfirmationAsync / UsersService.EnqueueConfirmationEmailAsync)
+// belong to - see BookingPlacement.EnqueueConfirmationAsync / RegisterHandler.EnqueueConfirmationEmailAsync)
 // to RabbitMQ. A row is marked dispatched only once the publish is broker-confirmed; anything else -
 // broker down, nack, unroutable - is retried on the next tick. No per-row backoff: at this message
 // volume, retrying an undispatched row every 5s while the broker is down isn't a hot loop, and

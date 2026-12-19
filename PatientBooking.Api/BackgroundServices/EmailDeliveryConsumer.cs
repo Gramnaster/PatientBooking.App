@@ -1,7 +1,7 @@
 using System.Text.Json;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
-using PatientBooking.Api.Application.Contracts;
+using PatientBooking.Api.Application.Abstractions.Email;
 using PatientBooking.Api.Application.Messaging;
 using PatientBooking.Api.Domain;
 using PatientBooking.Api.Infrastructure.Messaging;

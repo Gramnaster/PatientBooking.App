@@ -4,7 +4,8 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.EntityFrameworkCore;
-using PatientBooking.Api.Application.DTOs.Booking;
+using PatientBooking.Api.Application.Features.Bookings.Common;
+using PatientBooking.Api.Application.Features.Bookings.CreateBooking;
 using PatientBooking.Api.Application.Messaging;
 using PatientBooking.Api.Domain;
 using PatientBooking.Api.Infrastructure.Persistence;
@@ -13,7 +14,7 @@ using Xunit;
 
 namespace PatientBooking.Api.Tests;
 
-// Endpoint-level regression tests for booking-confirmation background delivery: BookingServices
+// Endpoint-level regression tests for booking-confirmation background delivery: BookingPlacement
 // stages an EmailOutboxMessage in the same transaction as the booking itself instead of awaiting
 // SMTP, and composes the confirmation email itself using the patient's real (Data-Protection
 // decrypted) name (EmailDeliveryConsumerTests covers the shared transport/dedup/retry pipeline

@@ -2,7 +2,7 @@ using System.Data;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
-using PatientBooking.Api.Application.Services;
+using PatientBooking.Api.Application.Identifiers;
 using PatientBooking.Api.Common.Models.Config;
 using PatientBooking.Api.Domain;
 using PatientBooking.Api.Infrastructure.Persistence;
