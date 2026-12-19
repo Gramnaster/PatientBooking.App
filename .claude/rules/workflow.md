@@ -17,11 +17,11 @@ description: >
 
 ## Proof and hooks
 
-- Done needs proof: the "Done means" commands in `AGENTS.md` pass, or `/verify` reports READY FOR REVIEW. Pipe test output through `bash .claude/hooks/post-test-analyze.sh` for a summary.
+- Done needs proof: the "Done means" commands in `AGENTS.md` pass, or `/verify` reports READY FOR REVIEW. Read the MTP `Test run summary` block (`total`, `failed`, `succeeded`) as the test evidence; `post-test-analyze.sh` does not parse MTP output.
 - Keep what the formatter writes. Claude Code queues edited `.cs` files in `post-edit-format.sh`, and `stop-format.sh` formats them once when the turn ends. After a `.csproj` edit, `post-scaffold-restore.sh` runs `dotnet restore`; build once it finishes.
 - Commits run with their hooks (`--no-verify` is off the table) and `master` is never force-pushed. A failing hook names a cause to fix.
 
 ## Commits
 
-- Conventional prefix (`feat:`, `fix:`, `refactor:`, `test:`, `docs:`, `chore:`) and a body that says why. Branch from `master` as `feature/`, `fix/`, `refactor/`, or `chore/`.
+- Conventional prefix (`feat:`, `fix:`, `refactor:`, `test:`, `docs:`, `chore:`) and a body that says why. Work directly on `master`; no feature branches.
 - One logical change per commit, with its tests in the same commit.

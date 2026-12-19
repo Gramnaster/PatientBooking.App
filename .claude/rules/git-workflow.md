@@ -1,8 +1,8 @@
 ---
 alwaysApply: true
 description: >
-  Enforces conventional commits, branch naming conventions, atomic commits,
-  and PR verification workflow for .NET projects.
+  Enforces conventional commits, working directly on master without feature
+  branches, atomic commits, and PR verification workflow for .NET projects.
 ---
 
 # Git Workflow Rules
@@ -18,13 +18,13 @@ description: >
 - **DON'T** write vague messages like "fix bug" or "update code".
   Rationale: Useless in git log. Every commit message should be greppable and meaningful.
 
-## Branch Naming
+## Branches
 
-- **DO** use prefixed branch names: `feature/`, `fix/`, `refactor/`.
-  Rationale: Prefixes make branch purpose obvious in listings and CI pipeline rules.
+- **DO** commit directly on `master`.
+  Rationale: Solo project; JP chose a single-branch history on 2026-12-19.
 
-- **DON'T** use personal or opaque branch names like `my-branch` or `wip`.
-  Rationale: Branch names should communicate intent to the whole team.
+- **DON'T** create feature, fix, or refactor branches.
+  Rationale: Atomic commits on `master` already give clean reverts and bisects without merge overhead.
 
 ## Atomic Commits
 
@@ -61,5 +61,5 @@ description: >
 | Bug fix | `fix: prevent duplicate payments on retry` |
 | Refactor | `refactor: extract pricing calculator from OrderService` |
 | Tests only | `test: add edge cases for discount calculation` |
-| Branch for feature | `feature/order-export` |
-| Branch for fix | `fix/duplicate-payment` |
+| Where to commit | `master` directly |
+| Feature or fix branch | None; do not create one |
