@@ -49,12 +49,14 @@ public static class Problems
         }
     }
 
-    // UseStatusCodePages: Minimal APIs answer a non-JSON body with an empty 415, where MVC sent ProblemDetails.
-    // Every other empty status (401, 403, 404, 405) is left as it is. The writer observes RequestAborted itself.
-    internal static Task WriteUnsupportedMediaTypeAsync(StatusCodeContext context)
+    // UseStatusCodePages: give empty 401, 403, 404, and 415 RFC 9457 bodies; other statuses pass through. TryWrite keeps the empty response when no writer accepts the Accept header.
+    internal static Task WriteEmptyStatusProblemAsync(StatusCodeContext context)
     {
         HttpContext httpContext = context.HttpContext;
-        if (httpContext.Response.StatusCode != StatusCodes.Status415UnsupportedMediaType)
+        int statusCode = httpContext.Response.StatusCode;
+        if (
+            statusCode is not (StatusCodes.Status401Unauthorized or StatusCodes.Status403Forbidden or StatusCodes.Status404NotFound or StatusCodes.Status415UnsupportedMediaType)
+        )
         {
             return Task.CompletedTask;
         }
@@ -62,10 +64,10 @@ public static class Problems
         return httpContext
             .RequestServices
             .GetRequiredService<IProblemDetailsService>()
-            .WriteAsync(new ProblemDetailsContext
+            .TryWriteAsync(new ProblemDetailsContext
             {
                 HttpContext = httpContext,
-                ProblemDetails = { Status = StatusCodes.Status415UnsupportedMediaType },
+                ProblemDetails = { Status = statusCode },
             })
             .AsTask();
     }

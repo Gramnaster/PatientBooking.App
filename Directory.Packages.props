@@ -24,7 +24,6 @@
     <PackageVersion Include="MimeKit" Version="4.18.2" />
     <PackageVersion Include="OpenTelemetry.Exporter.OpenTelemetryProtocol" Version="1.22.0" />
     <PackageVersion Include="OpenTelemetry.Extensions.Hosting" Version="1.22.0" />
-    <PackageVersion Include="OpenTelemetry.Instrumentation.AspNetCore" Version="1.22.0" />
     <PackageVersion Include="OpenTelemetry.Instrumentation.Http" Version="1.22.0" />
     <PackageVersion Include="OpenTelemetry.Instrumentation.Runtime" Version="1.22.0" />
     <PackageVersion Include="OpenTelemetry.Instrumentation.SqlClient" Version="1.22.0" />
@@ -68,4 +67,4 @@
     </PackageVersion>
     <PackageVersion Include="xunit.v3" Version="4.0.4" />
   </ItemGroup>
-</Project>
+</Project>

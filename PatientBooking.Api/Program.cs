@@ -23,6 +23,7 @@ using PatientBooking.Api.Common.Models.Config;
 using PatientBooking.Api.Domain;
 using PatientBooking.Api.Errors;
 using PatientBooking.Api.Handlers;
+using PatientBooking.Api.Health;
 using PatientBooking.Api.Identity;
 using PatientBooking.Api.Infrastructure;
 using PatientBooking.Api.Infrastructure.Identity;
@@ -80,12 +81,26 @@ try
         .ConfigureResource(resource => resource.AddService(builder.Environment.ApplicationName))
         .WithTracing(
             tracing => tracing
-                .AddAspNetCoreInstrumentation()
+                // ASP.NET Core 11 emits the OTel HTTP server span natively, so no instrumentation package.
+                .AddSource("Microsoft.AspNetCore")
                 .AddHttpClientInstrumentation()
                 .AddSqlClientInstrumentation()
         )
         .WithMetrics(
-            metrics => metrics.AddAspNetCoreInstrumentation().AddHttpClientInstrumentation().AddRuntimeInstrumentation()
+            metrics => metrics
+                .AddMeter(
+                    "Microsoft.AspNetCore.Hosting",
+                    "Microsoft.AspNetCore.Server.Kestrel",
+                    "Microsoft.AspNetCore.Routing",
+                    "Microsoft.AspNetCore.Diagnostics",
+                    "Microsoft.AspNetCore.RateLimiting",
+                    "Microsoft.AspNetCore.Authentication",
+                    "Microsoft.AspNetCore.Authorization",
+                    "Microsoft.AspNetCore.Identity",
+                    "Microsoft.AspNetCore.MemoryPool"
+                )
+                .AddHttpClientInstrumentation()
+                .AddRuntimeInstrumentation()
         )
         .UseOtlpExporter();
 
@@ -271,8 +286,8 @@ try
     // First in the pipeline so it wraps every downstream middleware and endpoint
     app.UseExceptionHandler();
 
-    // Gives an empty 415 a ProblemDetails body; every other empty status passes through unchanged.
-    app.UseStatusCodePages(Problems.WriteUnsupportedMediaTypeAsync);
+    // Gives an empty 401, 403, 404, or 415 a ProblemDetails body; every other empty status passes through unchanged.
+    app.UseStatusCodePages(Problems.WriteEmptyStatusProblemAsync);
 
     // Identity's built-in endpoints need different prefix or the two will collide
     app.MapGroup("api/defaultauth").ExcludeFromDescription().MapIdentityApi<ApplicationUser>();
@@ -291,12 +306,27 @@ try
     forwardedHeadersOptions.KnownProxies.Clear();
     app.UseForwardedHeaders(forwardedHeadersOptions);
 
+    // After forwarded headers so Request.IsHttps reflects Traefik's scheme; skipped in Development so localhost HTTP stays usable.
+    if (!app.Environment.IsDevelopment())
+    {
+        app.UseHsts();
+    }
+
+    // Before the rate limiter so its 429 ProblemDetails bodies are compressed too.
+    app.UseResponseCompression();
+
+    // Before the rate limiter so a 429 carries CORS headers, and before authentication so preflights are answered without a token.
+    app.UseCors(ApiModule.CorsPolicyName);
+
     app.UseRateLimiter();
 
     app.UseHttpsRedirection();
 
     app.UseAuthentication();
     app.UseAuthorization();
+
+    // Short-circuited probes bypass auth, rate limiting, and OpenAPI.
+    app.MapHealthEndpoints();
 
     // Every IEndpoint under Features/, discovered by MapEndpoints()
     app.MapApi();

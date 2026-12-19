@@ -1,9 +1,14 @@
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Cors.Infrastructure;
+using Microsoft.AspNetCore.ResponseCompression;
+using Microsoft.Extensions.Options;
 using PatientBooking.Api.Authorization;
+using PatientBooking.Api.Common.Models.Config;
 using PatientBooking.Api.Endpoints;
 using PatientBooking.Api.Errors;
 using PatientBooking.Api.Filters;
+using PatientBooking.Api.Health;
 using PatientBooking.Api.OpenApi;
 
 namespace PatientBooking.Api;
@@ -11,6 +16,8 @@ namespace PatientBooking.Api;
 // The HTTP surface: JSON, binding, authorization policies, OpenAPI, and every IEndpoint under Features/.
 internal static class ApiModule
 {
+    public const string CorsPolicyName = "ApiCors";
+
     public static IServiceCollection AddApi(this IServiceCollection services)
     {
         services.ConfigureHttpJsonOptions(
@@ -22,11 +29,28 @@ internal static class ApiModule
 
         services.AddProblemDetails(options => options.CustomizeProblemDetails = Problems.AddValidationCode);
 
+        // Provider order is the server's tie-break when the client accepts several; every level defaults to Fastest. See ADR-007.
+        services.AddResponseCompression(options =>
+        {
+            options.EnableForHttps = true;
+            options.Providers.Add<ZstandardCompressionProvider>();
+            options.Providers.Add<BrotliCompressionProvider>();
+            options.Providers.Add<GzipCompressionProvider>();
+            // The defaults already cover application/json; ProblemDetails is the only addition.
+            options.MimeTypes = [.. ResponseCompressionDefaults.MimeTypes, "application/problem+json"];
+        });
+
+        ConfigureCors(services);
+        ConfigurePublicBaseUrl(services);
+
         services.AddAuthorizationBuilder().AddPolicy(
             AuthorizationPolicies.AdminOrEmployee,
             policy => policy.RequireAuthenticatedUser().AddRequirements(new AdminOrEmployeeRequirement())
         );
         services.AddScoped<IAuthorizationHandler, AdminOrEmployeeAuthorizationHandler>();
+
+        // The "ready" tag selects the checks /health/ready runs; liveness runs none.
+        services.AddHealthChecks().AddCheck<DatabaseReadinessHealthCheck>("database", tags: ["ready"]);
 
         // Learn more about configuring OpenAPI at https://aka.ms/aspnet/openapi
         services.AddOpenApi(options =>
@@ -49,4 +73,59 @@ internal static class ApiModule
 
         return app;
     }
+
+    // Fail closed: no configured origin means no cross-origin access.
+    private static void ConfigureCors(IServiceCollection services)
+    {
+        services
+            .AddOptions<CorsSettings>()
+            .BindConfiguration("Cors")
+            .Validate(
+                settings => settings.AllowedOrigins.All(IsOrigin),
+                "Cors:AllowedOrigins entries must be exact origins (http/https scheme, host, optional port; no path, query, or fragment)."
+            )
+            .ValidateOnStart();
+
+        services.AddCors();
+        services.AddOptions<CorsOptions>().Configure<IOptions<CorsSettings>>((
+            cors,
+            settings
+        ) => cors.AddPolicy(CorsPolicyName, policy =>
+        {
+            var origins = settings.Value.AllowedOrigins;
+            if (origins.Count > 0)
+            {
+                policy.WithOrigins([.. origins]).AllowAnyMethod().AllowAnyHeader();
+            }
+        }));
+    }
+
+    // Outside Development the value is required and must be an https origin, because email links append paths to it.
+    private static void ConfigurePublicBaseUrl(IServiceCollection services) =>
+        services
+            .AddOptions<AppUrlSettings>()
+            .BindConfiguration("App")
+            .Validate<IHostEnvironment>(
+                (settings, environment) => IsValidPublicBaseUrl(settings.PublicBaseUrl, environment.IsDevelopment()),
+                "App:PublicBaseUrl must be an exact origin (scheme, host, optional port; no path, query, or fragment) and use https outside Development; it may be empty only in Development."
+            )
+            .ValidateOnStart();
+
+    private static bool IsValidPublicBaseUrl(string value, bool isDevelopment)
+    {
+        var trimmed = value.Trim();
+        if (trimmed.Length == 0)
+        {
+            return isDevelopment;
+        }
+
+        // HttpContextCurrentUser strips trailing slashes the same way.
+        var origin = trimmed.TrimEnd('/');
+        return IsOrigin(origin) && (isDevelopment || origin.StartsWith("https://", StringComparison.OrdinalIgnoreCase));
+    }
+
+    // Round-tripping the authority rejects "*", paths, query, and fragment.
+    private static bool IsOrigin(string value) =>
+        Uri.TryCreate(value, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https" && uri.UserInfo.Length ==
+            0 && string.Equals(uri.GetLeftPart(UriPartial.Authority), value, StringComparison.OrdinalIgnoreCase);
 }
