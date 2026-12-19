@@ -46,4 +46,47 @@ See [../net11-modernization-handoff.md](../net11-modernization-handoff.md) for e
 ---
 
 ## Completed Implementation & Empirical Results (filled at Phase 5 close-out)
-- *Pending Phase 5 execution.*
+Executed 2026-12-19 on `master` on top of `3b9d46b` (Phase 4). Uncommitted.
+
+### What changed
+- **Foundation (`PatientBooking.Api/`):** `ApiModule.cs` (`AddApi`: `ConfigureHttpJsonOptions` with `JsonStringEnumConverter`, `ThrowOnBadRequest = false`, `AddProblemDetails` with a `CustomizeProblemDetails` hook, `AddAuthorizationBuilder` with `AuthorizationPolicies.AdminOrEmployee`, OpenAPI with both Bearer transformers; `MapApi`: one `MapGroup(string.Empty)` carrying both filter factories, then `MapEndpoints()`). `Endpoints/IEndpoint.cs`, `Endpoints/EndpointRouteBuilderExtensions.cs` (reflection discovery sorted by `FullName`, ordinal), `Endpoints/OutcomeResults.cs` (`ToOk`, `ToNoContent`), `Errors/Problems.cs` (`For`, `StatusCodeFor`, `Validation`, the 415 writer), `Filters/RequestValidationFilterFactory.cs`, `Filters/BodyAnnotationValidator.cs`, `Filters/BindingFailureFilterFactory.cs`, `Filters/ValidationErrors.cs`, and `Authorization/` (policy name, requirement, and a handler that checks the employee's clinic against the `clinicId` route value).
+- **Endpoints:** 37 `internal sealed` `IEndpoint` classes (39 routes; `DeleteAccountEndpoint` and `DeleteUserEndpoint` map the soft and permanent variants) under `Features/{Auth,Bookings,Clinics,Employees}/`. Every route maps a full literal path with `.WithName`, `.WithSummary`, `.WithTags` (same tag names as the controllers), explicit auth, and a `HandleAsync` that takes its Phase 4 slice handler plus `CancellationToken`.
+- **`Program.cs`:** `AddControllers`/`AddJsonOptions`/`AddOpenApi`/`AddAuthorization`/`AddProblemDetails` → `AddApi()`; `MapControllers()` → `MapApi()`; `UseStatusCodePages(Problems.WriteUnsupportedMediaTypeAsync)` after `UseExceptionHandler()`. `--migrate`, the Identity API group, JWT, rate limiting, Data Protection, and OpenAPI/Scalar mapping are untouched.
+- **Removed:** `Controllers/` (5 controllers, `BaseApiController`, `AppErrorStatusCodes`), `Filters/ValidationFilter.cs`, `AuthorizationFilters/AdminOrEmployeeAttribute.cs`. 814 lines deleted, about 1,560 added.
+- **`.editorconfig`:** the CA1515 exemption now covers only `BackgroundServices/`, and `Features/**` disables CA1812 (endpoint classes are created by reflection).
+- **Tests:** `AppErrorMappingTests` ported from `BaseApiController` to `OutcomeResults`/`ProblemHttpResult` with the same 8 cases; no other test changed.
+
+### Deviations from the plan
+- **No `CreatedAtRoute`.** The create routes returned 200 under MVC, and status codes had to stay identical, so the unions are `Ok<T>` and `NoContent` only.
+- **AP009 was already 0.** Phase 4 added `CancellationToken` to the seven `AuthController` actions (handoff lesson 30), so the "7 → 0" target was met before this phase. The cutover kept it at 0.
+- **Navigator kind is `minimal-api`**, not `minimal` as the gate text guessed.
+- **Extra pipeline pieces** (`BodyAnnotationValidator`, the 415 writer, the `CustomizeProblemDetails` hook) were needed to keep MVC's `[ApiController]` responses (handoff lessons 34 and 35).
+
+### Verification (measured, 2026-12-19)
+| Check | Result |
+|---|---|
+| `dotnet build PatientBooking.App.slnx` | 0 warnings, 0 errors |
+| `dotnet format PatientBooking.App.slnx --verify-no-changes` | exit 0 |
+| `dotnet test PatientBooking.App.slnx` (Docker running) | total 64, failed 0, succeeded 64 (baseline before the cutover: 64/64) |
+| `get_endpoint_map` | 39 endpoints, all `minimal-api`, 0 controller, 0 unmarked |
+| `detect_antipatterns` | 0 high; 11 medium, all pre-existing AP005; 0 AP009 |
+| `get_diagnostics` | 208 errors, 0 warnings, every one a C# 15 `union`/`closed` parse artifact (lesson 22) |
+| `dotnet ef migrations has-pending-model-changes ...` | "No changes have been made to the model since the last migration." |
+| Discard arms over `Outcome`/`AppError` | 0 (`^\s*_\s*=>` finds nothing in production code) |
+| Line endings | all new and modified files LF |
+| Live `/openapi/v1.json` | `openapi: 3.2.0`, 39 operations (none added or missing), Bearer on the same 27 authorized operations and on no anonymous one; exe stopped afterwards |
+
+### Behavior parity (89-probe golden master, before vs after)
+- Identical: every status code, `WWW-Authenticate` and `Allow` header, `detail`, and `extensions.code`; 28 responses identical after the probe's normalization.
+- Cosmetic: 33 ProblemDetails responses now send `application/problem+json` without `; charset=utf-8`, the same as the existing 429 and 500 responses.
+- Additive: validation 400s carry `code: validation-failed` (16 DataAnnotations or binding responses gained only that; the 5 FluentValidation responses also gained `type` and `traceId`).
+- Malformed-JSON 400s (8) keep the same `$`-path message and lose MVC's redundant "The <param> field is required." entry.
+- Rate limiting: the old controllers carried no `[EnableRateLimiting]`, `[DisableRateLimiting]`, `[RequestSizeLimit]`, `[EnableCors]`, or `[Consumes]`, and `Program.cs` defines only the global limiter, so no per-route policy was lost (checked with `git show HEAD:` on each controller).
+- Pre-existing and untouched: the password-reset email links to `GET /api/auth/reset-password`, but that route is POST only.
+
+### OpenAPI diff, explained
+operationIds and summaries added; 204 replaces MVC's mis-documented 200 on no-content routes; `DayOfWeek` and `LineItemType` are string enums, matching the wire format; request bodies are `required: true` and list only `application/json` (MVC also listed `text/json` and `application/*+json`); responses list only `application/json`; `Idempotency-Key` and the confirm-email query values are `required: true`; the path parameter `sessionid` is now `sessionId`; the Booking XML docs are kept, and the `GET /api/Booking` 200 description no longer contains the garbled cref signature.
+
+### Not verified
+- A `text/json` request body now gets 415 instead of being accepted (inferred from the OpenAPI content types; no client is known to send it).
+- No permanent integration test signs in as an employee. A temporary after-only probe (deleted) did: own clinic 200, unassigned clinic empty 403, missing booking 404 `bookings.not-found`, soft-deleted employee 403. That matches the old filter, whose failures were all `ForbidResult` behind `[Authorize]`.
