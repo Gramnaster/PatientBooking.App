@@ -1,24 +1,24 @@
 ---
 alwaysApply: true
 description: >
-  Enforces Result pattern for expected failures, ProblemDetails for HTTP errors,
+  Enforces Outcome results for expected failures, ProblemDetails for HTTP errors,
   and boundary-only exception handling in .NET projects.
 ---
 
 # Error Handling Rules
 
-## Result Pattern Over Exceptions
+## Outcome Results Over Exceptions
 
-- **DO** use a Result/Result<T> pattern for expected failure paths (not found, validation, conflict).
-  Rationale: Exceptions are expensive and hide control flow. Results make failure explicit in the type system.
+- **DO** return an `Outcome`/`Outcome<T>` for expected failure paths (not found, validation, conflict).
+  Rationale: Exceptions are expensive and hide control flow. Outcomes make failure explicit in the type system.
 
-- **DON'T** use try-catch for flow control. If you can predict the failure, return a Result.
+- **DON'T** use try-catch for flow control. If you can predict the failure, return an `AppError`.
   Rationale: try-catch obscures the happy path and makes code harder to reason about.
 
-- **DO** define typed error codes in your Result type: `NotFound`, `Validation`, `Conflict`, `Unauthorized`.
-  Rationale: Typed errors enable consistent mapping to HTTP status codes and structured logging.
+- **DO** give every failure a typed case and a stable `<module>.<reason>` code (`bookings.not-found`).
+  Rationale: Typed errors enable consistent mapping to HTTP status codes, and stable codes let clients branch without parsing text.
 
-**In this repo:** `Result`/`Result<T>` and `ResultError` live in `PatientBooking.Api.Common/Results/`; `ErrorCodes` names (`NotFound`, `BadRequest`, `Validation`, `Conflict`, `Forbid`, `Unauthorized`, `Unprocessable`) map to status codes in `BaseApiController.MapErrorsToResponse`. Phase 3 replaces string codes with C# 15 `union`/`closed` outcomes that the compiler checks for exhaustiveness.
+**In this repo:** `PatientBooking.Api.Common/Results/` holds the C# 15 unions `Outcome(Success, AppError)` and `Outcome<T>(Success<T>, AppError)`, and the `closed record AppError(Code, Detail)` with five sealed cases: `BadRequestError` (400), `UnauthorizedError` (401), `ForbiddenError` (403), `NotFoundError` (404), `ConflictError` (409). Codes live in catalogs (`BookingErrors`, `ClinicErrors` in Domain; `AuthErrors`, `EmployeeErrors` in Application `Errors/`). `AppErrorStatusCodes.For` maps each case with no discard arm, and `BaseApiController` adds the code as `ProblemDetails.Extensions["code"]`. A new case fails the build (CS8509) until it is mapped. Failures that must not reveal account state share one code: every login failure is `auth.invalid-credentials`, every refresh failure `auth.invalid-refresh-token`.
 
 ## ProblemDetails for HTTP Responses
 
@@ -51,8 +51,8 @@ description: >
 
 | Scenario | Approach |
 |---|---|
-| User input invalid | Result with Validation error |
-| Entity not found | Result with NotFound error |
+| User input invalid | FluentValidation at the boundary; a rule check returns `BadRequestError` |
+| Entity not found | `NotFoundError` from the module catalog |
 | Unhandled crash | IExceptionHandler middleware |
-| External API failure | Catch specific exception, return Result |
-| Concurrent update | Result with Conflict error |
+| External API failure | Catch specific exception, return an `AppError` |
+| Concurrent update | `ConflictError` |

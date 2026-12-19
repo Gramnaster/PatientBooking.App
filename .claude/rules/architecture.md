@@ -23,7 +23,8 @@ rules apply it; where a generic kit default differs, this file and `AGENTS.md` w
 
 ## Shared kernel
 
-- **`PatientBooking.Api.Common` holds contracts only:** config models, enums, `Result` types. Business logic belongs in Domain or Application. Phase 3 replaces string `ErrorCodes` with C# 15 `union`/`closed` outcomes.
+- **`PatientBooking.Api.Common` holds contracts only:** config models, enums, and the `Outcome`/`AppError` result types (C# 15 `union` and `closed` record, Phase 3). Business logic belongs in Domain or Application.
+- **Entities own their rules (Phase 3).** `Booking.Create`/`Cancel`, `RefreshToken.Issue`/`IsActive`/`Revoke`, `EmailOutboxMessage.MarkDispatched`/`RecordDispatchFailure`/`MarkExpired`, and `Clinic.Create`/`UpdateDetails`/`SoftDelete`/`ReplaceOperatingHours` are the only writers of the state they guard (`private set`). Creation-only fields are `init`, so EF Core and test seeds still use object initializers.
 
 ## Choosing or changing architecture
 

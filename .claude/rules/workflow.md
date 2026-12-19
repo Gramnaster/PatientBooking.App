@@ -9,7 +9,7 @@ description: >
 
 ## Navigation and subagents
 
-- Query `cwm-roslyn-navigator` before opening source: `find_symbol`, `find_references`, `get_file_outline`, `get_symbol_detail`, `get_diagnostics`. Run `get_endpoint_map` before adding or reviewing a route (it reports each endpoint's auth posture) and `get_project_graph` before adding a project or reference. If answers come back empty, check `get_workspace_status`.
+- Query `cwm-roslyn-navigator` before opening source: `find_symbol`, `find_references`, `get_file_outline`, `get_symbol_detail`, `get_diagnostics`. Run `get_endpoint_map` before adding or reviewing a route (it reports each endpoint's auth posture) and `get_project_graph` before adding a project or reference. If answers come back empty, check `get_workspace_status`. Navigator 0.15.0 cannot parse C# 15 `union`/`closed` (the `Outcome`/`AppError` types), so its `get_diagnostics` reports false CS errors and finds no symbol for them; use `dotnet build` as the diagnostics authority.
 - When the MCP server is unavailable, hand read-only lookups to the fast subagent: `scout` on Haiku (Claude Code), `scout` (Codex), `scout` or `research` on `flash` or `flash_lite` (Antigravity), `scout` (Gemini CLI).
 - Route specialist work: `build-error-resolver` for a red build, `code-reviewer` for reviews, `refactor-cleaner` for cleanup, `security-auditor` for auth, input, secrets, and hosting, `ef-core-specialist` for schema, queries, and migrations. One focused task per subagent. Do one-liners inline.
 - Name models by alias (`haiku`, `sonnet`, `opus`, `fable`), never by pinned ID.

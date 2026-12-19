@@ -15,7 +15,7 @@ description: >
 - **DO** use `get_project_graph` before making any structural changes (new projects, moved references).
   Rationale: Understanding the dependency tree prevents circular references and misplaced code.
 
-- **DO** use `get_diagnostics` after modifications instead of running `dotnet build` when possible.
+- **DO** use `get_diagnostics` after modifications instead of running `dotnet build` when possible, except for C# 15 `union`/`closed` code, which navigator 0.15.0 cannot parse (see `workflow.md`).
   Rationale: Roslyn diagnostics are faster and return structured data without build artifacts.
 
 - **DON'T** read entire files to find a single method or type. Use `find_symbol` first.

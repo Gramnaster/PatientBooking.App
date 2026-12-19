@@ -21,7 +21,7 @@ description: >
 
 - `var` when the right side names the type; an explicit type when it does not (`HttpResponseMessage response = await ...`).
 - Collection expressions (`[]`, `[.. items]`) over constructor calls. Collection navigations are get-only with `= []`.
-- Switch expressions and patterns over if/else chains. From Phase 3, a closed set of outcomes is a C# 15 `union` or a `closed` record hierarchy, which the compiler checks for exhaustiveness.
+- Switch expressions and patterns over if/else chains. A closed set of outcomes is a C# 15 `union` or a `closed` record hierarchy (`Outcome`, `AppError`), which the compiler checks for exhaustiveness. Never add a discard `_` arm to a switch over them.
 - `TimeProvider` for time (never `DateTime.Now`/`UtcNow` in new code) and `IHttpClientFactory` for HTTP.
 - A method returning `Task` or `ValueTask` ends in `Async` and takes `CancellationToken` last.
 - Log through `[LoggerMessage]` extension methods (`*LoggerExtensions.cs` beside the class) with PascalCase placeholders. No PII at Information level or below.

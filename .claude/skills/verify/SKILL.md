@@ -54,6 +54,10 @@ locked file, a smoke-run `PatientBooking.Api.exe` is still running: stop it and 
 `dotnet format` reports some rules the build does not, so Phase 6 still runs. FAIL on any error,
 WARN on any new warning.
 
+Navigator 0.15.0 cannot parse C# 15 `union`/`closed`, so it reports false CS errors in
+`PatientBooking.Api.Common/Results/` and in every file that names `Outcome` or `AppError`. Those
+do not count; the 0/0 build in Phase 1 is the authority for them. FAIL on any other error.
+
 ## Phase 3: Antipatterns
 
 `detect_antipatterns` on the changed files. It flags `async void`, sync-over-async,

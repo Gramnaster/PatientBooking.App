@@ -42,7 +42,7 @@ measurement found.
 Current layout (five projects, dependencies point inward):
 
 ```
-PatientBooking.Api.Common          → shared contracts, config models, Result types; no business logic
+PatientBooking.Api.Common          → shared contracts, config models, Outcome/AppError types; no business logic
 PatientBooking.Api.Domain          → entities (ApplicationUser on Identity.Stores); references Common
 PatientBooking.Api.Application     → services/use cases + ports (IPatientBookingDbContext, ICurrentUser, ...); references Common, Domain
 PatientBooking.Api.Infrastructure  → PatientBookingDbContext, configurations, migrations, Security, Identity, RabbitMQ, MailKit, Google; references Application, Domain
@@ -53,8 +53,8 @@ PatientBooking.Api                 → presentation: MVC controllers, background
   delegating to Application services. **Target (Phase 5): Minimal APIs** with one `IEndpoint`
   per feature and `TypedResults`. Until Phase 5 lands, extend the controllers; do not mix in
   Minimal API endpoints piecemeal.
-- **Remaining layering work (Phases 3 to 5):** Phase 2 extracted `PatientBooking.Api.Infrastructure`
-  (done). Phase 3 moves rules into Domain with C# 15 unions, Phase 4 reorganizes Application into
+- **Remaining layering work (Phases 4 and 5):** Phase 2 extracted `PatientBooking.Api.Infrastructure`
+  and Phase 3 moved rules into Domain entities with C# 15 unions (both done). Phase 4 reorganizes Application into
   vertical slices (`Features/<Feature>`), and Phase 5 cuts over to Minimal APIs. Do not start a
   phase's restructuring outside that phase.
 - **Domain:** moderate rules (double-booking prevention, cancellation windows, provider
@@ -96,7 +96,7 @@ PatientBooking.Api                 → presentation: MVC controllers, background
 | Email | MailKit / MimeKit |
 | Mapping | Riok.Mapperly (source generator) |
 | Validation | FluentValidation at the API boundary (`ValidationFilter`) |
-| Errors | `Result`/`Result<T>` for expected failures, ProblemDetails + `GlobalExceptionHandler` |
+| Errors | C# 15 `Outcome`/`Outcome<T>` unions over a `closed` `AppError` for expected failures, ProblemDetails with `extensions.code` + `GlobalExceptionHandler` |
 | Observability | Serilog (console, file, Seq) + OpenTelemetry (traces + metrics, OTLP) |
 | API docs | `Microsoft.AspNetCore.OpenApi` + Scalar (not Swashbuckle) |
 | Tests | xUnit v3 on Microsoft.Testing.Platform, Testcontainers (SQL Server, RabbitMQ, smtp4dev) |

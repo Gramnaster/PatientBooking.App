@@ -2,7 +2,7 @@
 name: minimal-api
 description: >
   HTTP endpoints for this repo: today's thin MVC controllers over BaseApiController
-  and Result<T>, and the Phase 5 target of one IEndpoint per feature with
+  and Outcome<T>, and the Phase 5 target of one IEndpoint per feature with
   TypedResults, endpoint filters, ProblemDetails, OpenAPI 3.2, and explicit
   authorization. Use when adding, changing, reviewing, or migrating a route.
 ---
@@ -10,7 +10,7 @@ description: >
 # Endpoints (MVC today, Minimal APIs at Phase 5)
 
 Endpoints stay thin: bind HTTP, call one Application service method, and translate its
-`Result`/`Result<T>`. Business rules (double booking, cancellation windows, opening hours) live
+`Outcome`/`Outcome<T>`. Business rules (double booking, cancellation windows, opening hours) live
 in the service or entity, never in the endpoint.
 
 ## Current state: MVC controllers
@@ -18,7 +18,7 @@ in the service or entity, never in the endpoint.
 | Piece | Location |
 |---|---|
 | Controllers | `PatientBooking.Api/Controllers/<Resource>Controller.cs` |
-| Result to ProblemDetails mapping | `BaseApiController.ToActionResult` / `MapErrorsToResponse` |
+| Outcome to ProblemDetails mapping | `BaseApiController.ToActionResult`, status from `AppErrorStatusCodes.For` |
 | Boundary validation | `PatientBooking.Api/Filters/ValidationFilter.cs` (FluentValidation, global MVC filter) |
 | Unexpected exceptions | `PatientBooking.Api/Handlers/GlobalExceptionHandler.cs` |
 | Services and DTOs | `PatientBooking.Api.Application/Services/`, `DTOs/<Area>/`, `Validators/` |
@@ -38,8 +38,9 @@ public class BookingController(IBookingService bookingService) : BaseApiControll
 - Every controller or action carries `[Authorize]` (roles: `Admin`, `Employee`, `Patient`) or
   `[AllowAnonymous]`. Confirm with `get_endpoint_map`: 0 `unmarked` rows (39 routes at Phase 1).
 - Route constraints (`{id:int}`) reject malformed IDs before the action runs.
-- Expected failures come back as `ResultError` codes (`NotFound`, `Conflict`, `Forbid`, ...),
-  which `MapErrorsToResponse` turns into RFC 9457 ProblemDetails. Do not catch exceptions here.
+- Expected failures come back as a closed `AppError` case (`NotFoundError`, `ConflictError`,
+  `ForbiddenError`, ...) with a stable `<module>.<reason>` code. `ToActionResult` turns it into
+  RFC 9457 ProblemDetails with the code in `extensions.code`. Do not catch exceptions here.
 - Writes that clients may retry take an `Idempotency-Key` header (see `BookingController`).
 - Until Phase 5, add routes as controller actions. Do not mix single Minimal API endpoints in.
 
@@ -54,21 +55,26 @@ internal sealed class CancelBooking : IEndpoint
             .WithTags("Booking")
             .RequireAuthorization(policy => policy.RequireRole("Patient"));
 
-    private static async Task<Results<NoContent, NotFound, Conflict>> HandleAsync(
+    private static async Task<Results<NoContent, ProblemHttpResult>> HandleAsync(
         int id, IBookingService bookings, CancellationToken ct) =>
         await bookings.CancelBookingAsync(id, ct) switch
         {
-            CancelOutcome.Cancelled => TypedResults.NoContent(),
-            CancelOutcome.NotFound => TypedResults.NotFound(),
-            CancelOutcome.InsideCutoff => TypedResults.Conflict(),
+            Success => TypedResults.NoContent(),
+            AppError error => TypedResults.Problem(
+                detail: error.Detail,
+                statusCode: AppErrorStatusCodes.For(error),
+                extensions: new Dictionary<string, object?> { ["code"] = error.Code }),
         };
 }
 ```
 
 - `app.MapEndpoints()` discovers every `IEndpoint` in the assembly; `Program.cs` never lists routes.
 - Return `TypedResults` through `Results<...>` so OpenAPI learns each status without `.Produces`.
-- Phase 3 replaces string `ErrorCodes` with C# 15 `union`/`closed` outcomes; the switch above is
-  then exhaustive with no discard arm.
+- Services return the C# 15 unions `Outcome`/`Outcome<T>` (Phase 3), so the switch above is
+  exhaustive with no discard arm, and `AppErrorStatusCodes.For` has no discard arm either. In an
+  async method, CA1508 misreads union switch arms as always true: use a one-site `#pragma` with
+  that reason. An `AppError` converts to both unions, so never overload a helper on `Outcome` and
+  `Outcome<T>`.
 - Keep route paths and casing byte-identical to the MVC routes (`/api/Booking/...`). A changed
   path is a breaking change that needs JP's approval.
 - `.WithName(...)` on every route; names become OpenAPI operation IDs, so keep them stable.
