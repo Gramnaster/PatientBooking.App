@@ -1,10 +1,11 @@
 using Microsoft.AspNetCore.DataProtection;
-using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
+using PatientBooking.Api.Application.Abstractions.Identity;
 using PatientBooking.Api.Application.Contracts;
 using PatientBooking.Api.Application.Services;
 using PatientBooking.Api.Domain;
-using PatientBooking.Api.Domain.Security;
+using PatientBooking.Api.Infrastructure.Persistence;
+using PatientBooking.Api.Infrastructure.Security;
 using PatientBooking.Api.Tests.Infrastructure;
 using Xunit;
 
@@ -51,11 +52,21 @@ public sealed class BookingProjectionTests(MessagingTestFixture fixture)
         db.ChangeTracker.Clear();
 
         // Act: exercise the same projection used to populate booking outbox messages.
-        IBookingService service = new BookingServices(db, new HttpContextAccessor(), TimeProvider.System);
+        IBookingService service = new BookingServices(db, new NoRequestCurrentUser(), TimeProvider.System);
         var result = await service.GetByIdForClinicAsync(clinic.Id, booking.Id, TestContext.Current.CancellationToken);
 
         // Assert
         Assert.True(result.IsSuccess);
         Assert.Equal("Dela Cruz, Jane", result.Value!.PatientFullName);
+    }
+
+    // Same as an HttpContextAccessor with no request: clinic reads never consult the caller.
+    private sealed class NoRequestCurrentUser : ICurrentUser
+    {
+        public string UserId => string.Empty;
+
+        public string? IpAddress => null;
+
+        public string Origin => throw new InvalidOperationException("No active HTTP request.");
     }
 }

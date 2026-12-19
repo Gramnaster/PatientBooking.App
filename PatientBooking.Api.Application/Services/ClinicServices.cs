@@ -1,5 +1,6 @@
 using System.Globalization;
 using Microsoft.EntityFrameworkCore;
+using PatientBooking.Api.Application.Abstractions.Persistence;
 using PatientBooking.Api.Application.Contracts;
 using PatientBooking.Api.Application.DTOs.Clinic;
 using PatientBooking.Api.Application.Mappers;
@@ -9,7 +10,7 @@ using PatientBooking.Api.Domain;
 
 namespace PatientBooking.Api.Application.Services;
 
-public class ClinicServices(PatientBookingDbContext patientBookingDbContext, TimeProvider clock) : IClinicService
+public class ClinicServices(IPatientBookingDbContext patientBookingDbContext, TimeProvider clock) : IClinicService
 {
     public async Task<Result<IReadOnlyList<GetClinicDto>>> GetClinicsAsync(CancellationToken ct)
     {
@@ -71,7 +72,7 @@ public class ClinicServices(PatientBookingDbContext patientBookingDbContext, Tim
         }
 
         // 4. Stage the insert
-        await patientBookingDbContext.AddAsync(clinic, ct);
+        await patientBookingDbContext.Clinics.AddAsync(clinic, ct);
 
         // 5. Commit to DB
         try

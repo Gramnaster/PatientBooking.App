@@ -4,16 +4,10 @@
 	<GenerateDocumentationFile>false</GenerateDocumentationFile>
   </PropertyGroup>
 
-	<!-- This layer talks to ASP.NET Core hosting types (IHttpContextAccessor, IOptions<T>) and
-	   Identity (UserManager<T>) without being a Web SDK project itself - FrameworkReference is
-	   what makes those resolve. -->
+	<!-- Provider-neutral EF Core only (LINQ, transactions); SQL Server lives in Infrastructure. -->
 	<ItemGroup>
-		<FrameworkReference Include="Microsoft.AspNetCore.App" />
 		<PackageReference Include="FluentValidation" />
-		<PackageReference Include="Google.Apis.Auth" />
-		<PackageReference Include="MailKit" />
-		<PackageReference Include="MimeKit" />
-		<PackageReference Include="RabbitMQ.Client" />
+		<PackageReference Include="Microsoft.EntityFrameworkCore.Relational" />
 	</ItemGroup>
 
 	<ItemGroup>
@@ -23,6 +17,8 @@
 
 	<ItemGroup>
 		<PackageReference Include="System.IdentityModel.Tokens.Jwt" />
+		<!-- Lifts IdentityModel's transitive 10.0.2 past GHSA-jhxf-6qff-p2jg (NU1903). -->
+		<PackageReference Include="Microsoft.Bcl.Cryptography" />
 
 		<!-- Riok.Mapperly is a source generator, not a diagnostic analyzer, so it stays
 		 per-project rather than moving to Directory.Build.props's global analyzer set. -->

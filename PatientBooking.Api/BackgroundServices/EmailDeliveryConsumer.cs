@@ -4,6 +4,8 @@ using Microsoft.EntityFrameworkCore;
 using PatientBooking.Api.Application.Contracts;
 using PatientBooking.Api.Application.Messaging;
 using PatientBooking.Api.Domain;
+using PatientBooking.Api.Infrastructure.Messaging;
+using PatientBooking.Api.Infrastructure.Persistence;
 using RabbitMQ.Client;
 using RabbitMQ.Client.Events;
 

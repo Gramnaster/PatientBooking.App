@@ -1,18 +1,18 @@
+using System.Buffers.Text;
 using System.Globalization;
 using System.Net;
 using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using Google.Apis.Auth;
-using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
-using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
+using PatientBooking.Api.Application.Abstractions.Identity;
+using PatientBooking.Api.Application.Abstractions.Persistence;
 using PatientBooking.Api.Application.Contracts;
 using PatientBooking.Api.Application.DTOs.Auth;
 using PatientBooking.Api.Application.Messaging;
@@ -26,14 +26,14 @@ namespace PatientBooking.Api.Application.Services;
 #pragma warning disable S107
 public class UsersService(
     UserManager<ApplicationUser> userManager,
-    SignInManager<ApplicationUser> signInManager,
+    IPasswordSignInChecker passwordSignInChecker,
     ILogger<UsersService> logger,
-    IHttpContextAccessor httpContextAccessor,
-    PatientBookingDbContext patientBookingDbContext,
+    ICurrentUser currentUser,
+    IPatientBookingDbContext patientBookingDbContext,
     IOptions<JwtSettings> jwtOptions,
-    IEmailSender<ApplicationUser> emailSender,
+    IAccountEmailSender emailSender,
     ILoginNotificationSender loginNotificationSender,
-    IOptions<GoogleAuthSettings> googleAuthOptions,
+    IGoogleTokenValidator googleTokenValidator,
     TimeProvider clock
 ) : IUsersService
 #pragma warning restore S107
@@ -52,10 +52,7 @@ public class UsersService(
     private const int RecoveryCodeCount = 10;
     private string PendingAudience => $"{jwtOptions.Value.Audience}:2fa-pending";
 
-    public string UserId =>
-        httpContextAccessor?.HttpContext?.User?.FindFirst(
-            JwtRegisteredClaimNames.Sub
-        )?.Value ?? httpContextAccessor?.HttpContext?.User?.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? string.Empty;
+    public string UserId => currentUser.UserId;
 
     public async Task<Result<RegisteredUserDto>> RegisterAsync(RegisterUserDto registerUserDto, CancellationToken ct)
     {
@@ -127,7 +124,7 @@ public class UsersService(
         string decodedToken;
         try
         {
-            decodedToken = Encoding.UTF8.GetString(WebEncoders.Base64UrlDecode(token));
+            decodedToken = Encoding.UTF8.GetString(Base64Url.DecodeFromChars(token));
         }
         catch (FormatException)
         {
@@ -162,10 +159,9 @@ public class UsersService(
     private async Task<string> BuildConfirmationLinkAsync(ApplicationUser user)
     {
         var token = await userManager.GenerateEmailConfirmationTokenAsync(user);
-        var encodedToken = WebEncoders.Base64UrlEncode(Encoding.UTF8.GetBytes(token));
+        var encodedToken = Base64Url.EncodeToString(Encoding.UTF8.GetBytes(token));
 
-        var request = httpContextAccessor.HttpContext!.Request;
-        return $"{request.Scheme}://{request.Host}/api/auth/confirm-email?userId={Uri.EscapeDataString(user.Id)}&token={Uri.EscapeDataString(encodedToken)}";
+        return $"{currentUser.Origin}/api/auth/confirm-email?userId={Uri.EscapeDataString(user.Id)}&token={Uri.EscapeDataString(encodedToken)}";
     }
 
     // Used by ResendConfirmationEmailAsync only - unchanged synchronous SMTP send, out of this task's scope.
@@ -209,7 +205,7 @@ public class UsersService(
             CreatedAtUtc = now,
         };
 
-        await patientBookingDbContext.AddAsync(outboxMessage, ct);
+        await patientBookingDbContext.EmailOutboxMessages.AddAsync(outboxMessage, ct);
     }
 
     // Same subject/body as SendConfirmationEmailAsync above.
@@ -218,7 +214,7 @@ public class UsersService(
 
     public async Task<Result<LoginResponseDto>> LoginAsync(LoginUserDto loginUserDto, CancellationToken ct)
     {
-        var ipAddress = httpContextAccessor.HttpContext?.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+        var ipAddress = currentUser.IpAddress ?? "unknown";
 
         var user = await userManager.FindByEmailAsync(loginUserDto.Email);
         if (user is null)
@@ -228,7 +224,7 @@ public class UsersService(
             );
         }
 
-        var signInResult = await signInManager.CheckPasswordSignInAsync(
+        var signInResult = await passwordSignInChecker.CheckPasswordSignInAsync(
             user,
             loginUserDto.Password,
             lockoutOnFailure: true
@@ -332,11 +328,10 @@ public class UsersService(
     private async Task SendPasswordResetEmailAsync(ApplicationUser user)
     {
         var token = await userManager.GeneratePasswordResetTokenAsync(user);
-        var encodedToken = WebEncoders.Base64UrlEncode(Encoding.UTF8.GetBytes(token));
+        var encodedToken = Base64Url.EncodeToString(Encoding.UTF8.GetBytes(token));
 
-        var request = httpContextAccessor.HttpContext!.Request;
         var resetLink =
-            $"{request.Scheme}://{request.Host}/api/auth/reset-password?userId={Uri.EscapeDataString(user.Id)}&token={Uri.EscapeDataString(encodedToken)}";
+            $"{currentUser.Origin}/api/auth/reset-password?userId={Uri.EscapeDataString(user.Id)}&token={Uri.EscapeDataString(encodedToken)}";
 
         await emailSender.SendPasswordResetLinkAsync(user, user.Email!, resetLink);
     }
@@ -353,7 +348,7 @@ public class UsersService(
         string decodedToken;
         try
         {
-            decodedToken = Encoding.UTF8.GetString(WebEncoders.Base64UrlDecode(resetPasswordDto.Token));
+            decodedToken = Encoding.UTF8.GetString(Base64Url.DecodeFromChars(resetPasswordDto.Token));
         }
         catch (FormatException)
         {
@@ -425,7 +420,7 @@ public class UsersService(
         });
     }
 
-    private static string GenerateRawToken() => WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(32));
+    private static string GenerateRawToken() => Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32));
     private static string HashToken(string rawToken) =>
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(rawToken)));
 
@@ -642,7 +637,7 @@ public class UsersService(
         CancellationToken ct
     )
     {
-        var ipAddress = httpContextAccessor.HttpContext?.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+        var ipAddress = currentUser.IpAddress ?? "unknown";
 
         string? userId = await ValidatePendingTokenAsync(pendingToken);
         if (userId is null)
@@ -761,16 +756,8 @@ public class UsersService(
             );
         }
 
-        GoogleJsonWebSignature.Payload payload;
-        try
-        {
-            GoogleJsonWebSignature.ValidationSettings validationSettings = new()
-            {
-                Audience = [googleAuthOptions.Value.ClientId],
-            };
-            payload = await GoogleJsonWebSignature.ValidateAsync(externalLoginDto.IdToken, validationSettings);
-        }
-        catch (InvalidJwtException)
+        GoogleIdentity? payload = await googleTokenValidator.ValidateAsync(externalLoginDto.IdToken);
+        if (payload is null)
         {
             return Result<LoginResponseDto>.Failure(
                 new ResultError(nameof(ErrorCodes.Unauthorized), "Invalid or expired external login token.")
@@ -802,12 +789,12 @@ public class UsersService(
             );
         }
 
-        var ipAddress = httpContextAccessor.HttpContext?.Connection.RemoteIpAddress?.ToString() ?? "Unknown";
+        var ipAddress = currentUser.IpAddress ?? "Unknown";
         return Result<LoginResponseDto>.Success(await IssueTokenPairAsync(user, ipAddress, ct));
     }
 
     private async Task<Result<ApplicationUser>> FindOrCreateGoogleUserAsync(
-        GoogleJsonWebSignature.Payload payload,
+        GoogleIdentity payload,
         CancellationToken ct
     )
     {

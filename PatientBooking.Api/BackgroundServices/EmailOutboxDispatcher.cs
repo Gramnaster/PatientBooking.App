@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using PatientBooking.Api.Application.Contracts;
 using PatientBooking.Api.Application.Messaging;
 using PatientBooking.Api.Domain;
+using PatientBooking.Api.Infrastructure.Persistence;
 
 namespace PatientBooking.Api.BackgroundServices;
 

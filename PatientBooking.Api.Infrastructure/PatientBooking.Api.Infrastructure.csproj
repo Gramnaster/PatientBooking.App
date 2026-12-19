@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+  </PropertyGroup>
+
+  <!-- Identity's EF stores and SignInManager, Data Protection, and IEmailSender<T> ship only in the
+       shared framework, so this layer (not Application) carries the FrameworkReference. -->
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Lifts the transitive 10.0.2 from SqlClient/IdentityModel past GHSA-jhxf-6qff-p2jg (NU1903). -->
+    <PackageReference Include="Microsoft.Bcl.Cryptography" />
+    <PackageReference Include="Google.Apis.Auth" />
+    <PackageReference Include="MailKit" />
+    <PackageReference Include="Microsoft.AspNetCore.Identity.EntityFrameworkCore" />
+    <PackageReference Include="Microsoft.Data.SqlClient" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" />
+    <PackageReference Include="Microsoft.Extensions.Http.Resilience" />
+    <PackageReference Include="MimeKit" />
+    <PackageReference Include="RabbitMQ.Client" />
+
+    <!-- All analyzers are applied globally via Directory.Build.props -->
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\PatientBooking.Api.Application\PatientBooking.Api.Application.csproj" />
+    <ProjectReference Include="..\PatientBooking.Api.Domain\PatientBooking.Api.Domain.csproj" />
+  </ItemGroup>
+
+</Project>

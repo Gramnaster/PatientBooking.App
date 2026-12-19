@@ -5,7 +5,6 @@ using System.Text.Json.Serialization;
 using System.Threading.RateLimiting;
 using FluentValidation;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
-using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Identity;
@@ -18,16 +17,19 @@ using OpenTelemetry;
 using OpenTelemetry.Metrics;
 using OpenTelemetry.Resources;
 using OpenTelemetry.Trace;
+using PatientBooking.Api.Application.Abstractions.Identity;
 using PatientBooking.Api.Application.Contracts;
-using PatientBooking.Api.Application.Messaging;
 using PatientBooking.Api.Application.Services;
 using PatientBooking.Api.Application.Validators.Clinic;
 using PatientBooking.Api.BackgroundServices;
 using PatientBooking.Api.Common.Models.Config;
 using PatientBooking.Api.Domain;
-using PatientBooking.Api.Domain.Security;
 using PatientBooking.Api.Filters;
 using PatientBooking.Api.Handlers;
+using PatientBooking.Api.Identity;
+using PatientBooking.Api.Infrastructure;
+using PatientBooking.Api.Infrastructure.Identity;
+using PatientBooking.Api.Infrastructure.Persistence;
 using PatientBooking.Api.OpenApi;
 using Scalar.AspNetCore;
 using Serilog;
@@ -91,18 +93,8 @@ try
         )
         .UseOtlpExporter();
 
-    // Add services to the container.
-    var connectionString = builder.Configuration.GetConnectionString("PatientBookingDbConnectionString");
-    if (string.IsNullOrWhiteSpace(connectionString))
-    {
-        Log.Fatal("ConnectionStrings:PatientBookingDbConnectionString is not configured.");
-        throw new InvalidOperationException("ConnectionStrings:PatientBookingDbConnectionString is not configured");
-    }
-
-    // Adding DBContext to use SQL Server
-    builder.Services.AddDbContext<PatientBookingDbContext>(
-        options => options.UseSqlServer(builder.Configuration.GetConnectionString("PatientBookingDbConnectionString"))
-    );
+    // SQL Server, Identity stores' DbContext, PII protection, SMTP, RabbitMQ, HIBP, Google
+    builder.Services.AddInfrastructure(builder.Configuration, builder.Environment);
 
     // Built-in Minimal API endpoints
     builder
@@ -127,9 +119,6 @@ try
     // Adds JWT as the default scheme
     // WIP: Complete the setup of checking JWTsettings, along the other schemes required
     builder.Services.Configure<JwtSettings>(builder.Configuration.GetSection("JwtSettings"));
-
-    // Enables emailing
-    builder.Services.Configure<EmailSettings>(builder.Configuration.GetSection("EmailSettings"));
 
     // Fail fast if key is missing rather than issuing tokens none can validate
     var jwtSettings = builder.Configuration.GetSection("JwtSettings").Get<JwtSettings>() ?? new JwtSettings();
@@ -179,9 +168,10 @@ try
             };
         });
 
-    builder.Services.Configure<AdminSeedSettings>(builder.Configuration.GetSection("AdminSeed"));
-
     builder.Services.AddAuthorization();
+
+    builder.Services.AddHttpContextAccessor();
+    builder.Services.AddScoped<ICurrentUser, HttpContextCurrentUser>();
 
     // Register own business-logic services
     builder.Services.AddScoped<IUsersService, UsersService>();
@@ -191,59 +181,13 @@ try
 
     // Singletons
     builder.Services.AddSingleton(TimeProvider.System);
-    builder.Services.AddSingleton<SmtpIdentityEmailSender>();
-    builder.Services.AddSingleton<IEmailSender<ApplicationUser>>(
-        sp => sp.GetRequiredService<SmtpIdentityEmailSender>()
-    );
-    builder.Services.AddSingleton<ILoginNotificationSender>(sp => sp.GetRequiredService<SmtpIdentityEmailSender>());
-
-    // PII Encryption Singletons
-    builder.Services.Configure<LookupProtectionSettings>(builder.Configuration.GetSection("LookupProtection"));
-    builder.Services.AddSingleton<IPersonalDataProtector, PersonalDataProtector>();
-    builder.Services.AddSingleton<ILookupProtectorKeyRing, LookupProtectorKeyRing>();
-    builder.Services.AddSingleton<ILookupProtector, LookupProtector>();
 
     // FluentValidation - One call registers every IValidator<T> in App assembly
     builder.Services.AddValidatorsFromAssemblyContaining<CreateClinicDtoValidator>();
 
-    // RabbitMQ
-    builder.Services.Configure<RabbitMqSettings>(builder.Configuration.GetSection("RabbitMq"));
-
-    builder.Services.AddSingleton<RabbitMqConnectionProvider>();
-    builder.Services.AddSingleton<IEmailEventPublisher, RabbitMqEmailPublisher>();
-    builder.Services.AddSingleton<IEmailTransportSender>(sp => sp.GetRequiredService<SmtpIdentityEmailSender>());
+    // Outbox → RabbitMQ → SMTP background pipeline
     builder.Services.AddHostedService<EmailDeliveryConsumer>();
     builder.Services.AddHostedService<EmailOutboxDispatcher>();
-
-    // Data Protection's own key ring, persisted to disk so okeys survive app restarts
-    var dataProtectionKeyPath = builder.Configuration["DataProtection:KeyPath"];
-    builder
-        .Services
-        .AddDataProtection()
-        .SetApplicationName("PatientBooking.Api")
-        .PersistKeysToFileSystem(
-            new DirectoryInfo(
-                string.IsNullOrWhiteSpace(dataProtectionKeyPath)
-                    ? Path.Combine(builder.Environment.ContentRootPath, "keys")
-                    : dataProtectionKeyPath
-            )
-        );
-
-    builder
-        .Services
-        .AddHttpClient<IBreachedPasswordChecker, HaveIBeenPwnedPasswordChecker>(client =>
-        {
-            const string address = "https://api.pwnedpasswords.com/";
-            client.BaseAddress = new Uri(address);
-        })
-        .AddStandardResilienceHandler(options =>
-        {
-            options.Retry.MaxRetryAttempts = 2;
-            options.Retry.Delay = TimeSpan.FromMilliseconds(200);
-            options.AttemptTimeout.Timeout = TimeSpan.FromSeconds(1);
-            options.CircuitBreaker.SamplingDuration = TimeSpan.FromSeconds(4); // Must be >= 2x AttemptTimeout
-            options.TotalRequestTimeout.Timeout = TimeSpan.FromSeconds(3);
-        });
 
     builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
     builder.Services.AddProblemDetails();

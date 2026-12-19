@@ -6,6 +6,7 @@ using PatientBooking.Api.Application.Messaging;
 using PatientBooking.Api.BackgroundServices;
 using PatientBooking.Api.Common.Models.Config;
 using PatientBooking.Api.Domain;
+using PatientBooking.Api.Infrastructure.Persistence;
 using PatientBooking.Api.Tests.Infrastructure;
 using Xunit;
 

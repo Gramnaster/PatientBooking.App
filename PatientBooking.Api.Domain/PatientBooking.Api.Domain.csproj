@@ -5,26 +5,14 @@
   </PropertyGroup>
 
 	<ItemGroup>
-		<!-- Lifts the transitive 10.0.2 from SqlClient/IdentityModel past GHSA-jhxf-6qff-p2jg (NU1903). -->
-		<PackageReference Include="Microsoft.Bcl.Cryptography" />
-		<PackageReference Include="Microsoft.AspNetCore.DataProtection.Abstractions" />
-		<PackageReference Include="Microsoft.AspNetCore.Identity.EntityFrameworkCore" />
-		<PackageReference Include="Microsoft.Data.SqlClient" />
-		<PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" />
-		<PackageReference Include="Microsoft.EntityFrameworkCore.Tools">
-			<IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
-			<PrivateAssets>all</PrivateAssets>
-		</PackageReference>
+		<!-- IdentityUser only: the lightweight store abstractions, no EF Core or provider. -->
+		<PackageReference Include="Microsoft.Extensions.Identity.Stores" />
 
 		<!-- All analyzers are applied globally via Directory.Build.props -->
 	</ItemGroup>
 
 	<ItemGroup>
 	  <ProjectReference Include="..\PatientBooking.Api.Common\PatientBooking.Api.Common.csproj" />
-	</ItemGroup>
-
-	<ItemGroup>
-	  <Folder Include="SQL Scripts\" />
 	</ItemGroup>
 
 </Project>

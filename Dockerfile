@@ -9,6 +9,7 @@ COPY Directory.Build.props Directory.Packages.props PatientBooking.App.slnx ./
 COPY PatientBooking.Api.Common/PatientBooking.Api.Common.csproj PatientBooking.Api.Common/
 COPY PatientBooking.Api.Domain/PatientBooking.Api.Domain.csproj PatientBooking.Api.Domain/
 COPY PatientBooking.Api.Application/PatientBooking.Api.Application.csproj PatientBooking.Api.Application/
+COPY PatientBooking.Api.Infrastructure/PatientBooking.Api.Infrastructure.csproj PatientBooking.Api.Infrastructure/
 COPY PatientBooking.Api/PatientBooking.Api.csproj PatientBooking.Api/
 RUN dotnet restore PatientBooking.Api/PatientBooking.Api.csproj
 

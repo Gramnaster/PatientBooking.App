@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Text;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
+using PatientBooking.Api.Application.Abstractions.Persistence;
 using PatientBooking.Api.Application.Contracts;
 using PatientBooking.Api.Application.DTOs.Employee;
 using PatientBooking.Api.Application.Mappers;
@@ -15,7 +16,7 @@ namespace PatientBooking.Api.Application.Services;
 
 public sealed class EmployeeService(
     UserManager<ApplicationUser> userManager,
-    PatientBookingDbContext patientBookingDbContext,
+    IPatientBookingDbContext patientBookingDbContext,
     TimeProvider clock
 ) : IEmployeeService
 {
@@ -89,7 +90,7 @@ public sealed class EmployeeService(
 
         // EmployeeNumber needs employee.Id, which only exists once row has been saved
         Employee employee = new() { UserId = user.Id, ClinicId = createDto.ClinicId, CreatedAtUtc = clock.GetUtcNow() };
-        patientBookingDbContext.Add(employee);
+        patientBookingDbContext.Employees.Add(employee);
 
         try
         {

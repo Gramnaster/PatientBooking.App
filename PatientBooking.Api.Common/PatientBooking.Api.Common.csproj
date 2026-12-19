@@ -10,11 +10,4 @@
 		     Directory.Build.props -->
 	</ItemGroup>
 
-	<ItemGroup>
-	  <Folder Include="Constants\" />
-	  <Folder Include="Models\Extensions\" />
-	  <Folder Include="Models\Filtering\" />
-	  <Folder Include="Models\Paging\" />
-	</ItemGroup>
-
 </Project>

@@ -6,6 +6,7 @@ using Microsoft.EntityFrameworkCore;
 using PatientBooking.Api.Application.DTOs.Auth;
 using PatientBooking.Api.Application.Messaging;
 using PatientBooking.Api.Domain;
+using PatientBooking.Api.Infrastructure.Persistence;
 using PatientBooking.Api.Tests.Infrastructure;
 using Xunit;
 

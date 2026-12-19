@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.DependencyInjection;
 using PatientBooking.Api.Domain;
+using PatientBooking.Api.Infrastructure.Persistence;
 using PatientBooking.Api.Tests.Infrastructure;
 using Testcontainers.MsSql;
 using Xunit;

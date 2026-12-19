@@ -3,8 +3,8 @@ using DotNet.Testcontainers.Builders;
 using DotNet.Testcontainers.Containers;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
-using PatientBooking.Api.Application.Services;
 using PatientBooking.Api.Common.Models.Config;
+using PatientBooking.Api.Infrastructure.Email;
 using Xunit;
 
 namespace PatientBooking.Api.Tests.Infrastructure;

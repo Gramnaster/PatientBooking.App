@@ -1,11 +1,10 @@
 using System.Globalization;
 using System.Net;
-using System.Security.Claims;
 using System.Text.Json;
-using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
-using Microsoft.IdentityModel.JsonWebTokens;
+using PatientBooking.Api.Application.Abstractions.Identity;
+using PatientBooking.Api.Application.Abstractions.Persistence;
 using PatientBooking.Api.Application.Contracts;
 using PatientBooking.Api.Application.DTOs.Booking;
 using PatientBooking.Api.Application.Mappers;
@@ -17,8 +16,8 @@ using PatientBooking.Api.Domain;
 namespace PatientBooking.Api.Application.Services;
 
 public sealed class BookingServices(
-    PatientBookingDbContext patientBookingDbContext,
-    IHttpContextAccessor httpContextAccessor,
+    IPatientBookingDbContext patientBookingDbContext,
+    ICurrentUser currentUser,
     TimeProvider clock
 ) : IBookingService
 {
@@ -29,10 +28,7 @@ public sealed class BookingServices(
 
     private const string ForbidPatientProfile = "No patient profile is associated with the current account.";
 
-    private string CurrentUserId =>
-        httpContextAccessor.HttpContext?.User.FindFirst(
-            JwtRegisteredClaimNames.Sub
-        )?.Value ?? httpContextAccessor.HttpContext?.User.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? string.Empty;
+    private string CurrentUserId => currentUser.UserId;
 
     public async Task<Result<IReadOnlyList<GetBookingDto>>> GetMyBookingsAsync(CancellationToken ct)
     {
@@ -300,7 +296,7 @@ public sealed class BookingServices(
                 appointmentDate,
                 ct
             );
-            await patientBookingDbContext.AddAsync(booking, ct);
+            await patientBookingDbContext.Bookings.AddAsync(booking, ct);
 
             // Booking insert and its outbox row commit together - a crash between them rolls both
             // back rather than leaving a booking with no notification. On the caller's next attempt
@@ -414,7 +410,7 @@ public sealed class BookingServices(
             CreatedAtUtc = clock.GetUtcNow(),
         };
 
-        await patientBookingDbContext.AddAsync(outboxMessage, ct);
+        await patientBookingDbContext.EmailOutboxMessages.AddAsync(outboxMessage, ct);
     }
 
     // Same subject/body a booking confirmation has always had - only the composition point moved,

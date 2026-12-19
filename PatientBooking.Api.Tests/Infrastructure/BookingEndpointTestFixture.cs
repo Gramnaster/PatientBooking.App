@@ -10,6 +10,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using PatientBooking.Api.Application.DTOs.Auth;
 using PatientBooking.Api.Domain;
+using PatientBooking.Api.Infrastructure.Persistence;
 using Testcontainers.MsSql;
 using Xunit;
 

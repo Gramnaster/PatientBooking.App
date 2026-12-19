@@ -7,6 +7,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using PatientBooking.Api.Application.DTOs.Booking;
 using PatientBooking.Api.Domain;
+using PatientBooking.Api.Infrastructure.Persistence;
 using PatientBooking.Api.Tests.Infrastructure;
 using Xunit;
 
