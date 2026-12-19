@@ -1,7 +1,7 @@
 using Microsoft.AspNetCore.Http;
-using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Http.HttpResults;
 using PatientBooking.Api.Common.Results;
-using PatientBooking.Api.Controllers;
+using PatientBooking.Api.Endpoints;
 using Xunit;
 
 namespace PatientBooking.Api.Tests.Domain;
@@ -36,46 +36,31 @@ public sealed class AppErrorMappingTests
 
     [Theory]
     [MemberData(nameof(EveryErrorCase))]
-    public void ToActionResult_ErrorOutcome_ReturnsProblemDetailsWithStatusDetailAndCode(AppError error, int status)
+    public void ToOkAndToNoContent_ErrorOutcome_ReturnsProblemDetailsWithStatusDetailAndCode(AppError error, int status)
     {
-        OutcomeProbe probe = new();
-
-        AssertProblem(probe.MapNoValue(error), error, status);
-        AssertProblem(probe.MapValue(error).Result, error, status);
+        AssertProblem(OutcomeResults.ToNoContent(error).Result, error, status);
+        AssertProblem(OutcomeResults.ToOk<string>(error).Result, error, status);
     }
 
     [Fact]
-    public void ToActionResult_SuccessWithValue_ReturnsOkWithValue()
+    public void ToOk_SuccessWithValue_ReturnsOkWithValue()
     {
-        OutcomeProbe probe = new();
+        Results<Ok<string>, ProblemHttpResult> result = OutcomeResults.ToOk<string>(new Success<string>("booked"));
 
-        ActionResult<string> result = probe.MapValue(new Success<string>("booked"));
-
-        Assert.Equal("booked", Assert.IsType<OkObjectResult>(result.Result).Value);
+        Assert.Equal("booked", Assert.IsType<Ok<string>>(result.Result).Value);
     }
 
     [Fact]
-    public void ToActionResult_SuccessWithoutValue_ReturnsNoContent()
+    public void ToNoContent_SuccessWithoutValue_ReturnsNoContent()
     {
-        OutcomeProbe probe = new();
-
-        Assert.IsType<NoContentResult>(probe.MapNoValue(Success.Instance));
+        Assert.IsType<NoContent>(OutcomeResults.ToNoContent(Success.Instance).Result);
     }
 
-    private static void AssertProblem(IActionResult? actionResult, AppError error, int status)
+    private static void AssertProblem(IResult result, AppError error, int status)
     {
-        ObjectResult result = Assert.IsType<ObjectResult>(actionResult);
-        ProblemDetails details = Assert.IsType<ProblemDetails>(result.Value);
-        Assert.Equal((status, status), (result.StatusCode, details.Status));
-        Assert.Equal(error.Detail, details.Detail);
-        Assert.Equal(error.Code, details.Extensions["code"]);
-    }
-
-    // Not public, so MVC never discovers it as a controller.
-    private sealed class OutcomeProbe : BaseApiController
-    {
-        public ActionResult MapNoValue(Outcome outcome) => ToActionResult(outcome);
-
-        public ActionResult<string> MapValue(Outcome<string> outcome) => ToActionResult(outcome);
+        ProblemHttpResult problem = Assert.IsType<ProblemHttpResult>(result);
+        Assert.Equal((status, status), (problem.StatusCode, problem.ProblemDetails.Status));
+        Assert.Equal(error.Detail, problem.ProblemDetails.Detail);
+        Assert.Equal(error.Code, problem.ProblemDetails.Extensions["code"]);
     }
 }

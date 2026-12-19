@@ -130,10 +130,15 @@ dotnet_diagnostic.S125.severity = none
 MA0051.maximum_lines_per_method = 120
 MA0051.maximum_statements_per_method = 80
 
-# CA1515 (make application types internal) — off only where public is required: MVC discovers
-# public controllers only, and the test assembly resolves the background services from DI.
-[PatientBooking.Api/{Controllers,BackgroundServices}/*.cs]
+# CA1515 (make application types internal) — off only where public is required: the test assembly
+# resolves the background services from DI.
+[PatientBooking.Api/BackgroundServices/*.cs]
 dotnet_diagnostic.CA1515.severity = none
+
+# CA1812 (internal class never instantiated) — IEndpoint classes are created by MapEndpoints() through
+# assembly reflection, which the analyzer cannot see.
+[PatientBooking.Api/Features/**.cs]
+dotnet_diagnostic.CA1812.severity = none
 
 # xUnit v3 requires public test classes, and their fixtures/collections share that accessibility.
 [PatientBooking.Api.Tests/**.cs]

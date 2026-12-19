@@ -1,7 +1,6 @@
 using System.Globalization;
 using System.Security.Claims;
 using System.Text;
-using System.Text.Json.Serialization;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Http;
@@ -16,18 +15,18 @@ using OpenTelemetry;
 using OpenTelemetry.Metrics;
 using OpenTelemetry.Resources;
 using OpenTelemetry.Trace;
+using PatientBooking.Api;
 using PatientBooking.Api.Application;
 using PatientBooking.Api.Application.Abstractions.Identity;
 using PatientBooking.Api.BackgroundServices;
 using PatientBooking.Api.Common.Models.Config;
 using PatientBooking.Api.Domain;
-using PatientBooking.Api.Filters;
+using PatientBooking.Api.Errors;
 using PatientBooking.Api.Handlers;
 using PatientBooking.Api.Identity;
 using PatientBooking.Api.Infrastructure;
 using PatientBooking.Api.Infrastructure.Identity;
 using PatientBooking.Api.Infrastructure.Persistence;
-using PatientBooking.Api.OpenApi;
 using Scalar.AspNetCore;
 using Serilog;
 using Serilog.Enrichers.Span;
@@ -169,8 +168,6 @@ try
             };
         });
 
-    builder.Services.AddAuthorization();
-
     builder.Services.AddHttpContextAccessor();
     builder.Services.AddScoped<ICurrentUser, HttpContextCurrentUser>();
 
@@ -185,7 +182,6 @@ try
     builder.Services.AddHostedService<EmailOutboxDispatcher>();
 
     builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
-    builder.Services.AddProblemDetails();
 
     // Partitioned by client IP - must stay after UseForwardedHeaders so RemoteIpAddress is real, not Traefik's.
     builder.Services.AddRateLimiter(options =>
@@ -243,17 +239,8 @@ try
         };
     });
 
-    builder
-        .Services
-        .AddControllers(options => options.Filters.Add<ValidationFilter>())
-        .AddJsonOptions(options => options.JsonSerializerOptions.Converters.Add(new JsonStringEnumConverter()));
-
-    // Learn more about configuring OpenAPI at https://aka.ms/aspnet/openapi
-    builder.Services.AddOpenApi(options =>
-    {
-        options.AddDocumentTransformer<BearerSecuritySchemeTransformer>();
-        options.AddOperationTransformer<BearerSecurityRequirementOperationTransformer>();
-    });
+    // Minimal API surface: JSON, binding, authorization policies (AddAuthorizationBuilder), and OpenAPI
+    builder.Services.AddApi();
 
     var app = builder.Build();
 
@@ -284,6 +271,9 @@ try
     // First in the pipeline so it wraps every downstream middleware and endpoint
     app.UseExceptionHandler();
 
+    // Gives an empty 415 a ProblemDetails body; every other empty status passes through unchanged.
+    app.UseStatusCodePages(Problems.WriteUnsupportedMediaTypeAsync);
+
     // Identity's built-in endpoints need different prefix or the two will collide
     app.MapGroup("api/defaultauth").ExcludeFromDescription().MapIdentityApi<ApplicationUser>();
 
@@ -308,7 +298,8 @@ try
     app.UseAuthentication();
     app.UseAuthorization();
 
-    app.MapControllers();
+    // Every IEndpoint under Features/, discovered by MapEndpoints()
+    app.MapApi();
 
     Log.Information("PatientBooking API started successfully");
 
