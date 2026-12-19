@@ -38,4 +38,45 @@ See [../net11-modernization-handoff.md](../net11-modernization-handoff.md) for e
 ---
 
 ## Completed Implementation & Empirical Results (filled at Phase 4 close-out)
-- *Pending Phase 4 execution.*
+
+Done 2026-12-19, committed on `master` as `60bd61c..566a8c1`.
+
+### What changed
+- **God-services removed:** `UsersService.cs` (941 lines at removal, not the 983 planned), `BookingServices.cs` (419), `ClinicServices.cs` (183), `EmployeeService.cs` (188), and `IUsersService`/`IBookingService`/`IClinicService`/`IEmployeeService`. The one `#pragma warning disable S107` in Application went with `UsersService`; the largest handler constructor now has 6 parameters (`ExternalLoginHandler`, `RefreshSessionHandler`).
+- **37 slice handlers**, each a `public sealed <UseCase>Handler` with `HandleAsync(..., CancellationToken)` (the two delete slices expose `SoftDeleteAsync`/`HardDeleteAsync`):
+  - `Features/Auth/` (17): Register, Login, ConfirmEmail, ResendConfirmation, ForgotPassword, ResetPassword, RefreshSession, Logout, ListSessions, RevokeSession, TwoFactorSetup, TwoFactorEnable, TwoFactorDisable, TwoFactorLogin, ExternalLogin, DeleteAccount, DeleteUser.
+  - `Features/Bookings/` (8): GetMyBookings, GetBooking, CreateBooking, CancelBooking, GetClinicBookings, GetClinicBooking, CreateClinicBooking, CancelClinicBooking.
+  - `Features/Clinics/` (7): ListClinics, GetClinic, CreateClinic, UpdateClinic, DeleteClinic, GetOperatingHours, UpdateOperatingHours.
+  - `Features/Employees/` (5): ListEmployees, GetEmployee, CreateEmployee, UpdateEmployee, DeleteEmployee.
+- **Per-area shared code in `Features/<Area>/Common/`** (not `Shared/` as planned: CA1716 rejects the VB keyword, handoff lesson 28):
+  - Auth: `TokenIssuer` (access, 2FA-pending, and refresh tokens; token pair + login notification), `RefreshTokenRevoker`, `RefreshTokenSecrets`, `AccountDeletion` (soft/hard delete, last-admin guard), `ConfirmationLinkBuilder`, `AuthLoggerExtensions`, and the shared DTOs `LoginResponseDto`, `RefreshTokenRequestDto`, `TwoFactorCodeDto`.
+  - Bookings: `BookingPlacement` (idempotency, slot validation, booking-number retry, confirmation outbox row in one transaction), `CurrentPatientLookup`, `BookingProjections` (the explicit `.Select(...)` PII projection, renamed from `BookingMapper`), `GetBookingDto`, `GetBookingLineItemDto`.
+  - Clinics: `ClinicMapper`, `ClinicNameQueries`, `GetClinicDto`. Employees: `EmployeeMapper`, `GetEmployeeDto`.
+- **Request DTOs and validators moved into their slice** with unchanged type names, so OpenAPI schema ids did not move.
+- **Ports consolidated in `Abstractions/`:** `Abstractions/Email` (`IAccountEmailSender`, `ILoginNotificationSender`, `IEmailTransportSender`), `Abstractions/Messaging` (`IEmailEventPublisher`), `Abstractions/Identity` (`IBreachedPasswordChecker` joins the existing ports). `IdentifierCodeEncoder` moved to `Identifiers/` because `AdminBootstrapper` in Infrastructure uses it too. `Contracts/`, `Services/`, `DTOs/`, `Validators/`, `Mappers/`, and `Extensions/` no longer exist. `Messaging/` and `Errors/` stay.
+- **`ApplicationModule.AddApplication()`** registers the 37 handlers and 6 helpers as scoped, explicitly (no MediatR, no scan), plus `AddValidatorsFromAssemblyContaining(typeof(ApplicationModule))`. `FluentValidation.DependencyInjectionExtensions` moved from Api to Application at the same 12.2.0 pin. `Program.cs` calls `builder.Services.AddApplication()`.
+- **Controllers:** `AuthController`, `ClinicController`, `ClinicBookingController`, and `EmployeesController` take their handler as a `[FromServices]` action parameter and have no constructor. `BookingController` takes its 4 handlers through the constructor, because its `<see cref>` XML docs render action signatures into the OpenAPI document (handoff lesson 29). The 7 `AuthController` actions without a `CancellationToken` gained one.
+- **`BookingProjectionTests`** now builds `GetClinicBookingHandler` directly. It was renamed `HandleAsync_EncryptedPatientNames_ReturnsDecryptedFullName` and its assertions are unchanged. Its `NoRequestCurrentUser` stub went too, since the handler does not take `ICurrentUser`.
+- **Behavior kept as-is**, including plain login returning an access token only (no refresh token, no login notification), the `"unknown"`/`"Unknown"` IP fallbacks, idempotent logout, and the CA1508 pragma on the external-login union switch. Two deliberate deltas: the last-admin `AnyAsync` checks now receive the request's `CancellationToken`, and log categories are the handler types instead of `UsersService` (EventIds unchanged).
+
+### Verification (2026-12-19)
+| Gate | Result |
+|:--|:--|
+| `dotnet build PatientBooking.App.slnx` | **0 warnings / 0 errors** (`measured`) |
+| `dotnet format PatientBooking.App.slnx --verify-no-changes` | exit **0** (`measured`) |
+| `dotnet test PatientBooking.App.slnx` | baseline before edits 64/64 (1m 44s); after refactor **64/64** (1m 49s); final run after the `BookingController` change in the row below **64/64**, 0 failed, 0 skipped (1m 46s) (`measured`) |
+| `get_endpoint_map` | **39** routes, **0** unmarked (`measured`) |
+| `detect_antipatterns` | **0** high; **11** medium (all AP005 catch sites, was 18 with 7 AP009 in `AuthController`) (`measured`) |
+| `get_diagnostics` | 210 errors, all C# 15 `union`/`closed` parse artifacts (`Outcome`/`AppError` unresolved, lesson 22), 0 warnings (`measured`) |
+| `dotnet ef migrations has-pending-model-changes` | "No changes have been made to the model since the last migration." (`measured`) |
+| `/openapi/v1.json` before vs after | byte-identical, same SHA-256 (`measured`) |
+| `#pragma warning disable S107` in Application | **0** (`measured`, grep) |
+| New discard `_ =>` arms | **0**; the only `_ =>` in touched files is the existing rate-limiter factory lambda in `Program.cs` (`measured`, grep) |
+| Line endings of modified and new files | all LF (`measured`, `git ls-files --eol` + `grep -l $'\r'`) |
+
+### Docs and rules updated
+`AGENTS.md` (Application layout, slice conventions, data access), `.claude/rules/architecture.md` (vertical-slices rule, data access), the `aspnet-auth`, `ef-core`, and `minimal-api` skill path tables (mirrored to `.agents/skills/`), `.claude/knowledge/rabbitmq-email-delivery.md` (class names and source paths, including pre-existing stale Infrastructure and migration paths), `docs/deployment.md` (one sentence), and stale comments in `RefreshToken.cs`, `BookingConfiguration.cs`, `EmailOutboxDispatcher.cs`, `EmailEnvelope.cs`, and three test headers.
+
+### Left for later
+- Example outputs in the `checkpoint`, `wrap-up`, `verify`, and `workflow-mastery` skills still cite `BookingServices.cs` as sample text. They are illustrations, not layout rules, so they were left alone.
+- Phase 5 replaces the controllers with one `IEndpoint` per slice. Each endpoint can inject its handler directly, so the `[FromServices]` parameters and `BookingController`'s constructor go away with the controllers.
