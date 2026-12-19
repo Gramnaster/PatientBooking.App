@@ -4,14 +4,21 @@ namespace PatientBooking.Api.Domain;
 
 public class BookingLineItem
 {
-    public int Id { get; set; }
-    public int BookingId { get; set; }
-    public Booking? Booking { get; set; }
+    public int Id { get; init; }
+    public int BookingId { get; init; }
+    public Booking? Booking { get; init; }
 
-    public decimal Price { get; set; }
-    public LineItemType LineItemType { get; set; }
+    public decimal Price { get; init; }
+    public LineItemType LineItemType { get; init; }
 
-    public DateTimeOffset? CreatedAtUtc { get; set; }
-    public DateTimeOffset? UpdatedAtUtc { get; set; }
-    public DateTimeOffset? DeletedAtUtc { get; set; }
+    public DateTimeOffset? CreatedAtUtc { get; init; }
+    public DateTimeOffset? UpdatedAtUtc { get; private set; }
+    public DateTimeOffset? DeletedAtUtc { get; private set; }
+
+    // Only Booking.Cancel soft-deletes line items, so they never outlive their booking.
+    internal void MarkDeleted(DateTimeOffset now)
+    {
+        UpdatedAtUtc = now;
+        DeletedAtUtc = now;
+    }
 }

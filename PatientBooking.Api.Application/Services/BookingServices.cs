@@ -9,7 +9,6 @@ using PatientBooking.Api.Application.Contracts;
 using PatientBooking.Api.Application.DTOs.Booking;
 using PatientBooking.Api.Application.Mappers;
 using PatientBooking.Api.Application.Messaging;
-using PatientBooking.Api.Common.Enums;
 using PatientBooking.Api.Common.Results;
 using PatientBooking.Api.Domain;
 
@@ -21,21 +20,16 @@ public sealed class BookingServices(
     TimeProvider clock
 ) : IBookingService
 {
-    private const decimal StandardFeeAmount = 75.00m;
-    private const decimal FirstTimeFeeAmount = 20.00m;
     private const int MaxBookingNumberAttempts = 3;
-    private static readonly TimeSpan MinimumCancellationNotice = TimeSpan.FromHours(6);
-
-    private const string ForbidPatientProfile = "No patient profile is associated with the current account.";
 
     private string CurrentUserId => currentUser.UserId;
 
-    public async Task<Result<IReadOnlyList<GetBookingDto>>> GetMyBookingsAsync(CancellationToken ct)
+    public async Task<Outcome<IReadOnlyList<GetBookingDto>>> GetMyBookingsAsync(CancellationToken ct)
     {
         Patient? patient = await GetCurrentPatientAsync(ct);
         if (patient is null)
         {
-            return Result<IReadOnlyList<GetBookingDto>>.Forbid(ForbidPatientProfile);
+            return BookingErrors.PatientProfileMissing;
         }
 
         List<GetBookingDto> bookings = await patientBookingDbContext
@@ -46,15 +40,15 @@ public sealed class BookingServices(
             .ProjectToGetBookingDto()
             .ToListAsync(ct);
 
-        return Result<IReadOnlyList<GetBookingDto>>.Success(bookings);
+        return new Success<IReadOnlyList<GetBookingDto>>(bookings);
     }
 
-    public async Task<Result<GetBookingDto>> GetByIdAsync(int id, CancellationToken ct)
+    public async Task<Outcome<GetBookingDto>> GetByIdAsync(int id, CancellationToken ct)
     {
         Patient? patient = await GetCurrentPatientAsync(ct);
         if (patient is null)
         {
-            return Result<GetBookingDto>.Forbid(ForbidPatientProfile);
+            return BookingErrors.PatientProfileMissing;
         }
 
         // Missing and not-owned both return NotFound. Caller can't tell which.
@@ -67,20 +61,18 @@ public sealed class BookingServices(
 
         if (booking is null)
         {
-            return Result<GetBookingDto>.NotFound(
-                string.Create(CultureInfo.InvariantCulture, $"Booking {id} not found.")
-            );
+            return BookingErrors.NotFound(id);
         }
 
-        return Result<GetBookingDto>.Success(booking);
+        return new Success<GetBookingDto>(booking);
     }
 
-    public async Task<Result> CancelBookingAsync(int id, CancellationToken ct)
+    public async Task<Outcome> CancelBookingAsync(int id, CancellationToken ct)
     {
         Patient? patient = await GetCurrentPatientAsync(ct);
         if (patient is null)
         {
-            return Result.Forbid(ForbidPatientProfile);
+            return BookingErrors.PatientProfileMissing;
         }
 
         Booking? booking = await patientBookingDbContext
@@ -90,37 +82,20 @@ public sealed class BookingServices(
 
         if (booking is null)
         {
-            return Result.NotFound(string.Create(CultureInfo.InvariantCulture, $"Booking {id} not found."));
+            return BookingErrors.NotFound(id);
         }
 
-        // Cancellation needs at least 6 hours' notice. Booking inside that window is not cancellable.
-        // Subtraction rejects both cases the same way.
-        if (booking.AppointmentStartUtc - clock.GetUtcNow() < MinimumCancellationNotice)
+        // The booking enforces the 6-hour notice rule; only a successful cancel is saved.
+        Outcome cancelled = booking.Cancel(clock.GetUtcNow());
+        if (cancelled.Value is Success)
         {
-            return Result.Conflict("Bookings can only be cancelled at least 6 hours before the appointment.");
+            await patientBookingDbContext.SaveChangesAsync(ct);
         }
 
-        CancelBookingWithLineItems(booking);
-        await patientBookingDbContext.SaveChangesAsync(ct);
-
-        return Result.Success();
+        return cancelled;
     }
 
-    private void CancelBookingWithLineItems(Booking booking)
-    {
-        DateTimeOffset now = clock.GetUtcNow();
-
-        booking.UpdatedAtUtc = now;
-        booking.DeletedAtUtc = now;
-
-        foreach (BookingLineItem lineItem in booking.LineItems)
-        {
-            lineItem.UpdatedAtUtc = now;
-            lineItem.DeletedAtUtc = now;
-        }
-    }
-
-    public async Task<Result<GetBookingDto>> CreateBookingAsync(
+    public async Task<Outcome<GetBookingDto>> CreateBookingAsync(
         CreateBookingDto dto,
         string idempotencyKey,
         CancellationToken ct
@@ -129,14 +104,14 @@ public sealed class BookingServices(
         Patient? patient = await GetCurrentPatientAsync(ct);
         if (patient is null)
         {
-            return Result<GetBookingDto>.Forbid(ForbidPatientProfile);
+            return BookingErrors.PatientProfileMissing;
         }
 
         return await CreateBookingBodyAsync(dto.ClinicId, patient.Id, dto.AppointmentStartUtc, idempotencyKey, ct);
     }
 
     // Employee only method. Missing the GetCurrentPatientAsync.
-    public async Task<Result<GetBookingDto>> CreateForClinicAsync(
+    public async Task<Outcome<GetBookingDto>> CreateForClinicAsync(
         int clinicId,
         CreateBookingForPatientDto dto,
         string idempotencyKey,
@@ -150,9 +125,7 @@ public sealed class BookingServices(
 
         if (!patientExists)
         {
-            return Result<GetBookingDto>.NotFound(
-                string.Create(CultureInfo.InvariantCulture, $"Patient {dto.PatientId} not found.")
-            );
+            return BookingErrors.PatientNotFound(dto.PatientId);
         }
 
         return await CreateBookingBodyAsync(clinicId, dto.PatientId, dto.AppointmentStartUtc, idempotencyKey, ct);
@@ -196,43 +169,17 @@ public sealed class BookingServices(
         CancellationToken ct
     )
     {
-        // 1. Get Booking Number
         string bookingNumber = await AllocateBookingNumberAsync(clinicId, appointmentDate, ct);
-        DateTimeOffset now = clock.GetUtcNow();
 
-        // 2. Get new booking entity
-        Booking booking = new()
-        {
-            ClinicId = clinicId,
-            PatientId = patientId,
-            BookingNumber = bookingNumber,
-            FirstTimeBooking = isFirstTime,
-            AppointmentStartUtc = appointmentStartUtc,
-            AppointmentDateUtc = appointmentDate,
-            IdempotencyKey = idempotencyKey,
-            CreatedAtUtc = now,
-        };
-
-        // 3. Add it to LineItems collection
-        booking.LineItems.Add(new BookingLineItem
-        {
-            Price = StandardFeeAmount,
-            LineItemType = LineItemType.Standard,
-            CreatedAtUtc = now,
-        });
-
-        // 4. But if first time, give them additional price
-        if (isFirstTime)
-        {
-            booking.LineItems.Add(new BookingLineItem
-            {
-                Price = FirstTimeFeeAmount,
-                LineItemType = LineItemType.FirstTime,
-                CreatedAtUtc = now,
-            });
-        }
-
-        return booking;
+        return Booking.Create(
+            clinicId,
+            patientId,
+            bookingNumber,
+            appointmentStartUtc,
+            idempotencyKey,
+            isFirstTime,
+            clock.GetUtcNow()
+        );
     }
 
     // Gives us triple digit numbers for booking purposes
@@ -252,7 +199,7 @@ public sealed class BookingServices(
         return string.Create(CultureInfo.InvariantCulture, $"A{sequence:D3}");
     }
 
-    private async Task<Result<GetBookingDto>> CreateBookingBodyAsync(
+    private async Task<Outcome<GetBookingDto>> CreateBookingBodyAsync(
         int clinicId,
         int patientId,
         DateTimeOffset appointmentStartUtc,
@@ -264,7 +211,7 @@ public sealed class BookingServices(
         GetBookingDto? existing = await FindByIdempotencyKeyAsync(idempotencyKey, patientId, ct);
         if (existing is not null)
         {
-            return Result<GetBookingDto>.Success(existing);
+            return new Success<GetBookingDto>(existing);
         }
 
         // Normalize so DayOfWeek/TimeOfDay checks aren't skewed by the client's Offset.
@@ -318,7 +265,7 @@ public sealed class BookingServices(
             }
             catch (DbUpdateException)
             {
-                return Result<GetBookingDto>.Conflict("This appointment slot is no longer available.");
+                return BookingErrors.SlotUnavailable;
             }
 
             GetBookingDto created = await ProjectByIdAsync(booking.Id, ct);
@@ -335,14 +282,14 @@ public sealed class BookingServices(
             }
 
             await transaction.CommitAsync(ct);
-            return Result<GetBookingDto>.Success(created);
+            return new Success<GetBookingDto>(created);
         }
 
-        return Result<GetBookingDto>.Conflict("This appointment slot is no longer available.");
+        return BookingErrors.SlotUnavailable;
     }
 
     // Null when the slot is bookable; otherwise the failure to return. Expects a UTC start time.
-    private async Task<Result<GetBookingDto>?> ValidateAppointmentSlotAsync(
+    private async Task<AppError?> ValidateAppointmentSlotAsync(
         int clinicId,
         DateTimeOffset appointmentStartUtc,
         CancellationToken ct
@@ -350,9 +297,7 @@ public sealed class BookingServices(
     {
         if (appointmentStartUtc <= clock.GetUtcNow())
         {
-            return Result<GetBookingDto>.BadRequest(
-                new ResultError(nameof(ErrorCodes.BadRequest), "Appointment time must be in the future.")
-            );
+            return BookingErrors.AppointmentInPast;
         }
 
         bool clinicExists = await patientBookingDbContext.Clinics.AnyAsync(
@@ -361,9 +306,7 @@ public sealed class BookingServices(
         );
         if (!clinicExists)
         {
-            return Result<GetBookingDto>.NotFound(
-                string.Create(CultureInfo.InvariantCulture, $"Clinic {clinicId} not found.")
-            );
+            return ClinicErrors.NotFound(clinicId);
         }
 
         // AppointmentStartUtc's DayOfWeek and TimeOfDay are compared vs. clinic's hours
@@ -377,9 +320,7 @@ public sealed class BookingServices(
         );
         if (!isWithinOperatingHours)
         {
-            return Result<GetBookingDto>.Conflict(
-                "The clinic is closed at the requested appointment time. Try again the next day."
-            );
+            return BookingErrors.ClinicClosed;
         }
 
         return null;
@@ -422,7 +363,7 @@ public sealed class BookingServices(
             $"Hi {WebUtility.HtmlEncode(bookingDto.PatientFullName)}, your booking {WebUtility.HtmlEncode(bookingDto.BookingNumber)} at {WebUtility.HtmlEncode(bookingDto.ClinicName)} is confirmed for {bookingDto.AppointmentStartUtc.UtcDateTime:yyyy-MM-dd HH:mm} UTC. Total: PHP {bookingDto.TotalPrice:N2}."
         ));
 
-    async Task<Result<GetBookingDto>> IBookingService.GetByIdForClinicAsync(
+    async Task<Outcome<GetBookingDto>> IBookingService.GetByIdForClinicAsync(
         int clinicId,
         int bookingId,
         CancellationToken ct
@@ -435,14 +376,10 @@ public sealed class BookingServices(
             .ProjectToGetBookingDto()
             .FirstOrDefaultAsync(ct);
 
-        return booking is null
-            ? Result<GetBookingDto>.NotFound(
-                string.Create(CultureInfo.InvariantCulture, $"Booking {bookingId} not found.")
-            )
-            : Result<GetBookingDto>.Success(booking);
+        return booking is null ? BookingErrors.NotFound(bookingId) : new Success<GetBookingDto>(booking);
     }
 
-    async Task<Result<IReadOnlyList<GetBookingDto>>> IBookingService.ListBookingsByClinicAsync(
+    async Task<Outcome<IReadOnlyList<GetBookingDto>>> IBookingService.ListBookingsByClinicAsync(
         int clinicId,
         CancellationToken ct
     )
@@ -455,10 +392,10 @@ public sealed class BookingServices(
             .ProjectToGetBookingDto()
             .ToListAsync(ct);
 
-        return Result<IReadOnlyList<GetBookingDto>>.Success(bookings);
+        return new Success<IReadOnlyList<GetBookingDto>>(bookings);
     }
 
-    async Task<Result> IBookingService.CancelForClinicAsync(int clinicId, int bookingId, CancellationToken ct)
+    async Task<Outcome> IBookingService.CancelForClinicAsync(int clinicId, int bookingId, CancellationToken ct)
     {
         Booking? booking = await patientBookingDbContext
             .Bookings
@@ -467,18 +404,16 @@ public sealed class BookingServices(
 
         if (booking is null)
         {
-            return Result.NotFound(string.Create(CultureInfo.InvariantCulture, $"Booking {bookingId} not found."));
+            return BookingErrors.NotFound(bookingId);
         }
 
         // Same six-hour notice rule as the patient path - no staff override.
-        if (booking.AppointmentStartUtc - clock.GetUtcNow() < MinimumCancellationNotice)
+        Outcome cancelled = booking.Cancel(clock.GetUtcNow());
+        if (cancelled.Value is Success)
         {
-            return Result.Conflict("Bookings can only be cancelled at least 6 hours before the appointment.");
+            await patientBookingDbContext.SaveChangesAsync(ct);
         }
 
-        CancelBookingWithLineItems(booking);
-        await patientBookingDbContext.SaveChangesAsync(ct);
-
-        return Result.Success();
+        return cancelled;
     }
 }

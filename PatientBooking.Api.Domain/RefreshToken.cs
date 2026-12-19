@@ -1,8 +1,5 @@
-using System;
-using System.Collections.Generic;
 using System.ComponentModel.DataAnnotations;
 using System.ComponentModel.DataAnnotations.Schema;
-using System.Text;
 
 namespace PatientBooking.Api.Domain;
 
@@ -13,34 +10,65 @@ namespace PatientBooking.Api.Domain;
 public class RefreshToken
 {
     [Key]
-    public int Id { get; set; }
+    public int Id { get; init; }
 
     [Required, MaxLength(450)]
-    public required string UserId { get; set; }
-    public ApplicationUser? User { get; set; }
+    public required string UserId { get; init; }
+    public ApplicationUser? User { get; init; }
 
     [Required, MaxLength(256)]
-    public required string TokenHash { get; set; }
+    public required string TokenHash { get; init; }
 
-    // Should probably be non-nullable because every token needs an expiry
-    public DateTimeOffset ExpiresAtUtc { get; set; }
-    // Not nullable becauase every token has a creation moment
-    public DateTimeOffset CreatedAtUtc { get; set; }
+    public DateTimeOffset ExpiresAtUtc { get; init; }
+    public DateTimeOffset CreatedAtUtc { get; init; }
 
     // End of the login session this token belongs to; rotation never extends it. Null on rows issued before the cap.
-    public DateTimeOffset? SessionExpiresAtUtc { get; set; }
+    public DateTimeOffset? SessionExpiresAtUtc { get; init; }
 
-    // Null = still active. Set the moment the token is used (rotation) or explicity logged out
-    public DateTimeOffset? RevokedAtUtc { get; set; }
+    // Null = still active. Set the moment the token is used (rotation) or explicitly logged out.
+    public DateTimeOffset? RevokedAtUtc { get; private set; }
 
     // Points at the row that replaced this one on rotation - audit trail for spotting reuse
     [MaxLength(256)]
-    public string? ReplacedByTokenHash { get; set; }
+    public string? ReplacedByTokenHash { get; private set; }
 
     [Timestamp]
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1819", Justification = "EF Core rowversion concurrency tokens must be byte[].")]
     public byte[] RowVersion { get; set; } = [];
 
-    [NotMapped]
-    public bool IsActive => RevokedAtUtc is null && ExpiresAtUtc > DateTimeOffset.UtcNow;
+    // Sliding expiry per token, never past the session's absolute end.
+    public static RefreshToken Issue(
+        string userId,
+        string tokenHash,
+        DateTimeOffset now,
+        TimeSpan slidingLifetime,
+        DateTimeOffset sessionExpiresAtUtc
+    )
+    {
+        DateTimeOffset slidingExpiresAtUtc = now + slidingLifetime;
+        return new()
+        {
+            UserId = userId,
+            TokenHash = tokenHash,
+            CreatedAtUtc = now,
+            ExpiresAtUtc = slidingExpiresAtUtc < sessionExpiresAtUtc ? slidingExpiresAtUtc : sessionExpiresAtUtc,
+            SessionExpiresAtUtc = sessionExpiresAtUtc,
+        };
+    }
+
+    // A legacy row with no session cap stays usable until its own expiry; its cap starts at rotation.
+    public bool IsActive(DateTimeOffset now) =>
+        RevokedAtUtc is null && ExpiresAtUtc > now && (SessionExpiresAtUtc is null || SessionExpiresAtUtc > now);
+
+    // Idempotent: the first revocation time and replacement stay recorded.
+    public void Revoke(DateTimeOffset now, string? replacedByTokenHash = null)
+    {
+        if (RevokedAtUtc is not null)
+        {
+            return;
+        }
+
+        RevokedAtUtc = now;
+        ReplacedByTokenHash = replacedByTokenHash;
+    }
 }

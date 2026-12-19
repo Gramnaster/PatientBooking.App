@@ -15,8 +15,8 @@ using PatientBooking.Api.Application.Abstractions.Identity;
 using PatientBooking.Api.Application.Abstractions.Persistence;
 using PatientBooking.Api.Application.Contracts;
 using PatientBooking.Api.Application.DTOs.Auth;
+using PatientBooking.Api.Application.Errors;
 using PatientBooking.Api.Application.Messaging;
-using PatientBooking.Api.Common.Enums;
 using PatientBooking.Api.Common.Models.Config;
 using PatientBooking.Api.Common.Results;
 using PatientBooking.Api.Domain;
@@ -38,10 +38,6 @@ public class UsersService(
 ) : IUsersService
 #pragma warning restore S107
 {
-    private const string _userNotFound = "User not found.";
-    private const string _invalidCredentials = "Invalid Credentials.";
-    private const string _invalidRefreshTokens = "Invalid or expired refresh tokens.";
-
     // Matches ASP.NET Core Identity's default DataProtectionTokenProviderOptions.TokenLifespan (1
     // day) - Program.cs does not override it. If that default is ever configured explicitly, this
     // must change with it so a queued email's expiry can't outlive (or undercut) the token itself.
@@ -54,7 +50,7 @@ public class UsersService(
 
     public string UserId => currentUser.UserId;
 
-    public async Task<Result<RegisteredUserDto>> RegisterAsync(RegisterUserDto registerUserDto, CancellationToken ct)
+    public async Task<Outcome<RegisteredUserDto>> RegisterAsync(RegisterUserDto registerUserDto, CancellationToken ct)
     {
         ApplicationUser user = new()
         {
@@ -71,7 +67,7 @@ public class UsersService(
         IdentityResult createResult = await userManager.CreateAsync(user, registerUserDto.Password);
         if (!createResult.Succeeded)
         {
-            return Result<RegisteredUserDto>.BadRequest(ToResultError(createResult.Errors));
+            return AuthErrors.IdentityRejected(createResult.Errors);
         }
 
         // MRN needs patient.Id, which doesn't exist until this save assigns it
@@ -97,7 +93,7 @@ public class UsersService(
         }
         catch (DbUpdateException)
         {
-            return Result<RegisteredUserDto>.Conflict("Could not create a patient profile. Please try again.");
+            return AuthErrors.RegistrationConflict;
         }
 
         // User now has an ID at this point, which we can use to finalise the creation
@@ -110,15 +106,15 @@ public class UsersService(
             MedicalRecordNumber = patient.MedicalRecordNumber,
         };
 
-        return Result<RegisteredUserDto>.Success(registeredUserDto);
+        return new Success<RegisteredUserDto>(registeredUserDto);
     }
 
-    public async Task<Result> ConfirmEmailAsync(string userId, string token)
+    public async Task<Outcome> ConfirmEmailAsync(string userId, string token)
     {
         var user = await userManager.FindByIdAsync(userId);
         if (user is null)
         {
-            return Result.NotFound(_userNotFound);
+            return AuthErrors.UserNotFound;
         }
 
         string decodedToken;
@@ -128,24 +124,14 @@ public class UsersService(
         }
         catch (FormatException)
         {
-            return Result.BadRequest(new ResultError(nameof(ErrorCodes.BadRequest), "Invalid confirmation token"));
+            return AuthErrors.InvalidConfirmationToken;
         }
 
         IdentityResult confirmResult = await userManager.ConfirmEmailAsync(user, decodedToken);
-        if (confirmResult.Succeeded)
-        {
-            return Result.Success();
-        }
-
-        var confirmationErrors = confirmResult
-            .Errors
-            .Select(error => new ResultError(nameof(ErrorCodes.BadRequest), error.Description))
-            .ToArray();
-
-        return Result.BadRequest(confirmationErrors);
+        return confirmResult.Succeeded ? Success.Instance : AuthErrors.IdentityRejected(confirmResult.Errors);
     }
 
-    public async Task<Result> ResendConfirmationEmailAsync(string email)
+    public async Task<Outcome> ResendConfirmationEmailAsync(string email)
     {
         var user = await userManager.FindByEmailAsync(email);
         if (user is not null && !await userManager.IsEmailConfirmedAsync(user))
@@ -153,7 +139,7 @@ public class UsersService(
             await SendConfirmationEmailAsync(user);
         }
 
-        return Result.Success();
+        return Success.Instance;
     }
 
     private async Task<string> BuildConfirmationLinkAsync(ApplicationUser user)
@@ -172,7 +158,7 @@ public class UsersService(
     }
 
     // Registration path: queues the email in the outbox instead of sending it inline, so the caller
-    // gets Result<RegisteredUserDto>.Success once the transaction below commits, not once SMTP replies.
+    // gets a successful Outcome once the transaction below commits, not once SMTP replies.
     private async Task EnqueueConfirmationEmailAsync(ApplicationUser user, CancellationToken ct)
     {
         var confirmationLink = await BuildConfirmationLinkAsync(user);
@@ -212,16 +198,14 @@ public class UsersService(
     private static (string Subject, string HtmlBody) ComposeConfirmationEmail(string confirmationLink) =>
         ("Confirm your email", $"""Please confirm your Patient Booking account by <a href="{WebUtility.HtmlEncode(confirmationLink)}">clicking here</a>""");
 
-    public async Task<Result<LoginResponseDto>> LoginAsync(LoginUserDto loginUserDto, CancellationToken ct)
+    public async Task<Outcome<LoginResponseDto>> LoginAsync(LoginUserDto loginUserDto, CancellationToken ct)
     {
         var ipAddress = currentUser.IpAddress ?? "unknown";
 
         var user = await userManager.FindByEmailAsync(loginUserDto.Email);
         if (user is null)
         {
-            return Result<LoginResponseDto>.Failure(
-                new ResultError(nameof(ErrorCodes.Unauthorized), _invalidCredentials)
-            );
+            return AuthErrors.InvalidCredentials;
         }
 
         var signInResult = await passwordSignInChecker.CheckPasswordSignInAsync(
@@ -259,34 +243,29 @@ public class UsersService(
                 RequiresTwoFactor = true,
                 PendingToken = GeneratePendingToken(user),
             };
-            return Result<LoginResponseDto>.Success(loginResponseDto);
+            return new Success<LoginResponseDto>(loginResponseDto);
         }
 
         var token = await GenerateTokenAsync(user, ct);
-        return Result<LoginResponseDto>.Success(new LoginResponseDto { Token = token });
+        return new Success<LoginResponseDto>(new LoginResponseDto { Token = token });
     }
 
-    private Result<LoginResponseDto> FailLockedOut(string email, string ipAddress)
+    private UnauthorizedError FailLockedOut(string email, string ipAddress)
     {
         logger.LoginBlockedLockedOut(email, ipAddress);
-        return Result<LoginResponseDto>.Failure(new ResultError(nameof(ErrorCodes.Unauthorized), _invalidCredentials));
+        return AuthErrors.InvalidCredentials;
     }
 
-    private Result<LoginResponseDto> FailEmailNotConfirmed(string email, string ipAddress)
+    private ForbiddenError FailEmailNotConfirmed(string email, string ipAddress)
     {
         logger.LoginBlockedEmailNotConfirmed(email, ipAddress);
-        return Result<LoginResponseDto>.Failure(
-            new ResultError(
-                nameof(ErrorCodes.Forbid),
-                "Confirm your email before signing in. Request a new confirmation email if needed."
-            )
-        );
+        return AuthErrors.EmailNotConfirmed;
     }
 
-    private Result<LoginResponseDto> FailWrongPassword(string email, string ipAddress)
+    private UnauthorizedError FailWrongPassword(string email, string ipAddress)
     {
         logger.LoginFailedWrongPassword(email, ipAddress);
-        return Result<LoginResponseDto>.Failure(new ResultError(nameof(ErrorCodes.Unauthorized), _invalidCredentials));
+        return AuthErrors.InvalidCredentials;
     }
 
     // No roles / email claims - this token proves "password already checked for this userId" and
@@ -314,7 +293,7 @@ public class UsersService(
         return new JsonWebTokenHandler().CreateToken(tokenDescriptor);
     }
 
-    public async Task<Result> ForgotPasswordAsync(string email)
+    public async Task<Outcome> ForgotPasswordAsync(string email)
     {
         var user = await userManager.FindByEmailAsync(email);
         if (user is not null)
@@ -322,7 +301,7 @@ public class UsersService(
             await SendPasswordResetEmailAsync(user);
         }
 
-        return Result.Success();
+        return Success.Instance;
     }
 
     private async Task SendPasswordResetEmailAsync(ApplicationUser user)
@@ -337,12 +316,12 @@ public class UsersService(
     }
 
     // Caller has to present a real UserId + Token and you already need an email to attempt this
-    public async Task<Result> ResetPasswordAsync(ResetPasswordDto resetPasswordDto)
+    public async Task<Outcome> ResetPasswordAsync(ResetPasswordDto resetPasswordDto)
     {
         var user = await userManager.FindByIdAsync(resetPasswordDto.UserId);
         if (user is null)
         {
-            return Result.NotFound(_userNotFound);
+            return AuthErrors.UserNotFound;
         }
 
         string decodedToken;
@@ -352,7 +331,7 @@ public class UsersService(
         }
         catch (FormatException)
         {
-            return Result.Failure(new ResultError(nameof(ErrorCodes.BadRequest), "Invalid reset token"));
+            return AuthErrors.InvalidResetToken;
         }
 
         IdentityResult resetResult = await userManager.ResetPasswordAsync(
@@ -361,13 +340,10 @@ public class UsersService(
             resetPasswordDto.NewPassword
         );
 
-        return resetResult.Succeeded ? Result.Success() : Result.Failure(ToResultError(resetResult.Errors));
+        return resetResult.Succeeded ? Success.Instance : AuthErrors.IdentityRejected(resetResult.Errors);
     }
 
-    private static ResultError[] ToResultError(IEnumerable<IdentityError> errors) =>
-        errors.Select(e => new ResultError(nameof(ErrorCodes.BadRequest), e.Description)).ToArray();
-
-    public async Task<Result<LoginResponseDto>> RefreshTokenAsync(string refreshToken, CancellationToken ct)
+    public async Task<Outcome<LoginResponseDto>> RefreshTokenAsync(string refreshToken, CancellationToken ct)
     {
         var tokenHash = HashToken(refreshToken);
         var existing = await patientBookingDbContext
@@ -377,36 +353,36 @@ public class UsersService(
 
         if (existing is null || existing.User is null)
         {
-            return Result<LoginResponseDto>.Failure(new ResultError(nameof(ErrorCodes.Forbid), _invalidRefreshTokens));
+            return AuthErrors.InvalidRefreshToken;
         }
 
         if (existing.RevokedAtUtc is not null)
         {
             logger.RefreshTokenReuseDetected(existing.UserId);
             await RevokeAllActiveTokensAsync(existing.UserId, ct);
-            return Result<LoginResponseDto>.Failure(new ResultError(nameof(ErrorCodes.Forbid), _invalidRefreshTokens));
+            return AuthErrors.InvalidRefreshToken;
         }
 
-        if (!existing.IsActive || existing.User.DeletedAtUtc is not null)
+        // Inactive covers expiry and the absolute session cap.
+        var now = clock.GetUtcNow();
+        if (!existing.IsActive(now) || existing.User.DeletedAtUtc is not null)
         {
-            return Result<LoginResponseDto>.Failure(new ResultError(nameof(ErrorCodes.Forbid), _invalidRefreshTokens));
+            return AuthErrors.InvalidRefreshToken;
         }
 
         // Rows issued before the cap start their absolute window at their first rotation.
-        var now = clock.GetUtcNow();
         var sessionExpiresAtUtc = existing.SessionExpiresAtUtc ?? now.AddDays(
             jwtOptions.Value.AbsoluteRefreshSessionDurationInDays
         );
         if (sessionExpiresAtUtc <= now)
         {
-            return Result<LoginResponseDto>.Failure(new ResultError(nameof(ErrorCodes.Forbid), _invalidRefreshTokens));
+            return AuthErrors.InvalidRefreshToken;
         }
 
         var rawReplacement = GenerateRawToken();
         var replacement = BuildRefreshToken(existing.UserId, rawReplacement, sessionExpiresAtUtc);
 
-        existing.RevokedAtUtc = now;
-        existing.ReplacedByTokenHash = replacement.TokenHash;
+        existing.Revoke(now, replacement.TokenHash);
         patientBookingDbContext.RefreshTokens.Add(replacement);
 
         var accessToken = await GenerateTokenAsync(existing.User, ct);
@@ -420,10 +396,10 @@ public class UsersService(
             // After exception, `existing` is still tracked as `Modified` with its original `RowVersion` snapshot
             patientBookingDbContext.ChangeTracker.Clear();
             await RevokeAllActiveTokensAsync(existing.UserId, ct);
-            return Result<LoginResponseDto>.Failure(new ResultError(nameof(ErrorCodes.Forbid), _invalidRefreshTokens));
+            return AuthErrors.InvalidRefreshToken;
         }
 
-        return Result<LoginResponseDto>.Success(new LoginResponseDto
+        return new Success<LoginResponseDto>(new LoginResponseDto
         {
             Token = accessToken,
             RefreshToken = rawReplacement,
@@ -444,25 +420,19 @@ public class UsersService(
         var now = clock.GetUtcNow();
         foreach (var token in activeTokens)
         {
-            token.RevokedAtUtc = now;
+            token.Revoke(now);
         }
 
         await patientBookingDbContext.SaveChangesAsync(ct);
     }
-    // Sliding expiry per token, never past the session's absolute end.
-    private RefreshToken BuildRefreshToken(string userId, string rawToken, DateTimeOffset sessionExpiresAtUtc)
-    {
-        var now = clock.GetUtcNow();
-        var slidingExpiresAtUtc = now.AddDays(jwtOptions.Value.RefreshTokenDurationInDays);
-        return new()
-        {
-            UserId = userId,
-            TokenHash = HashToken(rawToken),
-            CreatedAtUtc = now,
-            ExpiresAtUtc = slidingExpiresAtUtc < sessionExpiresAtUtc ? slidingExpiresAtUtc : sessionExpiresAtUtc,
-            SessionExpiresAtUtc = sessionExpiresAtUtc,
-        };
-    }
+    private RefreshToken BuildRefreshToken(string userId, string rawToken, DateTimeOffset sessionExpiresAtUtc) =>
+        RefreshToken.Issue(
+            userId,
+            HashToken(rawToken),
+            clock.GetUtcNow(),
+            TimeSpan.FromDays(jwtOptions.Value.RefreshTokenDurationInDays),
+            sessionExpiresAtUtc
+        );
 
     private async Task<string> GenerateTokenAsync(ApplicationUser user, CancellationToken ct)
     {
@@ -511,7 +481,7 @@ public class UsersService(
 
     // Idempotent. Revoking an unknown or already-revoked token still reorts Success, so a client
     // retrying logout (e.g., after a dropped response) doesn't get an error for something true.
-    public async Task<Result> RevokeRefreshTokenAsync(string refreshToken, CancellationToken ct)
+    public async Task<Outcome> RevokeRefreshTokenAsync(string refreshToken, CancellationToken ct)
     {
         var tokenHash = HashToken(refreshToken);
         var existing = await patientBookingDbContext.RefreshTokens.FirstOrDefaultAsync(
@@ -521,17 +491,17 @@ public class UsersService(
 
         if (existing is not null && existing.RevokedAtUtc is null)
         {
-            existing.RevokedAtUtc = clock.GetUtcNow();
+            existing.Revoke(clock.GetUtcNow());
             await patientBookingDbContext.SaveChangesAsync(ct);
         }
 
-        return Result.Success();
+        return Success.Instance;
     }
 
     // Metadata only (Id, CreatedAt, ExpiresAt) - never the token or hash, same never returning a password hash.
     // Scoped to userId (the caller's own "sub" claim, not a route parameter), so no way to list or target...
     // another user's sessions.
-    public async Task<Result<IEnumerable<RefreshTokenSessionDto>>> GetActiveSessionsAsync(CancellationToken ct)
+    public async Task<Outcome<IEnumerable<RefreshTokenSessionDto>>> GetActiveSessionsAsync(CancellationToken ct)
     {
         var now = clock.GetUtcNow();
         var sessions = await patientBookingDbContext
@@ -548,12 +518,12 @@ public class UsersService(
             )
             .ToListAsync(ct);
 
-        return Result<IEnumerable<RefreshTokenSessionDto>>.Success(sessions);
+        return new Success<IEnumerable<RefreshTokenSessionDto>>(sessions);
     }
 
     // Look up excludes other user's rows, so a sessionId belonging to someone else 404s here
     // rather than reaching an ownership check
-    public async Task<Result> RevokeSessionsAsync(int sessionId, CancellationToken ct)
+    public async Task<Outcome> RevokeSessionsAsync(int sessionId, CancellationToken ct)
     {
         var session = await patientBookingDbContext.RefreshTokens.FirstOrDefaultAsync(
             t => t.Id == sessionId && t.UserId == UserId,
@@ -562,25 +532,25 @@ public class UsersService(
 
         if (session is null)
         {
-            return Result.NotFound("Session not found");
+            return AuthErrors.SessionNotFound;
         }
 
         if (session.RevokedAtUtc is null)
         {
-            session.RevokedAtUtc = clock.GetUtcNow();
+            session.Revoke(clock.GetUtcNow());
             await patientBookingDbContext.SaveChangesAsync(ct);
         }
 
-        return Result.Success();
+        return Success.Instance;
     }
 
     // Creates the Authenticator URI for compatibility with existing products
-    public async Task<Result<TwoFactorSetupDto>> GetTwoFactorSetupAsync()
+    public async Task<Outcome<TwoFactorSetupDto>> GetTwoFactorSetupAsync()
     {
         var user = await userManager.FindByIdAsync(UserId);
         if (user is null)
         {
-            return Result<TwoFactorSetupDto>.NotFound(_userNotFound);
+            return AuthErrors.UserNotFound;
         }
 
         var unformattedKey = await userManager.GetAuthenticatorKeyAsync(user);
@@ -595,7 +565,7 @@ public class UsersService(
             SharedKey = unformattedKey!,
             AuthenticatorUri = BuildAuthenticatorUri(user, unformattedKey!, jwtOptions.Value.Issuer),
         };
-        return Result<TwoFactorSetupDto>.Success(twoFactorSetupDto);
+        return new Success<TwoFactorSetupDto>(twoFactorSetupDto);
     }
 
     // Mirrors Identity UI's own EnableAuthenticator page format, which is what every authenticator app
@@ -604,12 +574,12 @@ public class UsersService(
         $"otpauth://totp/{Uri.EscapeDataString(issuer)}:{Uri.EscapeDataString(user.Email!)}" +
             $"?secret={unformattedKey}&issuer={Uri.EscapeDataString(issuer)}&digits=6";
 
-    public async Task<Result<TwoFactorEnabledDto>> EnableTwoFactorAsync(TwoFactorCodeDto codeDto)
+    public async Task<Outcome<TwoFactorEnabledDto>> EnableTwoFactorAsync(TwoFactorCodeDto codeDto)
     {
         var user = await userManager.FindByIdAsync(UserId);
         if (user is null)
         {
-            return Result<TwoFactorEnabledDto>.NotFound(_userNotFound);
+            return AuthErrors.UserNotFound;
         }
 
         var isCodeValid = await userManager.VerifyTwoFactorTokenAsync(
@@ -619,9 +589,7 @@ public class UsersService(
         );
         if (!isCodeValid)
         {
-            return Result<TwoFactorEnabledDto>.Failure(
-                new ResultError(nameof(ErrorCodes.BadRequest), "Invalid authenticator code")
-            );
+            return AuthErrors.InvalidAuthenticatorCode;
         }
 
         await userManager.SetTwoFactorEnabledAsync(user, enabled: true);
@@ -629,26 +597,26 @@ public class UsersService(
 
         TwoFactorEnabledDto twoFactorEnabledDto = new() { RecoveryCodes = recoveryCodes ?? [], };
 
-        return Result<TwoFactorEnabledDto>.Success(twoFactorEnabledDto);
+        return new Success<TwoFactorEnabledDto>(twoFactorEnabledDto);
     }
 
     // Resets auth key too - re-enabling later requires a fresh QR scan
     // Matches Identity UI's own disable behaviour, rather than silently letting stale key work again
-    public async Task<Result> DisableTwoFactorAsync()
+    public async Task<Outcome> DisableTwoFactorAsync()
     {
         var user = await userManager.FindByIdAsync(UserId);
         if (user is null)
         {
-            return Result.NotFound(_userNotFound);
+            return AuthErrors.UserNotFound;
         }
 
         await userManager.SetTwoFactorEnabledAsync(user, enabled: false);
         await userManager.ResetAuthenticatorKeyAsync(user);
 
-        return Result.Success();
+        return Success.Instance;
     }
 
-    public async Task<Result<LoginResponseDto>> VerifyTwoFactorLoginAsync(
+    public async Task<Outcome<LoginResponseDto>> VerifyTwoFactorLoginAsync(
         string pendingToken,
         string code,
         CancellationToken ct
@@ -659,30 +627,18 @@ public class UsersService(
         string? userId = await ValidatePendingTokenAsync(pendingToken);
         if (userId is null)
         {
-            return Result<LoginResponseDto>.Failure(
-                new ResultError(
-                    nameof(ErrorCodes.Unauthorized),
-                    "Invalid or expired two-factor session. Please login again."
-                )
-            );
+            return AuthErrors.TwoFactorSessionExpired;
         }
 
         var user = await userManager.FindByIdAsync(userId);
         if (user is null)
         {
-            return Result<LoginResponseDto>.Failure(
-                new ResultError(nameof(ErrorCodes.Unauthorized), "Invalid two-factor session.")
-            );
+            return AuthErrors.TwoFactorSessionUserMissing;
         }
 
         if (await userManager.IsLockedOutAsync(user))
         {
-            return Result<LoginResponseDto>.Failure(
-                new ResultError(
-                    nameof(ErrorCodes.Forbid),
-                    "Account temporarily locked due to repeated failed attempts. Please try again later."
-                )
-            );
+            return AuthErrors.AccountLocked;
         }
 
         var isTotpValid = await userManager.VerifyTwoFactorTokenAsync(
@@ -696,13 +652,11 @@ public class UsersService(
         {
             logger.InvalidTwoFactorCode(userId);
             await userManager.AccessFailedAsync(user);
-            return Result<LoginResponseDto>.Failure(
-                new ResultError(nameof(ErrorCodes.Unauthorized), "invalid authentication code")
-            );
+            return AuthErrors.InvalidTwoFactorCode;
         }
 
         await userManager.ResetAccessFailedCountAsync(user);
-        return Result<LoginResponseDto>.Success(await IssueTokenPairAsync(user, ipAddress, ct));
+        return new Success<LoginResponseDto>(await IssueTokenPairAsync(user, ipAddress, ct));
     }
 
     // Null when the pending token is forged, expired, or missing its subject.
@@ -762,56 +716,53 @@ public class UsersService(
         return new LoginResponseDto { Token = accessToken, RefreshToken = rawRefreshToken };
     }
 
-    public async Task<Result<LoginResponseDto>> ExternalLoginAsync(
+    public async Task<Outcome<LoginResponseDto>> ExternalLoginAsync(
         ExternalLoginDto externalLoginDto,
         CancellationToken ct
     )
     {
         if (!externalLoginDto.Provider.Equals("Google", StringComparison.Ordinal))
         {
-            return Result<LoginResponseDto>.Failure(
-                new ResultError(nameof(ErrorCodes.BadRequest), "Unsupported external provider")
-            );
+            return AuthErrors.UnsupportedProvider;
         }
 
         GoogleIdentity? payload = await googleTokenValidator.ValidateAsync(externalLoginDto.IdToken);
         if (payload is null)
         {
-            return Result<LoginResponseDto>.Failure(
-                new ResultError(nameof(ErrorCodes.Unauthorized), "Invalid or expired external login token.")
-            );
+            return AuthErrors.InvalidExternalToken;
         }
 
         if (!payload.EmailVerified)
         {
-            return Result<LoginResponseDto>.Failure(
-                new ResultError(nameof(ErrorCodes.Forbid), "Google acount email is not verified.")
-            );
+            return AuthErrors.ExternalEmailUnverified;
         }
 
-        var userResult = await FindOrCreateGoogleUserAsync(payload, ct);
-        if (!userResult.IsSuccess)
+        Outcome<ApplicationUser> userOutcome = await FindOrCreateGoogleUserAsync(payload, ct);
+        // CA1508 misreads each arm of a switch over a C# 15 union as always true; the compiler checks exhaustiveness.
+#pragma warning disable CA1508
+        return userOutcome switch
         {
-            return Result<LoginResponseDto>.Failure(userResult.Errors);
-        }
+            Success<ApplicationUser> found => await SignInExternalUserAsync(found.Value, ct),
+            AppError error => error,
+        };
+#pragma warning restore CA1508
+    }
 
-        var user = userResult.Value!;
-
+    private async Task<Outcome<LoginResponseDto>> SignInExternalUserAsync(ApplicationUser user, CancellationToken ct)
+    {
         // External login bypasses SignInManager's lockout check entirely
         // Soft-delete needs its own explicit guard here - the only path in this file
         // that does, since LoginAsync gets this for free via IsLockedOut
         if (user.DeletedAtUtc is not null)
         {
-            return Result<LoginResponseDto>.Failure(
-                new ResultError(nameof(ErrorCodes.Forbid), "This account has been deactivated.")
-            );
+            return AuthErrors.AccountDeactivated;
         }
 
         var ipAddress = currentUser.IpAddress ?? "Unknown";
-        return Result<LoginResponseDto>.Success(await IssueTokenPairAsync(user, ipAddress, ct));
+        return new Success<LoginResponseDto>(await IssueTokenPairAsync(user, ipAddress, ct));
     }
 
-    private async Task<Result<ApplicationUser>> FindOrCreateGoogleUserAsync(
+    private async Task<Outcome<ApplicationUser>> FindOrCreateGoogleUserAsync(
         GoogleIdentity payload,
         CancellationToken ct
     )
@@ -819,7 +770,7 @@ public class UsersService(
         var user = await userManager.FindByLoginAsync("Google", payload.Subject);
         if (user is not null)
         {
-            return Result<ApplicationUser>.Success(user);
+            return new Success<ApplicationUser>(user);
         }
 
         user = await userManager.FindByEmailAsync(payload.Email);
@@ -838,7 +789,7 @@ public class UsersService(
             IdentityResult createResult = await userManager.CreateAsync(user);
             if (!createResult.Succeeded)
             {
-                return Result<ApplicationUser>.Failure(ToResultError(createResult.Errors));
+                return AuthErrors.IdentityRejected(createResult.Errors);
             }
 
             patientBookingDbContext.Patients.Add(new Patient { UserId = user.Id, CreatedAtUtc = clock.GetUtcNow() });
@@ -847,28 +798,28 @@ public class UsersService(
 
         var linkResult = await userManager.AddLoginAsync(user, new UserLoginInfo("Google", payload.Subject, "Google"));
         return linkResult.Succeeded
-            ? Result<ApplicationUser>.Success(user)
-            : Result<ApplicationUser>.Failure(ToResultError(linkResult.Errors));
+            ? new Success<ApplicationUser>(user)
+            : AuthErrors.IdentityRejected(linkResult.Errors);
     }
 
-    public async Task<Result> SoftDeleteAccountAsync(string? password, CancellationToken ct)
+    public async Task<Outcome> SoftDeleteAccountAsync(string? password, CancellationToken ct)
     {
         var user = await userManager.FindByIdAsync(UserId);
         if (user is null)
-            return Result.NotFound(_userNotFound);
+            return AuthErrors.UserNotFound;
 
         var passwordError = await ConfirmPasswordIfRequiredAsync(user, password);
         if (passwordError is not null)
-            return passwordError.Value;
+            return passwordError;
 
         var lastAdminError = await BlockIfLastAdminAsync(user);
-        return lastAdminError ?? await SoftDeleteCoreAsync(user, ct);
+        return lastAdminError is not null ? lastAdminError : await SoftDeleteCoreAsync(user, ct);
     }
 
-    private async Task<Result> SoftDeleteCoreAsync(ApplicationUser user, CancellationToken ct)
+    private async Task<Outcome> SoftDeleteCoreAsync(ApplicationUser user, CancellationToken ct)
     {
         if (user.DeletedAtUtc is not null)
-            return Result.Success();
+            return Success.Instance;
 
         user.UpdatedAtUtc = clock.GetUtcNow();
         user.DeletedAtUtc = clock.GetUtcNow();
@@ -878,52 +829,52 @@ public class UsersService(
         IdentityResult updateResult = await userManager.UpdateAsync(user);
         if (!updateResult.Succeeded)
         {
-            return Result.Failure(ToResultError(updateResult.Errors));
+            return AuthErrors.IdentityRejected(updateResult.Errors);
         }
 
         await userManager.UpdateSecurityStampAsync(user);
         await RevokeAllActiveTokensAsync(user.Id, ct);
 
-        return Result.Success();
+        return Success.Instance;
     }
 
-    public async Task<Result> HardDeleteAccountAsync(string? password, CancellationToken ct)
+    public async Task<Outcome> HardDeleteAccountAsync(string? password, CancellationToken ct)
     {
         var user = await userManager.FindByIdAsync(UserId);
         if (user is null)
         {
-            return Result.NotFound(_userNotFound);
+            return AuthErrors.UserNotFound;
         }
 
         var passwordError = await ConfirmPasswordIfRequiredAsync(user, password);
         if (passwordError is not null)
         {
-            return passwordError.Value;
+            return passwordError;
         }
 
         var lastAdminError = await BlockIfLastAdminAsync(user);
-        return lastAdminError ?? await HardDeleteCoreAsync(user);
+        return lastAdminError is not null ? lastAdminError : await HardDeleteCoreAsync(user);
     }
 
     // Admin path, by target userId - no password re-auth here (an admin can't know a target's
     // password). Role membership, checked by [Authorize(Roles = "Admin")] at the controller, is
     // the gate instead. Success is logged as a security-relevant audit event.
-    public async Task<Result> AdminSoftDeleteUserAsync(string userId, CancellationToken ct)
+    public async Task<Outcome> AdminSoftDeleteUserAsync(string userId, CancellationToken ct)
     {
         var user = await userManager.FindByIdAsync(userId);
         if (user is null)
         {
-            return Result.NotFound(_userNotFound);
+            return AuthErrors.UserNotFound;
         }
 
         var lastAdminError = await BlockIfLastAdminAsync(user);
         if (lastAdminError is not null)
         {
-            return lastAdminError.Value;
+            return lastAdminError;
         }
 
         var result = await SoftDeleteCoreAsync(user, ct);
-        if (result.IsSuccess)
+        if (result.Value is Success)
         {
             logger.AccountSoftDeletedByAdmin(UserId, userId);
         }
@@ -931,22 +882,22 @@ public class UsersService(
         return result;
     }
 
-    public async Task<Result> AdminHardDeleteUserAsync(string userId, CancellationToken ct)
+    public async Task<Outcome> AdminHardDeleteUserAsync(string userId, CancellationToken ct)
     {
         var user = await userManager.FindByIdAsync(userId);
         if (user is null)
         {
-            return Result.NotFound(_userNotFound);
+            return AuthErrors.UserNotFound;
         }
 
         var lastAdminError = await BlockIfLastAdminAsync(user);
         if (lastAdminError is not null)
         {
-            return lastAdminError.Value;
+            return lastAdminError;
         }
 
         var result = await HardDeleteCoreAsync(user);
-        if (result.IsSuccess)
+        if (result.Value is Success)
         {
             logger.AccountHardDeletedByAdmin(UserId, userId);
         }
@@ -954,13 +905,13 @@ public class UsersService(
         return result;
     }
 
-    private async Task<Result> HardDeleteCoreAsync(ApplicationUser user)
+    private async Task<Outcome> HardDeleteCoreAsync(ApplicationUser user)
     {
         IdentityResult deleteResult = await userManager.DeleteAsync(user);
-        return deleteResult.Succeeded ? Result.Success() : Result.Failure(ToResultError(deleteResult.Errors));
+        return deleteResult.Succeeded ? Success.Instance : AuthErrors.IdentityRejected(deleteResult.Errors);
     }
 
-    private async Task<Result?> ConfirmPasswordIfRequiredAsync(ApplicationUser user, string? password)
+    private async Task<AppError?> ConfirmPasswordIfRequiredAsync(ApplicationUser user, string? password)
     {
         if (!await userManager.HasPasswordAsync(user))
         {
@@ -969,16 +920,14 @@ public class UsersService(
 
         if (string.IsNullOrWhiteSpace(password))
         {
-            return Result.Failure(new ResultError(nameof(ErrorCodes.BadRequest), "Password confirmation is required."));
+            return AuthErrors.PasswordConfirmationRequired;
         }
 
         var passwordValid = await userManager.CheckPasswordAsync(user, password);
-        return passwordValid
-            ? null
-            : Result.Failure(new ResultError(nameof(ErrorCodes.Forbid), "Password is incorrect."));
+        return passwordValid ? null : AuthErrors.IncorrectPassword;
     }
 
-    private async Task<Result?> BlockIfLastAdminAsync(ApplicationUser user)
+    private async Task<AppError?> BlockIfLastAdminAsync(ApplicationUser user)
     {
         bool isAdmin = await patientBookingDbContext.Admins.AnyAsync(a => a.UserId == user.Id);
         if (!isAdmin)
@@ -987,6 +936,6 @@ public class UsersService(
         }
 
         var anotherAdminExists = await patientBookingDbContext.Admins.AnyAsync(a => a.UserId != user.Id);
-        return anotherAdminExists ? null : Result.Conflict("Cannot remove the last remaining admin account.");
+        return anotherAdminExists ? null : AuthErrors.LastAdmin;
     }
 }

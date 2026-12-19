@@ -2,7 +2,9 @@ using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using PatientBooking.Api.Application.Abstractions.Identity;
 using PatientBooking.Api.Application.Contracts;
+using PatientBooking.Api.Application.DTOs.Booking;
 using PatientBooking.Api.Application.Services;
+using PatientBooking.Api.Common.Results;
 using PatientBooking.Api.Domain;
 using PatientBooking.Api.Infrastructure.Persistence;
 using PatientBooking.Api.Infrastructure.Security;
@@ -31,7 +33,7 @@ public sealed class BookingProjectionTests(MessagingTestFixture fixture)
             FirstName = "Jane",
             LastName = "Dela Cruz",
         };
-        var clinic = new Clinic { Name = "Projection Clinic", Address = "1 Test Way" };
+        var clinic = new Clinic("Projection Clinic", "1 Test Way");
         var patient = new Patient { User = user, UserId = user.Id };
         var booking = new Booking
         {
@@ -56,8 +58,8 @@ public sealed class BookingProjectionTests(MessagingTestFixture fixture)
         var result = await service.GetByIdForClinicAsync(clinic.Id, booking.Id, TestContext.Current.CancellationToken);
 
         // Assert
-        Assert.True(result.IsSuccess);
-        Assert.Equal("Dela Cruz, Jane", result.Value!.PatientFullName);
+        Success<GetBookingDto> success = Assert.IsType<Success<GetBookingDto>>(result.Value);
+        Assert.Equal("Dela Cruz, Jane", success.Value.PatientFullName);
     }
 
     // Same as an HttpContextAccessor with no request: clinic reads never consult the caller.

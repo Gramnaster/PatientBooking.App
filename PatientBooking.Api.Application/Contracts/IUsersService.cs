@@ -6,23 +6,23 @@ namespace PatientBooking.Api.Application.Contracts;
 
 public interface IUsersService
 {
-    Task<Result<LoginResponseDto>> LoginAsync(LoginUserDto loginUserDto, CancellationToken ct);
-    Task<Result<RegisteredUserDto>> RegisterAsync(RegisterUserDto registerUserDto, CancellationToken ct);
-    Task<Result> ConfirmEmailAsync(string userId, string token);
-    Task<Result> ResendConfirmationEmailAsync(string email);
-    Task<Result> ForgotPasswordAsync(string email);
-    Task<Result> ResetPasswordAsync(ResetPasswordDto resetPasswordDto);
-    Task<Result<LoginResponseDto>> RefreshTokenAsync(string refreshToken, CancellationToken ct);
-    Task<Result> RevokeSessionsAsync(int sessionId, CancellationToken ct);
-    Task<Result> RevokeRefreshTokenAsync(string refreshToken, CancellationToken ct);
-    Task<Result<IEnumerable<RefreshTokenSessionDto>>> GetActiveSessionsAsync(CancellationToken ct);
-    Task<Result<TwoFactorSetupDto>> GetTwoFactorSetupAsync();
-    Task<Result<TwoFactorEnabledDto>> EnableTwoFactorAsync(TwoFactorCodeDto codeDto);
-    Task<Result> DisableTwoFactorAsync();
-    Task<Result<LoginResponseDto>> VerifyTwoFactorLoginAsync(string pendingToken, string code, CancellationToken ct);
-    Task<Result<LoginResponseDto>> ExternalLoginAsync(ExternalLoginDto externalLoginDto, CancellationToken ct);
-    Task<Result> SoftDeleteAccountAsync(string? password, CancellationToken ct);
-    Task<Result> HardDeleteAccountAsync(string? password, CancellationToken ct);
-    Task<Result> AdminSoftDeleteUserAsync(string userId, CancellationToken ct);
-    Task<Result> AdminHardDeleteUserAsync(string userId, CancellationToken ct);
+    Task<Outcome<LoginResponseDto>> LoginAsync(LoginUserDto loginUserDto, CancellationToken ct);
+    Task<Outcome<RegisteredUserDto>> RegisterAsync(RegisterUserDto registerUserDto, CancellationToken ct);
+    Task<Outcome> ConfirmEmailAsync(string userId, string token);
+    Task<Outcome> ResendConfirmationEmailAsync(string email);
+    Task<Outcome> ForgotPasswordAsync(string email);
+    Task<Outcome> ResetPasswordAsync(ResetPasswordDto resetPasswordDto);
+    Task<Outcome<LoginResponseDto>> RefreshTokenAsync(string refreshToken, CancellationToken ct);
+    Task<Outcome> RevokeSessionsAsync(int sessionId, CancellationToken ct);
+    Task<Outcome> RevokeRefreshTokenAsync(string refreshToken, CancellationToken ct);
+    Task<Outcome<IEnumerable<RefreshTokenSessionDto>>> GetActiveSessionsAsync(CancellationToken ct);
+    Task<Outcome<TwoFactorSetupDto>> GetTwoFactorSetupAsync();
+    Task<Outcome<TwoFactorEnabledDto>> EnableTwoFactorAsync(TwoFactorCodeDto codeDto);
+    Task<Outcome> DisableTwoFactorAsync();
+    Task<Outcome<LoginResponseDto>> VerifyTwoFactorLoginAsync(string pendingToken, string code, CancellationToken ct);
+    Task<Outcome<LoginResponseDto>> ExternalLoginAsync(ExternalLoginDto externalLoginDto, CancellationToken ct);
+    Task<Outcome> SoftDeleteAccountAsync(string? password, CancellationToken ct);
+    Task<Outcome> HardDeleteAccountAsync(string? password, CancellationToken ct);
+    Task<Outcome> AdminSoftDeleteUserAsync(string userId, CancellationToken ct);
+    Task<Outcome> AdminHardDeleteUserAsync(string userId, CancellationToken ct);
 }

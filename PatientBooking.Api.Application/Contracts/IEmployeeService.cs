@@ -8,9 +8,9 @@ namespace PatientBooking.Api.Application.Contracts;
 
 public interface IEmployeeService
 {
-    Task<Result<IReadOnlyList<GetEmployeeDto>>> GetEmployeesAsync(CancellationToken ct);
-    Task<Result<GetEmployeeDto>> GetEmployeeAsync(int id, CancellationToken ct);
-    Task<Result<GetEmployeeDto>> CreateEmployeeAsync(CreateEmployeeDto createDto, CancellationToken ct);
-    Task<Result> UpdateEmployeeAsync(int id, UpdateEmployeeDto updateDto, CancellationToken ct);
-    Task<Result> DeleteEmployeeAsync(int id, CancellationToken ct);
+    Task<Outcome<IReadOnlyList<GetEmployeeDto>>> GetEmployeesAsync(CancellationToken ct);
+    Task<Outcome<GetEmployeeDto>> GetEmployeeAsync(int id, CancellationToken ct);
+    Task<Outcome<GetEmployeeDto>> CreateEmployeeAsync(CreateEmployeeDto createDto, CancellationToken ct);
+    Task<Outcome> UpdateEmployeeAsync(int id, UpdateEmployeeDto updateDto, CancellationToken ct);
+    Task<Outcome> DeleteEmployeeAsync(int id, CancellationToken ct);
 }

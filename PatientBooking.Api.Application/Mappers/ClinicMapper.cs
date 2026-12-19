@@ -17,24 +17,4 @@ internal static partial class ClinicMapper
     [MapperIgnoreSource(nameof(Clinic.UpdatedAtUtc))]
     [MapperIgnoreSource(nameof(Clinic.DeletedAtUtc))]
     public static partial GetClinicDto ToGetClinicDto(Clinic clinic);
-
-    [MapperIgnoreTarget(nameof(Clinic.Id))]
-    [MapperIgnoreTarget(nameof(Clinic.Patients))]
-    [MapperIgnoreTarget(nameof(Clinic.Employees))]
-    [MapperIgnoreTarget(nameof(Clinic.EmployeeCount))]
-    [MapperIgnoreTarget(nameof(Clinic.OperatingHours))]
-    [MapperIgnoreTarget(nameof(Clinic.CreatedAtUtc))]
-    [MapperIgnoreTarget(nameof(Clinic.UpdatedAtUtc))]
-    [MapperIgnoreTarget(nameof(Clinic.DeletedAtUtc))]
-    public static partial Clinic ToClinic(CreateClinicDto dto);
-
-    [MapperIgnoreTarget(nameof(Clinic.Id))]
-    [MapperIgnoreTarget(nameof(Clinic.Patients))]
-    [MapperIgnoreTarget(nameof(Clinic.Employees))]
-    [MapperIgnoreTarget(nameof(Clinic.EmployeeCount))]
-    [MapperIgnoreTarget(nameof(Clinic.OperatingHours))]
-    [MapperIgnoreTarget(nameof(Clinic.CreatedAtUtc))]
-    [MapperIgnoreTarget(nameof(Clinic.UpdatedAtUtc))]
-    [MapperIgnoreTarget(nameof(Clinic.DeletedAtUtc))]
-    public static partial void UpdateClinic(UpdateClinicDto dto, Clinic clinic);
 }

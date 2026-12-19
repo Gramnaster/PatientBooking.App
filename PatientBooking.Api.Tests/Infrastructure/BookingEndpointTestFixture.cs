@@ -187,15 +187,10 @@ public sealed class BookingEndpointTestFixture : WebApplicationFactory<Program>,
     {
         await using PatientBookingDbContext db = CreateRawDbContext();
 
-        Clinic clinic = new() { Name = "Endpoint Test Clinic", Address = "1 Test Way" };
+        Clinic clinic = new("Endpoint Test Clinic", "1 Test Way");
         foreach (DayOfWeek day in Enum.GetValues<DayOfWeek>())
         {
-            clinic.OperatingHours.Add(new ClinicOperatingHours
-            {
-                DayOfWeek = day,
-                OpenTime = TimeOnly.MinValue,
-                CloseTime = TimeOnly.MaxValue,
-            });
+            clinic.OperatingHours.Add(new ClinicOperatingHours(day, TimeOnly.MinValue, TimeOnly.MaxValue));
         }
 
         db.Clinics.Add(clinic);

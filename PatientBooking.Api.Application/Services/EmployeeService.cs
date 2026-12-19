@@ -1,14 +1,13 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.Text;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using PatientBooking.Api.Application.Abstractions.Persistence;
 using PatientBooking.Api.Application.Contracts;
 using PatientBooking.Api.Application.DTOs.Employee;
+using PatientBooking.Api.Application.Errors;
 using PatientBooking.Api.Application.Mappers;
-using PatientBooking.Api.Common.Enums;
 using PatientBooking.Api.Common.Results;
 using PatientBooking.Api.Domain;
 
@@ -20,7 +19,7 @@ public sealed class EmployeeService(
     TimeProvider clock
 ) : IEmployeeService
 {
-    public async Task<Result<IReadOnlyList<GetEmployeeDto>>> GetEmployeesAsync(CancellationToken ct)
+    public async Task<Outcome<IReadOnlyList<GetEmployeeDto>>> GetEmployeesAsync(CancellationToken ct)
     {
         List<GetEmployeeDto> employees = await patientBookingDbContext
             .Employees
@@ -29,10 +28,10 @@ public sealed class EmployeeService(
             .ProjectToGetEmployeeDto()
             .ToListAsync(ct);
 
-        return Result<IReadOnlyList<GetEmployeeDto>>.Success(employees);
+        return new Success<IReadOnlyList<GetEmployeeDto>>(employees);
     }
 
-    public async Task<Result<GetEmployeeDto>> GetEmployeeAsync(int id, CancellationToken ct)
+    public async Task<Outcome<GetEmployeeDto>> GetEmployeeAsync(int id, CancellationToken ct)
     {
         GetEmployeeDto? employee = await patientBookingDbContext
             .Employees
@@ -43,15 +42,13 @@ public sealed class EmployeeService(
 
         if (employee is null)
         {
-            return Result<GetEmployeeDto>.NotFound(
-                string.Create(CultureInfo.InvariantCulture, $"Employee {id} not found.")
-            );
+            return EmployeeErrors.NotFound(id);
         }
 
-        return Result<GetEmployeeDto>.Success(employee);
+        return new Success<GetEmployeeDto>(employee);
     }
 
-    public async Task<Result<GetEmployeeDto>> CreateEmployeeAsync(CreateEmployeeDto createDto, CancellationToken ct)
+    public async Task<Outcome<GetEmployeeDto>> CreateEmployeeAsync(CreateEmployeeDto createDto, CancellationToken ct)
     {
         bool clinicExists = await patientBookingDbContext.Clinics.AnyAsync(
             c => c.Id == createDto.ClinicId && c.DeletedAtUtc == null,
@@ -60,7 +57,7 @@ public sealed class EmployeeService(
 
         if (!clinicExists)
         {
-            return Result<GetEmployeeDto>.NotFound("Clinic not found.");
+            return EmployeeErrors.ClinicNotFound;
         }
 
         ApplicationUser user = new()
@@ -80,12 +77,7 @@ public sealed class EmployeeService(
 
         if (!createResult.Succeeded)
         {
-            var registrationErrors = createResult
-                .Errors
-                .Select(e => new ResultError(nameof(ErrorCodes.BadRequest), e.Description))
-                .ToArray();
-
-            return Result<GetEmployeeDto>.BadRequest(registrationErrors);
+            return EmployeeErrors.IdentityRejected(createResult.Errors);
         }
 
         // EmployeeNumber needs employee.Id, which only exists once row has been saved
@@ -106,7 +98,7 @@ public sealed class EmployeeService(
         }
         catch (DbUpdateException)
         {
-            return Result<GetEmployeeDto>.Conflict("Could not create an employee profile. Please try again.");
+            return EmployeeErrors.ProfileConflict;
         }
 
         GetEmployeeDto getEmployeeDto = new()
@@ -119,10 +111,10 @@ public sealed class EmployeeService(
             ClinicId = employee.ClinicId.Value,
         };
 
-        return Result<GetEmployeeDto>.Success(getEmployeeDto);
+        return new Success<GetEmployeeDto>(getEmployeeDto);
     }
 
-    public async Task<Result> UpdateEmployeeAsync(int id, UpdateEmployeeDto updateDto, CancellationToken ct)
+    public async Task<Outcome> UpdateEmployeeAsync(int id, UpdateEmployeeDto updateDto, CancellationToken ct)
     {
         Employee? employee = await patientBookingDbContext.Employees.FirstOrDefaultAsync(
             e => e.Id == id && e.DeletedAtUtc == null,
@@ -131,7 +123,7 @@ public sealed class EmployeeService(
 
         if (employee is null)
         {
-            return Result.NotFound(string.Create(CultureInfo.InvariantCulture, $"Employee {id} not found."));
+            return EmployeeErrors.NotFound(id);
         }
 
         bool clinicExists = await patientBookingDbContext.Clinics.AnyAsync(
@@ -141,7 +133,7 @@ public sealed class EmployeeService(
 
         if (!clinicExists)
         {
-            return Result.NotFound("Clinic not found.");
+            return EmployeeErrors.ClinicNotFound;
         }
 
         employee.ClinicId = updateDto.ClinicId;
@@ -149,10 +141,10 @@ public sealed class EmployeeService(
 
         await patientBookingDbContext.SaveChangesAsync(ct);
 
-        return Result.Success();
+        return Success.Instance;
     }
 
-    public async Task<Result> DeleteEmployeeAsync(int id, CancellationToken ct)
+    public async Task<Outcome> DeleteEmployeeAsync(int id, CancellationToken ct)
     {
         Employee? employee = await patientBookingDbContext.Employees.FirstOrDefaultAsync(
             e => e.Id == id && e.DeletedAtUtc == null,
@@ -161,13 +153,13 @@ public sealed class EmployeeService(
 
         if (employee is null)
         {
-            return Result.NotFound(string.Create(CultureInfo.InvariantCulture, $"Employee {id} not found."));
+            return EmployeeErrors.NotFound(id);
         }
 
         await using var transaction = await patientBookingDbContext.Database.BeginTransactionAsync(ct);
         var user = await userManager.FindByIdAsync(employee.UserId);
         if (user is null)
-            return Result.NotFound("Employee account not found.");
+            return EmployeeErrors.AccountNotFound;
 
         var now = clock.GetUtcNow();
         user.UpdatedAtUtc = now;
@@ -177,22 +169,20 @@ public sealed class EmployeeService(
 
         var updateResult = await userManager.UpdateSecurityStampAsync(user);
         if (!updateResult.Succeeded)
-            return Result.Failure(
-                updateResult.Errors.Select(e => new ResultError(nameof(ErrorCodes.BadRequest), e.Description)).ToArray()
-            );
+            return EmployeeErrors.IdentityRejected(updateResult.Errors);
 
         var tokens = await patientBookingDbContext
             .RefreshTokens
             .Where(t => t.UserId == user.Id && t.RevokedAtUtc == null)
             .ToListAsync(ct);
         foreach (var token in tokens)
-            token.RevokedAtUtc = now;
+            token.Revoke(now);
 
         employee.UpdatedAtUtc = now;
         employee.DeletedAtUtc = now;
         await patientBookingDbContext.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
 
-        return Result.Success();
+        return Success.Instance;
     }
 }

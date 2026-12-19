@@ -59,7 +59,7 @@ public sealed class EmailDeliveryMigrationCompatibilityTests : IAsyncLifetime
         await using (PatientBookingDbContext seedDb = CreateDbContext())
         {
             ApplicationUser user = new() { UserName = $"migrationcompat-{Guid.NewGuid():N}" };
-            Clinic clinic = new() { Name = "Migration Compat Clinic", Address = "1 Test Way" };
+            Clinic clinic = new("Migration Compat Clinic", "1 Test Way");
             Patient patient = new() { User = user, UserId = user.Id };
             Booking booking = new()
             {
