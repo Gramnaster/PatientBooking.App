@@ -160,10 +160,10 @@ public sealed class BookingServices(
 
     private Task<Patient?> GetCurrentPatientAsync(CancellationToken ct)
     {
-        return patientBookingDbContext.Patients.FirstOrDefaultAsync(
-            p => p.UserId == CurrentUserId && p.DeletedAtUtc == null,
-            ct
-        );
+        return patientBookingDbContext
+            .Patients
+            .AsNoTracking()
+            .FirstOrDefaultAsync(p => p.UserId == CurrentUserId && p.DeletedAtUtc == null, ct);
     }
 
     private Task<GetBookingDto?> FindByIdempotencyKeyAsync(string idempotencykey, int id, CancellationToken ct)
