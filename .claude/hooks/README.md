@@ -38,4 +38,4 @@ is never force-pushed.
 | Script | Usage |
 |---|---|
 | `pre-build-validate.sh` | `bash .claude/hooks/pre-build-validate.sh .` checks for the `.slnx`, `Directory.Build.props`, `global.json`, `.editorconfig`, a test project, and one target framework |
-| `post-test-analyze.sh` | `dotnet test PatientBooking.App.slnx 2>&1 \| bash .claude/hooks/post-test-analyze.sh` summarizes results |
+| `post-test-analyze.sh` | `dotnet test PatientBooking.App.slnx 2>&1 \| bash .claude/hooks/post-test-analyze.sh` summarizes results. It does not parse MTP output yet (it reports "All 0 test(s) passed"), so read the MTP `Test run summary` directly |

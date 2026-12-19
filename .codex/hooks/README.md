@@ -35,4 +35,4 @@ bash .codex/hooks/pre-commit-format.sh && bash .codex/hooks/pre-commit-antipatte
 | Script | Usage |
 |---|---|
 | `pre-build-validate.sh` | `bash .codex/hooks/pre-build-validate.sh .` checks solution structure (`Directory.Build.props` at the root) |
-| `post-test-analyze.sh` | `dotnet test PatientBooking.App.slnx 2>&1 \| bash .codex/hooks/post-test-analyze.sh` summarizes results |
+| `post-test-analyze.sh` | `dotnet test PatientBooking.App.slnx 2>&1 \| bash .codex/hooks/post-test-analyze.sh` summarizes results. It does not parse MTP output yet (it reports "All 0 test(s) passed"), so read the MTP `Test run summary` directly |

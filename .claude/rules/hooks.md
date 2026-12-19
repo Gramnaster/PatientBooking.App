@@ -25,8 +25,8 @@ description: >
 
 ## Post-Test Analysis
 
-- **DO** pipe test output through `.claude/hooks/post-test-analyze.sh` when running test workflows (`dotnet test 2>&1 | bash .claude/hooks/post-test-analyze.sh`), and act on its summary.
-  Rationale: The structured summary surfaces failures and next steps that raw test output buries.
+- **DO** read the MTP `Test run summary` block (`total`, `failed`, `succeeded`) directly as the test evidence, and act on any failure it lists.
+  Rationale: `post-test-analyze.sh` does not parse MTP output yet (it reported "All 0 test(s) passed" on a green 24-test run), so piping through it hides the real result.
 
 ## Hook Infrastructure
 
@@ -42,5 +42,5 @@ description: >
 |---|---|
 | Post-edit format | Accept the changes |
 | Pre-commit failure | Fix the issue, commit again |
-| Post-test-analyze (manual pipe) | Read and act on insights |
+| Test run | Read the MTP `Test run summary` directly; skip `post-test-analyze.sh` until it parses MTP |
 | Post-scaffold-restore | Wait for completion before building |

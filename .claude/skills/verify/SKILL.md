@@ -68,9 +68,10 @@ calls.
 dotnet test PatientBooking.App.slnx --no-build
 ```
 
-Any failure is FAIL: stop and fix the code. Pipe the output through
-`bash .claude/hooks/post-test-analyze.sh` for a summary. Tests that use Testcontainers need
-Docker running; if Docker is down, report those tests as not run, never as passed.
+Any failure is FAIL: stop and fix the code. Read the MTP `Test run summary` block (`total`,
+`failed`, `succeeded`) directly; `post-test-analyze.sh` does not parse MTP output yet. Tests
+that use Testcontainers need Docker running; if Docker is down, report those tests as not run,
+never as passed.
 
 ## Phase 5: Security
 
