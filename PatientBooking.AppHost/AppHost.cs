@@ -5,7 +5,7 @@ var builder = DistributedApplication.CreateBuilder(args);
 const string ApiProjectPath = "../PatientBooking.Api/PatientBooking.Api.csproj";
 
 // Local orchestration only: Dokploy deploys the hand-written root docker-compose.yml (ADR 008).
-// A generated default persists in user-secrets and satisfies all 3 SQL password classes.
+// A generated default persists in user-secrets, so a data volume keeps matching its password across restarts.
 IResourceBuilder<ParameterResource> SecretParameter(string name) =>
     builder.AddParameter(
         name,
@@ -14,12 +14,14 @@ IResourceBuilder<ParameterResource> SecretParameter(string name) =>
         persist: true
     );
 
-var sqlPassword = SecretParameter("mssql-sa-password");
-var sqlserver = builder
-    .AddSqlServer("sqlserver", sqlPassword)
-    .WithImageTag("2022-latest")
-    .WithDataVolume("sqlserver-data");
-var database = sqlserver.AddDatabase("PatientBookingDb");
+var postgresUser = builder.AddParameter("postgres-user", "patientbooking");
+var postgresPassword = SecretParameter("postgres-password");
+var postgres = builder
+    .AddPostgres("postgres", postgresUser, postgresPassword)
+    // Before WithDataVolume, which picks the mount path (/var/lib/postgresql for 18+) from this tag.
+    .WithImageTag("18.7-alpine")
+    .WithDataVolume("postgres-data");
+var database = postgres.AddDatabase("PatientBookingDb");
 
 var rabbitUser = builder.AddParameter("rabbitmq-user", "patientbooking");
 var rabbitPassword = SecretParameter("rabbitmq-password");

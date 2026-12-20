@@ -2,9 +2,9 @@
 using System;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
-using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
+using Npgsql.EntityFrameworkCore.PostgreSQL.Metadata;
 using PatientBooking.Api.Infrastructure.Persistence;
 
 #nullable disable
@@ -12,42 +12,42 @@ using PatientBooking.Api.Infrastructure.Persistence;
 namespace PatientBooking.Api.Infrastructure.Persistence.Migrations;
 
 [DbContext(typeof(PatientBookingDbContext))]
-[Migration("20261218155505_AddRefreshTokenSessionExpiry")]
-partial class AddRefreshTokenSessionExpiry
+[Migration("20261219163543_InitialPostgres")]
+partial class InitialPostgres
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
     {
 #pragma warning disable 612, 618
         modelBuilder
+            .HasAnnotation("Npgsql:CollationDefinition:case_insensitive", "und-u-ks-level2,und-u-ks-level2,icu,False")
             .HasAnnotation("ProductVersion", "11.0.1")
-            .HasAnnotation("Relational:MaxIdentifierLength", 128);
+            .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
-        SqlServerModelBuilderExtensions.UseIdentityColumns(modelBuilder);
+        NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
         modelBuilder.Entity("Microsoft.AspNetCore.Identity.IdentityRole", b =>
             {
                 b.Property<string>("Id")
-                    .HasColumnType("nvarchar(450)");
+                    .HasColumnType("text");
 
                 b.Property<string>("ConcurrencyStamp")
                     .IsConcurrencyToken()
-                    .HasColumnType("nvarchar(max)");
+                    .HasColumnType("text");
 
                 b.Property<string>("Name")
                     .HasMaxLength(256)
-                    .HasColumnType("nvarchar(256)");
+                    .HasColumnType("character varying(256)");
 
                 b.Property<string>("NormalizedName")
                     .HasMaxLength(256)
-                    .HasColumnType("nvarchar(256)");
+                    .HasColumnType("character varying(256)");
 
                 b.HasKey("Id");
 
                 b.HasIndex("NormalizedName")
                     .IsUnique()
-                    .HasDatabaseName("RoleNameIndex")
-                    .HasFilter("[NormalizedName] IS NOT NULL");
+                    .HasDatabaseName("RoleNameIndex");
 
                 b.ToTable("AspNetRoles");
             });
@@ -56,19 +56,19 @@ partial class AddRefreshTokenSessionExpiry
             {
                 var id = b.Property<int>("Id")
                     .ValueGeneratedOnAdd()
-                    .HasColumnType("int");
+                    .HasColumnType("integer");
 
-                SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
+                NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(id);
 
                 b.Property<string>("ClaimType")
-                    .HasColumnType("nvarchar(max)");
+                    .HasColumnType("text");
 
                 b.Property<string>("ClaimValue")
-                    .HasColumnType("nvarchar(max)");
+                    .HasColumnType("text");
 
                 b.Property<string>("RoleId")
                     .IsRequired()
-                    .HasColumnType("nvarchar(450)");
+                    .HasColumnType("text");
 
                 b.HasKey("Id");
 
@@ -81,19 +81,19 @@ partial class AddRefreshTokenSessionExpiry
             {
                 var id = b.Property<int>("Id")
                     .ValueGeneratedOnAdd()
-                    .HasColumnType("int");
+                    .HasColumnType("integer");
 
-                SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
+                NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(id);
 
                 b.Property<string>("ClaimType")
-                    .HasColumnType("nvarchar(max)");
+                    .HasColumnType("text");
 
                 b.Property<string>("ClaimValue")
-                    .HasColumnType("nvarchar(max)");
+                    .HasColumnType("text");
 
                 b.Property<string>("UserId")
                     .IsRequired()
-                    .HasColumnType("nvarchar(450)");
+                    .HasColumnType("text");
 
                 b.HasKey("Id");
 
@@ -105,17 +105,17 @@ partial class AddRefreshTokenSessionExpiry
         modelBuilder.Entity("Microsoft.AspNetCore.Identity.IdentityUserLogin<string>", b =>
             {
                 b.Property<string>("LoginProvider")
-                    .HasColumnType("nvarchar(450)");
+                    .HasColumnType("text");
 
                 b.Property<string>("ProviderKey")
-                    .HasColumnType("nvarchar(450)");
+                    .HasColumnType("text");
 
                 b.Property<string>("ProviderDisplayName")
-                    .HasColumnType("nvarchar(max)");
+                    .HasColumnType("text");
 
                 b.Property<string>("UserId")
                     .IsRequired()
-                    .HasColumnType("nvarchar(450)");
+                    .HasColumnType("text");
 
                 b.HasKey("LoginProvider", "ProviderKey");
 
@@ -127,10 +127,10 @@ partial class AddRefreshTokenSessionExpiry
         modelBuilder.Entity("Microsoft.AspNetCore.Identity.IdentityUserRole<string>", b =>
             {
                 b.Property<string>("UserId")
-                    .HasColumnType("nvarchar(450)");
+                    .HasColumnType("text");
 
                 b.Property<string>("RoleId")
-                    .HasColumnType("nvarchar(450)");
+                    .HasColumnType("text");
 
                 b.HasKey("UserId", "RoleId");
 
@@ -142,16 +142,16 @@ partial class AddRefreshTokenSessionExpiry
         modelBuilder.Entity("Microsoft.AspNetCore.Identity.IdentityUserToken<string>", b =>
             {
                 b.Property<string>("UserId")
-                    .HasColumnType("nvarchar(450)");
+                    .HasColumnType("text");
 
                 b.Property<string>("LoginProvider")
-                    .HasColumnType("nvarchar(450)");
+                    .HasColumnType("text");
 
                 b.Property<string>("Name")
-                    .HasColumnType("nvarchar(450)");
+                    .HasColumnType("text");
 
                 b.Property<string>("Value")
-                    .HasColumnType("nvarchar(max)");
+                    .HasColumnType("text");
 
                 b.HasKey("UserId", "LoginProvider", "Name");
 
@@ -162,32 +162,32 @@ partial class AddRefreshTokenSessionExpiry
             {
                 var id = b.Property<int>("Id")
                     .ValueGeneratedOnAdd()
-                    .HasColumnType("int");
+                    .HasColumnType("integer");
 
-                SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
+                NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(id);
 
                 b.Property<string>("AdminNumber")
                     .HasMaxLength(10)
-                    .HasColumnType("nvarchar(10)");
+                    .HasColumnType("character varying(10)");
 
                 b.Property<DateTimeOffset?>("CreatedAtUtc")
-                    .HasColumnType("datetimeoffset");
+                    .HasColumnType("timestamp with time zone");
 
                 b.Property<DateTimeOffset?>("DeletedAtUtc")
-                    .HasColumnType("datetimeoffset");
+                    .HasColumnType("timestamp with time zone");
 
                 b.Property<DateTimeOffset?>("UpdatedAtUtc")
-                    .HasColumnType("datetimeoffset");
+                    .HasColumnType("timestamp with time zone");
 
                 b.Property<string>("UserId")
                     .IsRequired()
-                    .HasColumnType("nvarchar(450)");
+                    .HasColumnType("text");
 
                 b.HasKey("Id");
 
                 b.HasIndex("AdminNumber")
                     .IsUnique()
-                    .HasFilter("[AdminNumber] IS NOT NULL");
+                    .HasFilter("\"AdminNumber\" IS NOT NULL");
 
                 b.HasIndex("UserId");
 
@@ -197,81 +197,81 @@ partial class AddRefreshTokenSessionExpiry
         modelBuilder.Entity("PatientBooking.Api.Domain.ApplicationUser", b =>
             {
                 b.Property<string>("Id")
-                    .HasColumnType("nvarchar(450)");
+                    .HasColumnType("text");
 
                 b.Property<int>("AccessFailedCount")
-                    .HasColumnType("int");
+                    .HasColumnType("integer");
 
                 b.Property<string>("Address")
                     .IsRequired()
-                    .HasColumnType("nvarchar(max)");
+                    .HasColumnType("text");
 
                 b.Property<string>("ConcurrencyStamp")
                     .IsConcurrencyToken()
-                    .HasColumnType("nvarchar(max)");
+                    .HasColumnType("text");
 
                 b.Property<DateTimeOffset?>("CreatedAtUtc")
-                    .HasColumnType("datetimeoffset");
+                    .HasColumnType("timestamp with time zone");
 
                 b.Property<DateOnly>("DateOfBirth")
                     .HasColumnType("date");
 
                 b.Property<DateTimeOffset?>("DeletedAtUtc")
-                    .HasColumnType("datetimeoffset");
+                    .HasColumnType("timestamp with time zone");
 
                 b.Property<string>("Email")
                     .HasMaxLength(500)
-                    .HasColumnType("nvarchar(500)");
+                    .HasColumnType("character varying(500)");
 
                 b.Property<bool>("EmailConfirmed")
-                    .HasColumnType("bit");
+                    .HasColumnType("boolean");
 
                 b.Property<string>("FirstName")
                     .IsRequired()
                     .HasMaxLength(500)
-                    .HasColumnType("nvarchar(500)");
+                    .HasColumnType("character varying(500)");
 
                 b.Property<string>("LastName")
                     .IsRequired()
                     .HasMaxLength(500)
-                    .HasColumnType("nvarchar(500)");
+                    .HasColumnType("character varying(500)");
 
                 b.Property<bool>("LockoutEnabled")
-                    .HasColumnType("bit");
+                    .HasColumnType("boolean");
 
                 b.Property<DateTimeOffset?>("LockoutEnd")
-                    .HasColumnType("datetimeoffset");
+                    .HasColumnType("timestamp with time zone");
 
                 b.Property<string>("NormalizedEmail")
                     .HasMaxLength(256)
-                    .HasColumnType("nvarchar(256)");
+                    .HasColumnType("character varying(256)");
 
                 b.Property<string>("NormalizedUserName")
                     .HasMaxLength(256)
-                    .HasColumnType("nvarchar(256)");
+                    .HasColumnType("character varying(256)");
 
                 b.Property<string>("PasswordHash")
-                    .HasColumnType("nvarchar(max)");
+                    .HasColumnType("text");
 
                 b.Property<string>("PhoneNumber")
                     .HasMaxLength(500)
-                    .HasColumnType("nvarchar(500)");
+                    .HasColumnType("character varying(500)");
 
                 b.Property<bool>("PhoneNumberConfirmed")
-                    .HasColumnType("bit");
+                    .HasColumnType("boolean");
 
                 b.Property<string>("SecurityStamp")
-                    .HasColumnType("nvarchar(max)");
+                    .HasColumnType("text");
 
                 b.Property<bool>("TwoFactorEnabled")
-                    .HasColumnType("bit");
+                    .HasColumnType("boolean");
 
                 b.Property<DateTimeOffset?>("UpdatedAtUtc")
-                    .HasColumnType("datetimeoffset");
+                    .HasColumnType("timestamp with time zone");
 
                 b.Property<string>("UserName")
                     .HasMaxLength(500)
-                    .HasColumnType("nvarchar(500)");
+                    .HasColumnType("character varying(500)");
 
                 b.HasKey("Id");
 
@@ -280,8 +280,7 @@ partial class AddRefreshTokenSessionExpiry
 
                 b.HasIndex("NormalizedUserName")
                     .IsUnique()
-                    .HasDatabaseName("UserNameIndex")
-                    .HasFilter("[NormalizedUserName] IS NOT NULL");
+                    .HasDatabaseName("UserNameIndex");
 
                 b.ToTable("AspNetUsers");
             });
@@ -290,58 +289,58 @@ partial class AddRefreshTokenSessionExpiry
             {
                 var id = b.Property<int>("Id")
                     .ValueGeneratedOnAdd()
-                    .HasColumnType("int");
+                    .HasColumnType("integer");
 
-                SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
+                NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(id);
 
                 b.Property<DateOnly>("AppointmentDateUtc")
                     .HasColumnType("date");
 
                 b.Property<DateTimeOffset>("AppointmentStartUtc")
-                    .HasColumnType("datetimeoffset");
+                    .HasColumnType("timestamp with time zone");
 
                 b.Property<string>("BookingNumber")
                     .IsRequired()
-                    .HasColumnType("nvarchar(450)");
+                    .HasColumnType("text");
 
                 b.Property<int>("ClinicId")
-                    .HasColumnType("int");
+                    .HasColumnType("integer");
 
                 b.Property<DateTimeOffset?>("CreatedAtUtc")
-                    .HasColumnType("datetimeoffset");
+                    .HasColumnType("timestamp with time zone");
 
                 b.Property<DateTimeOffset?>("DeletedAtUtc")
-                    .HasColumnType("datetimeoffset");
+                    .HasColumnType("timestamp with time zone");
 
                 b.Property<bool>("FirstTimeBooking")
-                    .HasColumnType("bit");
+                    .HasColumnType("boolean");
 
                 b.Property<string>("IdempotencyKey")
                     .IsRequired()
-                    .HasColumnType("nvarchar(450)");
+                    .HasColumnType("text");
 
                 b.Property<int>("PatientId")
-                    .HasColumnType("int");
+                    .HasColumnType("integer");
 
                 b.Property<DateTimeOffset?>("UpdatedAtUtc")
-                    .HasColumnType("datetimeoffset");
+                    .HasColumnType("timestamp with time zone");
 
                 b.HasKey("Id");
 
                 b.HasIndex("ClinicId", "AppointmentStartUtc")
                     .IsUnique()
-                    .HasFilter("[DeletedAtUtc] IS NULL");
+                    .HasFilter("\"DeletedAtUtc\" IS NULL");
 
                 b.HasIndex("PatientId", "ClinicId")
                     .IsUnique()
-                    .HasFilter("[FirstTimeBooking] = 1 AND [DeletedAtUtc] IS NULL");
+                    .HasFilter("\"FirstTimeBooking\" AND \"DeletedAtUtc\" IS NULL");
 
                 b.HasIndex("PatientId", "IdempotencyKey")
                     .IsUnique();
 
                 b.HasIndex("ClinicId", "AppointmentDateUtc", "BookingNumber")
                     .IsUnique()
-                    .HasFilter("[DeletedAtUtc] IS NULL");
+                    .HasFilter("\"DeletedAtUtc\" IS NULL");
 
                 b.ToTable("Bookings");
             });
@@ -350,27 +349,27 @@ partial class AddRefreshTokenSessionExpiry
             {
                 var id = b.Property<int>("Id")
                     .ValueGeneratedOnAdd()
-                    .HasColumnType("int");
+                    .HasColumnType("integer");
 
-                SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
+                NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(id);
 
                 b.Property<int>("BookingId")
-                    .HasColumnType("int");
+                    .HasColumnType("integer");
 
                 b.Property<DateTimeOffset?>("CreatedAtUtc")
-                    .HasColumnType("datetimeoffset");
+                    .HasColumnType("timestamp with time zone");
 
                 b.Property<DateTimeOffset?>("DeletedAtUtc")
-                    .HasColumnType("datetimeoffset");
+                    .HasColumnType("timestamp with time zone");
 
                 b.Property<int>("LineItemType")
-                    .HasColumnType("int");
+                    .HasColumnType("integer");
 
                 b.Property<decimal>("Price")
                     .HasColumnType("decimal(18,2)");
 
                 b.Property<DateTimeOffset?>("UpdatedAtUtc")
-                    .HasColumnType("datetimeoffset");
+                    .HasColumnType("timestamp with time zone");
 
                 b.HasKey("Id");
 
@@ -383,33 +382,33 @@ partial class AddRefreshTokenSessionExpiry
             {
                 var id = b.Property<int>("Id")
                     .ValueGeneratedOnAdd()
-                    .HasColumnType("int");
+                    .HasColumnType("integer");
 
-                SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
+                NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(id);
 
                 b.Property<string>("Address")
                     .IsRequired()
-                    .HasColumnType("nvarchar(max)");
+                    .HasColumnType("text");
 
                 b.Property<DateTimeOffset?>("CreatedAtUtc")
-                    .HasColumnType("datetimeoffset");
+                    .HasColumnType("timestamp with time zone");
 
                 b.Property<DateTimeOffset?>("DeletedAtUtc")
-                    .HasColumnType("datetimeoffset");
+                    .HasColumnType("timestamp with time zone");
 
                 b.Property<string>("Name")
                     .IsRequired()
-                    .HasColumnType("nvarchar(450)")
-                    .UseCollation("SQL_Latin1_General_CP1_CI_AS");
+                    .HasColumnType("text")
+                    .UseCollation("case_insensitive");
 
                 b.Property<DateTimeOffset?>("UpdatedAtUtc")
-                    .HasColumnType("datetimeoffset");
+                    .HasColumnType("timestamp with time zone");
 
                 b.HasKey("Id");
 
                 b.HasIndex("Name")
                     .IsUnique()
-                    .HasFilter("[DeletedAtUtc] IS NULL");
+                    .HasFilter("\"DeletedAtUtc\" IS NULL");
 
                 b.ToTable("Clinics");
             });
@@ -418,23 +417,23 @@ partial class AddRefreshTokenSessionExpiry
             {
                 var id = b.Property<int>("Id")
                     .ValueGeneratedOnAdd()
-                    .HasColumnType("int");
+                    .HasColumnType("integer");
 
-                SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
+                NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(id);
 
                 b.Property<int>("ClinicId")
-                    .HasColumnType("int");
+                    .HasColumnType("integer");
 
                 b.Property<TimeOnly?>("CloseTime")
-                    .HasColumnType("time");
+                    .HasColumnType("time without time zone");
 
                 b.Property<string>("DayOfWeek")
                     .IsRequired()
                     .HasMaxLength(9)
-                    .HasColumnType("nvarchar(9)");
+                    .HasColumnType("character varying(9)");
 
                 b.Property<TimeOnly?>("OpenTime")
-                    .HasColumnType("time");
+                    .HasColumnType("time without time zone");
 
                 b.HasKey("Id");
 
@@ -448,33 +447,33 @@ partial class AddRefreshTokenSessionExpiry
             {
                 b.Property<Guid>("Id")
                     .ValueGeneratedOnAdd()
-                    .HasColumnType("uniqueidentifier");
+                    .HasColumnType("uuid");
 
                 b.Property<DateTimeOffset>("CreatedAtUtc")
-                    .HasColumnType("datetimeoffset");
+                    .HasColumnType("timestamp with time zone");
 
                 b.Property<int>("DispatchAttempts")
-                    .HasColumnType("int");
+                    .HasColumnType("integer");
 
                 b.Property<DateTimeOffset?>("DispatchedAtUtc")
-                    .HasColumnType("datetimeoffset");
+                    .HasColumnType("timestamp with time zone");
 
                 b.Property<DateTimeOffset?>("ExpiredAtUtc")
-                    .HasColumnType("datetimeoffset");
+                    .HasColumnType("timestamp with time zone");
 
                 b.Property<string>("Kind")
-                    .HasColumnType("nvarchar(max)");
+                    .HasColumnType("text");
 
                 b.Property<string>("LastError")
-                    .HasColumnType("nvarchar(max)");
+                    .HasColumnType("text");
 
                 b.Property<string>("Payload")
                     .IsRequired()
-                    .HasColumnType("nvarchar(max)");
+                    .HasColumnType("text");
 
                 b.Property<string>("Recipient")
                     .IsRequired()
-                    .HasColumnType("nvarchar(450)");
+                    .HasColumnType("text");
 
                 b.HasKey("Id");
 
@@ -489,29 +488,29 @@ partial class AddRefreshTokenSessionExpiry
             {
                 var id = b.Property<int>("Id")
                     .ValueGeneratedOnAdd()
-                    .HasColumnType("int");
+                    .HasColumnType("integer");
 
-                SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
+                NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(id);
 
                 b.Property<int?>("ClinicId")
-                    .HasColumnType("int");
+                    .HasColumnType("integer");
 
                 b.Property<DateTimeOffset?>("CreatedAtUtc")
-                    .HasColumnType("datetimeoffset");
+                    .HasColumnType("timestamp with time zone");
 
                 b.Property<DateTimeOffset?>("DeletedAtUtc")
-                    .HasColumnType("datetimeoffset");
+                    .HasColumnType("timestamp with time zone");
 
                 b.Property<string>("EmployeeNumber")
                     .HasMaxLength(24)
-                    .HasColumnType("nvarchar(24)");
+                    .HasColumnType("character varying(24)");
 
                 b.Property<DateTimeOffset?>("UpdatedAtUtc")
-                    .HasColumnType("datetimeoffset");
+                    .HasColumnType("timestamp with time zone");
 
                 b.Property<string>("UserId")
                     .IsRequired()
-                    .HasColumnType("nvarchar(450)");
+                    .HasColumnType("text");
 
                 b.HasKey("Id");
 
@@ -519,7 +518,7 @@ partial class AddRefreshTokenSessionExpiry
 
                 b.HasIndex("EmployeeNumber")
                     .IsUnique()
-                    .HasFilter("[EmployeeNumber] IS NOT NULL");
+                    .HasFilter("\"EmployeeNumber\" IS NOT NULL");
 
                 b.HasIndex("UserId");
 
@@ -530,34 +529,34 @@ partial class AddRefreshTokenSessionExpiry
             {
                 var id = b.Property<int>("Id")
                     .ValueGeneratedOnAdd()
-                    .HasColumnType("int");
+                    .HasColumnType("integer");
 
-                SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
+                NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(id);
 
                 b.Property<DateTimeOffset?>("CreatedAtUtc")
-                    .HasColumnType("datetimeoffset");
+                    .HasColumnType("timestamp with time zone");
 
                 b.Property<DateTimeOffset?>("DeletedAtUtc")
-                    .HasColumnType("datetimeoffset");
+                    .HasColumnType("timestamp with time zone");
 
                 b.Property<string>("MedicalRecordNumber")
-                    .HasColumnType("nvarchar(450)");
+                    .HasColumnType("text");
 
                 b.Property<int?>("RegisteredAtClinicId")
-                    .HasColumnType("int");
+                    .HasColumnType("integer");
 
                 b.Property<DateTimeOffset?>("UpdatedAtUtc")
-                    .HasColumnType("datetimeoffset");
+                    .HasColumnType("timestamp with time zone");
 
                 b.Property<string>("UserId")
                     .IsRequired()
-                    .HasColumnType("nvarchar(450)");
+                    .HasColumnType("text");
 
                 b.HasKey("Id");
 
                 b.HasIndex("MedicalRecordNumber")
                     .IsUnique()
-                    .HasFilter("[MedicalRecordNumber] IS NOT NULL");
+                    .HasFilter("\"MedicalRecordNumber\" IS NOT NULL");
 
                 b.HasIndex("RegisteredAtClinicId");
 
@@ -571,41 +570,41 @@ partial class AddRefreshTokenSessionExpiry
             {
                 var id = b.Property<int>("Id")
                     .ValueGeneratedOnAdd()
-                    .HasColumnType("int");
+                    .HasColumnType("integer");
 
-                SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
+                NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(id);
 
                 b.Property<DateTimeOffset>("CreatedAtUtc")
-                    .HasColumnType("datetimeoffset");
+                    .HasColumnType("timestamp with time zone");
 
                 b.Property<DateTimeOffset>("ExpiresAtUtc")
-                    .HasColumnType("datetimeoffset");
+                    .HasColumnType("timestamp with time zone");
 
                 b.Property<string>("ReplacedByTokenHash")
                     .HasMaxLength(256)
-                    .HasColumnType("nvarchar(256)");
+                    .HasColumnType("character varying(256)");
 
                 b.Property<DateTimeOffset?>("RevokedAtUtc")
-                    .HasColumnType("datetimeoffset");
-
-                b.Property<byte[]>("RowVersion")
-                    .IsConcurrencyToken()
-                    .IsRequired()
-                    .ValueGeneratedOnAddOrUpdate()
-                    .HasColumnType("rowversion");
+                    .HasColumnType("timestamp with time zone");
 
                 b.Property<DateTimeOffset?>("SessionExpiresAtUtc")
-                    .HasColumnType("datetimeoffset");
+                    .HasColumnType("timestamp with time zone");
 
                 b.Property<string>("TokenHash")
                     .IsRequired()
                     .HasMaxLength(256)
-                    .HasColumnType("nvarchar(256)");
+                    .HasColumnType("character varying(256)");
 
                 b.Property<string>("UserId")
                     .IsRequired()
                     .HasMaxLength(450)
-                    .HasColumnType("nvarchar(450)");
+                    .HasColumnType("character varying(450)");
+
+                b.Property<uint>("xmin")
+                    .IsConcurrencyToken()
+                    .ValueGeneratedOnAddOrUpdate()
+                    .HasColumnType("xid")
+                    .HasColumnName("xmin");
 
                 b.HasKey("Id");
 
@@ -621,10 +620,10 @@ partial class AddRefreshTokenSessionExpiry
             {
                 b.Property<Guid>("Id")
                     .ValueGeneratedOnAdd()
-                    .HasColumnType("uniqueidentifier");
+                    .HasColumnType("uuid");
 
                 b.Property<DateTimeOffset>("SentAtUtc")
-                    .HasColumnType("datetimeoffset");
+                    .HasColumnType("timestamp with time zone");
 
                 b.HasKey("Id");
 

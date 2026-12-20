@@ -45,7 +45,9 @@ public sealed class RefreshTokenSessionCapEndpointTests(BookingEndpointTestFixtu
     public async Task RefreshTokenAsync_InsideSession_ReplacementInheritsAndNeverOutlivesSessionExpiry()
     {
         CancellationToken ct = TestContext.Current.CancellationToken;
-        DateTimeOffset now = DateTimeOffset.UtcNow;
+        // timestamptz keeps microseconds, so a 7-digit tick value would never round-trip equal.
+        DateTimeOffset utcNow = DateTimeOffset.UtcNow;
+        DateTimeOffset now = utcNow.AddTicks(-(utcNow.Ticks % 10));
         DateTimeOffset sessionExpiresAtUtc = now.AddHours(1);
         string rawToken = await SeedRefreshTokenAsync(now.AddDays(1), sessionExpiresAtUtc, ct);
         using HttpClient client = fixture.CreateClient();

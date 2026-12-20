@@ -13,6 +13,6 @@ public sealed class EmployeeConfiguration : IEntityTypeConfiguration<Employee>
     {
         builder.Property(e => e.EmployeeNumber).HasMaxLength(24);
 
-        builder.HasIndex(e => e.EmployeeNumber).IsUnique().HasFilter("[EmployeeNumber] IS NOT NULL");
+        builder.HasIndex(e => e.EmployeeNumber).IsUnique().HasFilter("\"EmployeeNumber\" IS NOT NULL");
     }
 }

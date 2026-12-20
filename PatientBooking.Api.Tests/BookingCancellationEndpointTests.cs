@@ -17,7 +17,7 @@ namespace PatientBooking.Api.Tests;
 // Endpoint-level regression tests for the 2026-09-10 booking-cancellation review: GetBookingDto
 // omitted the booking's own Id (only bookingNumber, which resets per clinic per day, and
 // patientId, which identifies the patient rather than the booking), so a patient had no value they
-// could legally pass to DELETE /api/Booking/{id}. Real HTTP pipeline, real SQL Server, real JWT
+// could legally pass to DELETE /api/Booking/{id}. Real HTTP pipeline, real PostgreSQL, real JWT
 // auth, and real Data Protection throughout - nothing under test is mocked.
 [Collection(BookingEndpointCollection.Name)]
 public sealed class BookingCancellationEndpointTests(BookingEndpointTestFixture fixture)
@@ -139,7 +139,7 @@ public sealed class BookingCancellationEndpointTests(BookingEndpointTestFixture 
 
         await using PatientBookingDbContext rawDb = fixture.CreateRawDbContext();
         string storedFirstName = await rawDb.Database
-            .SqlQuery<string>($"SELECT FirstName AS Value FROM AspNetUsers WHERE Id = {userId}")
+            .SqlQuery<string>($"""SELECT "FirstName" AS "Value" FROM "AspNetUsers" WHERE "Id" = {userId}""")
             .SingleAsync(ct);
         Assert.NotEqual("Jane", storedFirstName);
 

@@ -9,7 +9,9 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
+using Npgsql;
 using PatientBooking.Api.Application.Abstractions.Identity;
 using PatientBooking.Api.Application.Features.Auth.Common;
 using PatientBooking.Api.Application.Features.Auth.Login;
@@ -18,13 +20,13 @@ using PatientBooking.Api.Application.Features.Employees.Common;
 using PatientBooking.Api.Application.Features.Employees.CreateEmployee;
 using PatientBooking.Api.Domain;
 using PatientBooking.Api.Infrastructure.Persistence;
-using Testcontainers.MsSql;
+using Testcontainers.PostgreSql;
 using Xunit;
 
 namespace PatientBooking.Api.Tests.Infrastructure;
 
 // Full HTTP pipeline (real routing, JWT auth, [Authorize(Roles = "Patient")], and the real Data
-// Protection stack Program.cs wires up) against one shared SQL Server container - not
+// Protection stack Program.cs wires up) against one shared PostgreSQL container - not
 // MessagingTestFixture's manual ServiceCollection host, and not its passthrough protectors, because
 // the booking cancellation flow's response contract and encrypted-name projection need verifying
 // the way a real client sees them: through routing, role authorization, and genuine ciphertext at
@@ -38,18 +40,29 @@ public sealed class BookingEndpointTestFixture : WebApplicationFactory<Program>,
     public const string AllowedCorsOrigin = "https://allowed.test";
     public const string PublicBaseUrl = "https://public.test";
 
-    private const string PatientPassword = "P@ssw0rd1234!";
+    public const string PatientPassword = "P@ssw0rd1234!";
 
-    private readonly MsSqlContainer sqlContainer = new MsSqlBuilder("mcr.microsoft.com/mssql/server:2022-latest").Build();
+    // TimeOnly.MaxValue ends in 0.9999999 s but PostgreSQL time keeps microseconds, so the seed stops at the last whole microsecond.
+    public static readonly TimeOnly EndOfDay = new(TimeOnly.MaxValue.Ticks - (TimeOnly.MaxValue.Ticks % 10));
+
+    private readonly PostgreSqlContainer databaseContainer = new PostgreSqlBuilder("postgres:18.7-alpine").Build();
     private readonly string jwtKey = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
     private readonly string lookupKey = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
     private readonly string dataProtectionKeyPath = Path.Combine(Path.GetTempPath(), $"pb-dp-{Guid.NewGuid():N}");
 
+    // Owned here, not by the host's container: the same instance backs the host (replaces the
+    // production data source below) and every raw context, and is disposed after the host.
+    private NpgsqlDataSource dataSource = null!;
+
     public int ClinicId { get; private set; }
+
+    // For direct SQL (EXPLAIN, session settings) that EF cannot express.
+    public NpgsqlDataSource DataSource => dataSource;
 
     public async ValueTask InitializeAsync()
     {
-        await sqlContainer.StartAsync();
+        await databaseContainer.StartAsync();
+        dataSource = NpgsqlDataSource.Create(databaseContainer.GetConnectionString());
         await MigrateDatabaseAsync();
         await SeedClinicAsync();
 
@@ -70,7 +83,12 @@ public sealed class BookingEndpointTestFixture : WebApplicationFactory<Program>,
             Directory.Delete(dataProtectionKeyPath, recursive: true);
         }
 
-        await sqlContainer.DisposeAsync();
+        if (dataSource is not null)
+        {
+            await dataSource.DisposeAsync();
+        }
+
+        await databaseContainer.DisposeAsync();
     }
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
@@ -78,7 +96,7 @@ public sealed class BookingEndpointTestFixture : WebApplicationFactory<Program>,
         builder.UseEnvironment(Environments.Development);
 
         // Host settings, so CI needs no user secrets: Program.cs reads these eagerly, before ConfigureAppConfiguration applies.
-        builder.UseSetting("ConnectionStrings:PatientBookingDbConnectionString", sqlContainer.GetConnectionString());
+        builder.UseSetting("ConnectionStrings:PatientBookingDbConnectionString", databaseContainer.GetConnectionString());
         builder.UseSetting("JwtSettings:Key", jwtKey);
         builder.UseSetting("LookupProtection:Key", lookupKey);
         builder.UseSetting("Cors:AllowedOrigins:0", AllowedCorsOrigin);
@@ -95,6 +113,9 @@ public sealed class BookingEndpointTestFixture : WebApplicationFactory<Program>,
             });
         });
 
+        // Replaces the production NpgsqlDataSource (built from configuration, which user secrets could
+        // redirect) with the fixture's container-bound one. An instance registration is not disposed by
+        // the container, so DisposeAsync above owns its lifetime.
         // EF Core's compiled-model cache is keyed by DbContext type by default, not by which
         // IPersonalDataProtector/ILookupProtector instance built it - running in the same process as
         // MessagingTestFixture's passthrough-protector host risks reusing a model whose value
@@ -102,16 +123,11 @@ public sealed class BookingEndpointTestFixture : WebApplicationFactory<Program>,
         // a fresh model here, matching the same workaround BookingProjectionTests.cs already uses.
         builder.ConfigureServices(services =>
         {
-            ServiceDescriptor? descriptor = services.SingleOrDefault(
-                d => d.ServiceType == typeof(DbContextOptions<PatientBookingDbContext>)
-            );
-            if (descriptor is not null)
-            {
-                services.Remove(descriptor);
-            }
-
+            services.RemoveAll<NpgsqlDataSource>();
+            services.AddSingleton(dataSource);
+            services.RemoveAll<DbContextOptions<PatientBookingDbContext>>();
             services.AddDbContext<PatientBookingDbContext>(
-                options => options.UseSqlServer(sqlContainer.GetConnectionString()).EnableServiceProviderCaching(false)
+                options => options.UseNpgsql(dataSource).EnableServiceProviderCaching(false)
             );
         });
 
@@ -260,7 +276,7 @@ public sealed class BookingEndpointTestFixture : WebApplicationFactory<Program>,
     public PatientBookingDbContext CreateRawDbContext()
     {
         DbContextOptions<PatientBookingDbContext> options = new DbContextOptionsBuilder<PatientBookingDbContext>()
-            .UseSqlServer(sqlContainer.GetConnectionString())
+            .UseNpgsql(dataSource)
             .Options;
         return new PatientBookingDbContext(options, new PassthroughPersonalDataProtector(), new PassthroughLookupProtector());
     }
@@ -281,7 +297,7 @@ public sealed class BookingEndpointTestFixture : WebApplicationFactory<Program>,
         Clinic clinic = new("Endpoint Test Clinic", "1 Test Way");
         foreach (DayOfWeek day in Enum.GetValues<DayOfWeek>())
         {
-            clinic.OperatingHours.Add(new ClinicOperatingHours(day, TimeOnly.MinValue, TimeOnly.MaxValue));
+            clinic.OperatingHours.Add(new ClinicOperatingHours(day, TimeOnly.MinValue, EndOfDay));
         }
 
         db.Clinics.Add(clinic);

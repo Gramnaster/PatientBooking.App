@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Hosting;
+using Npgsql;
 using OpenTelemetry;
 using OpenTelemetry.Metrics;
 using OpenTelemetry.Resources;
@@ -28,7 +29,7 @@ public static class ServiceDefaultsExtensions
 
     public static WebApplication MapDefaultEndpoints(this WebApplication app)
     {
-        // Liveness runs no checks, so it never touches SQL Server.
+        // Liveness runs no checks, so it never touches the database.
         app
             .MapHealthChecks(
                 "/health/live",
@@ -67,7 +68,7 @@ public static class ServiceDefaultsExtensions
                     // RabbitMQ.Client 7.x emits native publish and consume spans.
                     .AddSource("RabbitMQ.Client.Publisher", "RabbitMQ.Client.Subscriber")
                     .AddHttpClientInstrumentation()
-                    .AddSqlClientInstrumentation()
+                    .AddNpgsql()
             )
             .WithMetrics(
                 metrics => metrics
@@ -84,6 +85,7 @@ public static class ServiceDefaultsExtensions
                     )
                     .AddHttpClientInstrumentation()
                     .AddRuntimeInstrumentation()
+                    .AddNpgsqlInstrumentation()
             )
             .UseOtlpExporter();
     }

@@ -22,6 +22,6 @@ public class PatientConfiguration : IEntityTypeConfiguration<Patient>
         builder.HasIndex(patient => patient.UserId).IsUnique();
 
         // Unregistered patient has no MRN. Assigned MRNs must be unique.
-        builder.HasIndex(x => x.MedicalRecordNumber).IsUnique().HasFilter("[MedicalRecordNumber] IS NOT NULL");
+        builder.HasIndex(x => x.MedicalRecordNumber).IsUnique().HasFilter("\"MedicalRecordNumber\" IS NOT NULL");
     }
 }

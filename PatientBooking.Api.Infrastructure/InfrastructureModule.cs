@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Npgsql;
 using PatientBooking.Api.Application.Abstractions.Email;
 using PatientBooking.Api.Application.Abstractions.Identity;
 using PatientBooking.Api.Application.Abstractions.Messaging;
@@ -21,6 +22,10 @@ namespace PatientBooking.Api.Infrastructure;
 public static class InfrastructureModule
 {
     private const string ConnectionStringName = "PatientBookingDbConnectionString";
+    private const int CommandTimeoutSeconds = 30;
+    private const int DefaultMaxAutoPrepare = 128;
+    private const int DefaultAutoPrepareMinUsages = 2;
+    private const int DefaultMaxPoolSize = 64;
 
     // Encrypted PII and Identity tokens are bound to this name; renaming it orphans the key ring.
     private const string DataProtectionApplicationName = "PatientBooking.Api";
@@ -35,13 +40,17 @@ public static class InfrastructureModule
         ArgumentNullException.ThrowIfNull(configuration);
         ArgumentNullException.ThrowIfNull(environment);
 
-        var connectionString = configuration.GetConnectionString(ConnectionStringName);
-        if (string.IsNullOrWhiteSpace(connectionString))
-        {
-            throw new InvalidOperationException($"ConnectionStrings:{ConnectionStringName} is not configured");
-        }
+        // Fail fast at registration; the data source re-reads the value so host setting overrides still apply.
+        _ = GetConnectionString(configuration);
 
-        services.AddDbContext<PatientBookingDbContext>(options => options.UseSqlServer(connectionString));
+        // The container owns the data source and disposes it on shutdown.
+        services.AddSingleton(sp => CreateDataSource(sp.GetRequiredService<IConfiguration>()));
+        services.AddDbContext<PatientBookingDbContext>(
+            (sp, options) => options.UseNpgsql(
+                sp.GetRequiredService<NpgsqlDataSource>(),
+                npgsql => npgsql.CommandTimeout(CommandTimeoutSeconds)
+            )
+        );
         services.AddScoped<IPatientBookingDbContext>(sp => sp.GetRequiredService<PatientBookingDbContext>());
 
         AddSettings(services);
@@ -50,6 +59,50 @@ public static class InfrastructureModule
         AddIdentityAdapters(services);
 
         return services;
+    }
+
+    private static string GetConnectionString(IConfiguration configuration)
+    {
+        var connectionString = configuration.GetConnectionString(ConnectionStringName);
+        if (string.IsNullOrWhiteSpace(connectionString))
+        {
+            throw new InvalidOperationException($"ConnectionStrings:{ConnectionStringName} is not configured");
+        }
+
+        return connectionString;
+    }
+
+    // Pool and prepare defaults apply only when the connection string leaves them unset, so explicit values win.
+    // NoResetOnClose is safe: no code sets session state (SET, temp tables, advisory locks) on a pooled connection.
+    private static NpgsqlDataSource CreateDataSource(IConfiguration configuration)
+    {
+        NpgsqlDataSourceBuilder dataSourceBuilder = new(GetConnectionString(configuration));
+        NpgsqlConnectionStringBuilder options = dataSourceBuilder.ConnectionStringBuilder;
+
+        // Keys holds Npgsql's canonical keyword names, whichever alias the connection string used.
+        HashSet<string> explicitKeys = new(options.Keys.OfType<string>(), StringComparer.OrdinalIgnoreCase);
+        if (!explicitKeys.Contains("No Reset On Close"))
+        {
+            options.NoResetOnClose = true;
+        }
+
+        if (!explicitKeys.Contains("Max Auto Prepare"))
+        {
+            options.MaxAutoPrepare = DefaultMaxAutoPrepare;
+        }
+
+        if (!explicitKeys.Contains("Auto Prepare Min Usages"))
+        {
+            options.AutoPrepareMinUsages = DefaultAutoPrepareMinUsages;
+        }
+
+        if (!explicitKeys.Contains("Maximum Pool Size"))
+        {
+            // Never default below an explicit minimum, which Npgsql rejects.
+            options.MaxPoolSize = Math.Max(DefaultMaxPoolSize, options.MinPoolSize);
+        }
+
+        return dataSourceBuilder.Build();
     }
 
     private static void AddSettings(IServiceCollection services)

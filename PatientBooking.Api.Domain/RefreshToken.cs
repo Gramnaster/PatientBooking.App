@@ -32,10 +32,6 @@ public class RefreshToken
     [MaxLength(256)]
     public string? ReplacedByTokenHash { get; private set; }
 
-    [Timestamp]
-    [System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1819", Justification = "EF Core rowversion concurrency tokens must be byte[].")]
-    public byte[] RowVersion { get; set; } = [];
-
     // Sliding expiry per token, never past the session's absolute end.
     public static RefreshToken Issue(
         string userId,

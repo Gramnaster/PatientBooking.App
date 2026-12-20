@@ -19,7 +19,7 @@ namespace PatientBooking.Api.Tests;
 // SMTP, and composes the confirmation email itself using the patient's real (Data-Protection
 // decrypted) name (EmailDeliveryConsumerTests covers the shared transport/dedup/retry pipeline
 // generically - this file only proves booking's own composition and transaction boundary). Real
-// HTTP pipeline, real SQL Server, real Data Protection throughout - nothing here is mocked.
+// HTTP pipeline, real PostgreSQL, real Data Protection throughout - nothing here is mocked.
 [Collection(BookingEndpointCollection.Name)]
 public sealed class BookingConfirmationEmailEndpointTests(BookingEndpointTestFixture fixture)
 {

@@ -15,6 +15,6 @@ public sealed class AdminConfiguration : IEntityTypeConfiguration<Admin>
         builder.Property(a => a.AdminNumber).HasMaxLength(10);
 
         // Unassigned Admin has no AdminNumber between the two SaveChangesAsync call
-        builder.HasIndex(a => a.AdminNumber).IsUnique().HasFilter("[AdminNumber] IS NOT NULL");
+        builder.HasIndex(a => a.AdminNumber).IsUnique().HasFilter("\"AdminNumber\" IS NOT NULL");
     }
 }

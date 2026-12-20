@@ -1,6 +1,6 @@
 using System.Text.Json;
-using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 using PatientBooking.Api.Application.Abstractions.Email;
 using PatientBooking.Api.Application.Messaging;
 using PatientBooking.Api.Domain;
@@ -158,7 +158,10 @@ public sealed class EmailDeliveryConsumer(
                 db.Add(new SentEmailNotification { Id = evt.NotificationId, SentAtUtc = clock.GetUtcNow() });
                 await db.SaveChangesAsync(ct);
             }
-            catch (DbUpdateException ex) when (ex.InnerException is SqlException { Number: 2627 or 2601 })
+            catch (DbUpdateException ex) when (ex.InnerException is PostgresException
+            {
+                SqlState: PostgresErrorCodes.UniqueViolation
+            })
             {
                 // Concurrent redelivery beat us to the dedup row - the email already went out either
                 // way, so ack rather than retry a send that already happened.

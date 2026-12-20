@@ -18,9 +18,8 @@ public sealed class BookingProjectionTests(MessagingTestFixture fixture)
     public async Task HandleAsync_EncryptedPatientNames_ReturnsDecryptedFullName()
     {
         // Arrange: use real protection and a separate EF model cache from the passthrough fixture.
-        await using var fixtureDb = fixture.CreateRawDbContext();
         var options = new DbContextOptionsBuilder<PatientBookingDbContext>()
-            .UseSqlServer(fixtureDb.Database.GetConnectionString())
+            .UseNpgsql(fixture.DataSource)
             .EnableServiceProviderCaching(false)
             .Options;
         var protector = new PersonalDataProtector(new EphemeralDataProtectionProvider());
@@ -45,7 +44,7 @@ public sealed class BookingProjectionTests(MessagingTestFixture fixture)
         db.Bookings.Add(booking);
         await db.SaveChangesAsync(TestContext.Current.CancellationToken);
         string storedName = await db.Database
-            .SqlQuery<string>($"SELECT FirstName AS Value FROM AspNetUsers WHERE Id = {user.Id}")
+            .SqlQuery<string>($"""SELECT "FirstName" AS "Value" FROM "AspNetUsers" WHERE "Id" = {user.Id}""")
             .SingleAsync(TestContext.Current.CancellationToken);
         Assert.NotEqual(user.FirstName, storedName);
         Assert.Equal(user.FirstName, protector.Unprotect(storedName));

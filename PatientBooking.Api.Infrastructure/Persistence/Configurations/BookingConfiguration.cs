@@ -26,14 +26,14 @@ public class BookingConfiguration : IEntityTypeConfiguration<Booking>
         builder
             .HasIndex(b => new { b.ClinicId, b.AppointmentDateUtc, b.BookingNumber, })
             .IsUnique()
-            .HasFilter("[DeletedAtUtc] IS NULL");
+            .HasFilter("\"DeletedAtUtc\" IS NULL");
 
         // Index that stops two patients booking the same clinic slot
         // Scoped to active row so cancelling a booking (soft-delete) frees its slot for a new one
         builder
             .HasIndex(b => new { b.ClinicId, b.AppointmentStartUtc, })
             .IsUnique()
-            .HasFilter("[DeletedAtUtc] IS NULL");
+            .HasFilter("\"DeletedAtUtc\" IS NULL");
 
         // Scoped to PatientId, IdempotencyKey
         // Header dedupes one caller's own retries, not literal string value across every patient
@@ -45,6 +45,6 @@ public class BookingConfiguration : IEntityTypeConfiguration<Booking>
         builder
             .HasIndex(b => new { b.PatientId, b.ClinicId, })
             .IsUnique()
-            .HasFilter("[FirstTimeBooking] = 1 AND [DeletedAtUtc] IS NULL");
+            .HasFilter("\"FirstTimeBooking\" AND \"DeletedAtUtc\" IS NULL");
     }
 }

@@ -11,8 +11,8 @@ public sealed class ClinicConfiguration : IEntityTypeConfiguration<Clinic>
 {
     public void Configure(EntityTypeBuilder<Clinic> builder)
     {
-        builder.Property(c => c.Name).UseCollation("SQL_Latin1_General_CP1_CI_AS");
+        builder.Property(c => c.Name).UseCollation("case_insensitive");
 
-        builder.HasIndex(c => c.Name).IsUnique().HasFilter("[DeletedAtUtc] IS NULL");
+        builder.HasIndex(c => c.Name).IsUnique().HasFilter("\"DeletedAtUtc\" IS NULL");
     }
 }

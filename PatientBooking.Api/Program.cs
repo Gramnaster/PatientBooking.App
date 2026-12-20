@@ -73,7 +73,7 @@ try
 
     builder.AddServiceDefaults();
 
-    // SQL Server, Identity stores' DbContext, PII protection, SMTP, RabbitMQ, HIBP, Google
+    // PostgreSQL, Identity stores' DbContext, PII protection, SMTP, RabbitMQ, HIBP, Google
     builder.Services.AddInfrastructure(builder.Configuration, builder.Environment);
 
     // Built-in Minimal API endpoints
@@ -255,7 +255,7 @@ try
     // First in the pipeline so it wraps every downstream middleware and endpoint
     app.UseExceptionHandler();
 
-    // Gives an empty 401, 403, 404, or 415 a ProblemDetails body; every other empty status passes through unchanged.
+    // Gives an empty 401, 403, 404, 405, or 415 a ProblemDetails body; every other empty status passes through unchanged.
     app.UseStatusCodePages(Problems.WriteEmptyStatusProblemAsync);
 
     // Identity's built-in endpoints need different prefix or the two will collide

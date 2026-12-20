@@ -69,7 +69,7 @@ public sealed class RefreshSessionHandler(
         }
         catch (DbUpdateConcurrencyException)
         {
-            // After exception, `existing` is still tracked as `Modified` with its original `RowVersion` snapshot
+            // After exception, `existing` is still tracked as `Modified` with its original `xmin` snapshot
             patientBookingDbContext.ChangeTracker.Clear();
             await refreshTokenRevoker.RevokeAllActiveAsync(existing.UserId, ct);
             return AuthErrors.InvalidRefreshToken;

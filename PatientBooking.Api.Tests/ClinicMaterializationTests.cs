@@ -26,7 +26,7 @@ public sealed class ClinicMaterializationTests(BookingEndpointTestFixture fixtur
         );
         Assert.All(
             clinic.OperatingHours,
-            h => Assert.Equal((TimeOnly.MinValue, TimeOnly.MaxValue), (h.OpenTime!.Value, h.CloseTime!.Value))
+            h => Assert.Equal((TimeOnly.MinValue, BookingEndpointTestFixture.EndOfDay), (h.OpenTime!.Value, h.CloseTime!.Value))
         );
     }
 }

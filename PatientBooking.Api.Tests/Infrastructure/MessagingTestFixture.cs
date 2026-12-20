@@ -1,16 +1,17 @@
 using System.Net;
 using System.Net.Http.Headers;
+using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using DotNet.Testcontainers.Builders;
 using DotNet.Testcontainers.Containers;
 using Microsoft.AspNetCore.Identity;
-using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Npgsql;
 using PatientBooking.Api.Application.Abstractions.Email;
 using PatientBooking.Api.Application.Abstractions.Messaging;
 using PatientBooking.Api.Application.Messaging;
@@ -22,14 +23,14 @@ using PatientBooking.Api.Infrastructure.Messaging;
 using PatientBooking.Api.Infrastructure.Persistence;
 using PatientBooking.Api.Infrastructure.Security;
 using RabbitMQ.Client;
-using Testcontainers.MsSql;
+using Testcontainers.PostgreSql;
 using Testcontainers.RabbitMq;
 using Xunit;
 
 namespace PatientBooking.Api.Tests.Infrastructure;
 
 // Shared, container-backed infrastructure for the email-delivery consumer regression tests.
-// One SQL Server + one RabbitMQ (same image as prod/dev) + one smtp4dev container for the whole
+// One PostgreSQL + one RabbitMQ (same image as prod/dev) + one smtp4dev container for the whole
 // collection - tests run sequentially (xUnit's default within a single collection), so each test
 // gets an exclusive ServiceProvider/consumer instance for its duration rather than fighting over a
 // long-lived shared consumer bound to the same queue.
@@ -44,7 +45,10 @@ public sealed class MessagingTestFixture : IAsyncLifetime
     private const int SmtpPort = 25;
     private const int SmtpWebPort = 80;
 
-    private readonly MsSqlContainer sqlContainer = new MsSqlBuilder("mcr.microsoft.com/mssql/server:2022-latest").Build();
+    // A fixed host port survives the Stop/Start of the outage test; a Docker-assigned ephemeral port would change.
+    private readonly PostgreSqlContainer databaseContainer = new PostgreSqlBuilder("postgres:18.7-alpine")
+        .WithPortBinding(GetFreeTcpPort(), PostgreSqlBuilder.PostgreSqlPort)
+        .Build();
 
     // Pinned to match docker-compose.yml/docker/dev.compose.yaml - the floating "4-management-alpine"
     // tag moved from 4.3.4 to 4.3.5 mid-development of this suite, so testing against it is testing
@@ -64,19 +68,19 @@ public sealed class MessagingTestFixture : IAsyncLifetime
     private readonly HttpClient smtpApi = new();
     private readonly HttpClient rabbitMqManagementApi = new();
 
-    // NeverBlock: the pool blocking period (5s → 60s) would outlast the recovery window after a container restart.
-    private string SqlConnectionString =>
-        new SqlConnectionStringBuilder(sqlContainer.GetConnectionString())
-        {
-            PoolBlockingPeriod = PoolBlockingPeriod.NeverBlock,
-        }.ConnectionString;
+    // Owned here and shared by every context: the fixed host port lets one pool survive a restart
+    // once StartDatabaseAsync clears the connections the server closed.
+    private NpgsqlDataSource dataSource = null!;
+
+    public NpgsqlDataSource DataSource => dataSource;
 
     public RabbitMqSettings RabbitMqSettings { get; private set; } = null!;
     public EmailSettings EmailSettings { get; private set; } = null!;
 
     public async ValueTask InitializeAsync()
     {
-        await Task.WhenAll(sqlContainer.StartAsync(), rabbitContainer.StartAsync(), smtpContainer.StartAsync());
+        await Task.WhenAll(databaseContainer.StartAsync(), rabbitContainer.StartAsync(), smtpContainer.StartAsync());
+        dataSource = NpgsqlDataSource.Create(databaseContainer.GetConnectionString());
 
         RabbitMqSettings = new RabbitMqSettings
         {
@@ -114,16 +118,34 @@ public sealed class MessagingTestFixture : IAsyncLifetime
         smtpApi.Dispose();
         rabbitMqManagementApi.Dispose();
 
-        await Task.WhenAll(sqlContainer.DisposeAsync().AsTask(), rabbitContainer.DisposeAsync().AsTask(), smtpContainer.DisposeAsync().AsTask());
+        if (dataSource is not null)
+        {
+            await dataSource.DisposeAsync();
+        }
+
+        await Task.WhenAll(databaseContainer.DisposeAsync().AsTask(), rabbitContainer.DisposeAsync().AsTask(), smtpContainer.DisposeAsync().AsTask());
     }
 
-    // Sql Server container control for the outage/recovery regression test. Stop/Start on the SAME
-    // container (not dispose) preserves the port mapping and volume.
-    public Task StopSqlServerAsync(CancellationToken ct) => sqlContainer.StopAsync(ct);
+    // Database container control for the outage/recovery regression test. Stop/Start on the SAME
+    // container (not dispose) preserves the data volume; the fixed host port preserves the address.
+    public Task StopDatabaseAsync(CancellationToken ct) => databaseContainer.StopAsync(ct);
 
-    public Task StartSqlServerAsync(CancellationToken ct) => sqlContainer.StartAsync(ct);
+    public async Task StartDatabaseAsync(CancellationToken ct)
+    {
+        await databaseContainer.StartAsync(ct);
 
-    public async Task WaitForSqlServerReadyAsync(CancellationToken ct)
+        // Idle pooled connections died with the old server process.
+        dataSource.Clear();
+    }
+
+    private static int GetFreeTcpPort()
+    {
+        using TcpListener listener = new(IPAddress.Loopback, 0);
+        listener.Start();
+        return ((IPEndPoint)listener.LocalEndpoint).Port;
+    }
+
+    public async Task WaitForDatabaseReadyAsync(CancellationToken ct)
     {
         TimeSpan deadline = TimeSpan.FromSeconds(60);
         DateTimeOffset start = DateTimeOffset.UtcNow;
@@ -132,8 +154,12 @@ public sealed class MessagingTestFixture : IAsyncLifetime
             try
             {
                 await using PatientBookingDbContext db = CreateRawDbContext();
-                _ = await db.Database.CanConnectAsync(ct);
-                return;
+                if (await db.Database.CanConnectAsync(ct))
+                {
+                    return;
+                }
+
+                await Task.Delay(TimeSpan.FromMilliseconds(500), ct);
             }
             // Readiness poll: any failure while the container restarts means "retry".
 #pragma warning disable CA1031
@@ -144,7 +170,7 @@ public sealed class MessagingTestFixture : IAsyncLifetime
             }
         }
 
-        throw new TimeoutException("SQL Server did not become reachable again within the deadline.");
+        throw new TimeoutException("The database did not become reachable again within the deadline.");
     }
 
     // A fresh DbContext instance, independent of any test's ServiceProvider - used for direct
@@ -152,7 +178,7 @@ public sealed class MessagingTestFixture : IAsyncLifetime
     public PatientBookingDbContext CreateRawDbContext()
     {
         DbContextOptions<PatientBookingDbContext> options = new DbContextOptionsBuilder<PatientBookingDbContext>()
-            .UseSqlServer(SqlConnectionString)
+            .UseNpgsql(dataSource)
             .Options;
 
         return new PatientBookingDbContext(options, new PassthroughPersonalDataProtector(), new PassthroughLookupProtector());
@@ -169,7 +195,7 @@ public sealed class MessagingTestFixture : IAsyncLifetime
         services.AddLogging(b => b.AddSimpleConsole(o => o.SingleLine = true).SetMinimumLevel(LogLevel.Information));
         services.AddSingleton(TimeProvider.System);
 
-        services.AddDbContext<PatientBookingDbContext>(o => o.UseSqlServer(SqlConnectionString));
+        services.AddDbContext<PatientBookingDbContext>(o => o.UseNpgsql(dataSource));
         services.AddSingleton<IPersonalDataProtector, PassthroughPersonalDataProtector>();
         services.AddSingleton<ILookupProtector, PassthroughLookupProtector>();
 

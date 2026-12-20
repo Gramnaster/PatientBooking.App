@@ -66,7 +66,7 @@ csharp_style_namespace_declarations = file_scoped:warning
 # SS033 (SharpSource: async overload available) — disabled by design.
 # EF Core's DbSet.Add is the recommended call. The async AddAsync overload exists
 # ONLY to support value generators that hit the database to produce a key (e.g. the
-# SQL Server HiLo generator). We do not use those, so sync Add is correct and the
+# HiLo generator). We do not use those, so sync Add is correct and the
 # async nudge is noise. Re-enable locally if a HiLo/sequence value generator is added.
 # https://learn.microsoft.com/en-us/dotnet/api/microsoft.entityframeworkcore.dbset-1.addasync
 dotnet_diagnostic.SS033.severity = none

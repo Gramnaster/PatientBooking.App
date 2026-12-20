@@ -30,6 +30,9 @@ public class PatientBookingDbContext(
     {
         base.OnModelCreating(builder);
 
+        // Nondeterministic ICU collation: level 2 ignores case, keeps accents. Backs the case-insensitive Clinic name index.
+        builder.HasCollation("case_insensitive", locale: "und-u-ks-level2", provider: "icu", deterministic: false);
+
         builder.ApplyConfigurationsFromAssembly(
             Assembly.GetExecutingAssembly(),
             type => type != typeof(ApplicationUserConfiguration)

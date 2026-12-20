@@ -17,7 +17,7 @@ namespace PatientBooking.Api.Tests;
 // stages an EmailOutboxMessage in the same transaction instead of awaiting SMTP, and composes the
 // confirmation email itself (EmailDeliveryConsumerTests covers the shared transport/dedup/retry
 // pipeline generically - this file only proves registration's own composition and transaction
-// boundary). Real HTTP pipeline, real SQL Server, real Identity throughout.
+// boundary). Real HTTP pipeline, real PostgreSQL, real Identity throughout.
 [Collection(BookingEndpointCollection.Name)]
 public sealed class PatientRegistrationEndpointTests(BookingEndpointTestFixture fixture)
 {

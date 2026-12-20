@@ -11,7 +11,7 @@ namespace PatientBooking.Api.Tests.Infrastructure;
 
 // Real SMTP via smtp4dev (same image as MessagingTestFixture/local dev) - no mock IEmailSender, so
 // an encoding or formatting bug in the actual rendered body fails these tests the same way it would
-// fail in production. No SQL Server or RabbitMQ container: these tests only exercise
+// fail in production. No PostgreSQL or RabbitMQ container: these tests only exercise
 // SmtpIdentityEmailSender directly, never the booking/outbox/consumer pipeline.
 public sealed class EmailTestFixture : IAsyncLifetime
 {

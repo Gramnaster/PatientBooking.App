@@ -49,13 +49,13 @@ public static class Problems
         }
     }
 
-    // UseStatusCodePages: give empty 401, 403, 404, and 415 RFC 9457 bodies; other statuses pass through. TryWrite keeps the empty response when no writer accepts the Accept header.
+    // UseStatusCodePages: give empty 401, 403, 404, 405, and 415 RFC 9457 bodies (routing's Allow header stays); other statuses pass through. TryWrite keeps the empty response when no writer accepts the Accept header.
     internal static Task WriteEmptyStatusProblemAsync(StatusCodeContext context)
     {
         HttpContext httpContext = context.HttpContext;
         int statusCode = httpContext.Response.StatusCode;
         if (
-            statusCode is not (StatusCodes.Status401Unauthorized or StatusCodes.Status403Forbidden or StatusCodes.Status404NotFound or StatusCodes.Status415UnsupportedMediaType)
+            statusCode is not (StatusCodes.Status401Unauthorized or StatusCodes.Status403Forbidden or StatusCodes.Status404NotFound or StatusCodes.Status405MethodNotAllowed or StatusCodes.Status415UnsupportedMediaType)
         )
         {
             return Task.CompletedTask;

@@ -1,7 +1,7 @@
 using System.Text.Json;
-using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
 using PatientBooking.Api.Application.Messaging;
 using PatientBooking.Api.BackgroundServices;
 using PatientBooking.Api.Common.Models.Config;
@@ -20,7 +20,7 @@ namespace PatientBooking.Api.Tests;
 // covered separately by BookingCancellationEndpointTests/PatientRegistrationEndpointTests - this
 // file only exercises the transport pipeline through generic envelopes, so no email type inherits a
 // copy of this whole suite just to gain delivery-reliability coverage.
-// Real SQL Server, real RabbitMQ (same image as prod), real SMTP via smtp4dev - no mocks for
+// Real PostgreSQL, real RabbitMQ (same image as prod), real SMTP via smtp4dev - no mocks for
 // infrastructure this project owns or depends on.
 [Collection(MessagingCollection.Name)]
 public sealed class EmailDeliveryConsumerTests(MessagingTestFixture fixture)
@@ -124,7 +124,7 @@ public sealed class EmailDeliveryConsumerTests(MessagingTestFixture fixture)
     }
 
     [Fact]
-    public async Task HandleDeliveryAsync_SqlServerUnavailableThenRecovers_AllMessagesEventuallyProcessed()
+    public async Task HandleDeliveryAsync_DatabaseUnavailableThenRecovers_AllMessagesEventuallyProcessed()
     {
         using CancellationTokenSource cts = new(TimeSpan.FromSeconds(120));
         CancellationToken ct = cts.Token;
@@ -135,12 +135,12 @@ public sealed class EmailDeliveryConsumerTests(MessagingTestFixture fixture)
 
         try
         {
-            await fixture.StopSqlServerAsync(ct);
+            await fixture.StopDatabaseAsync(ct);
 
             // Fills the consumer's prefetchCount of 5 while the dependency it needs is down. An
             // exception escaping ReceivedAsync unhandled would leave the delivery unacked/unrejected -
             // RabbitMQ would then never push a 6th message, and these 5 would stay stuck even after
-            // SQL Server comes back.
+            // the database comes back.
             List<EmailEnvelope> events = Enumerable.Range(0, 5).Select(_ => BuildEvent(UniqueEmail())).ToList();
             foreach (EmailEnvelope evt in events)
             {
@@ -149,8 +149,8 @@ public sealed class EmailDeliveryConsumerTests(MessagingTestFixture fixture)
 
             await Task.Delay(TimeSpan.FromSeconds(5), Clock, ct);
 
-            await fixture.StartSqlServerAsync(ct);
-            await fixture.WaitForSqlServerReadyAsync(ct);
+            await fixture.StartDatabaseAsync(ct);
+            await fixture.WaitForDatabaseReadyAsync(ct);
 
             bool allDelivered = await WaitUntilAsync(
                 async () =>
@@ -169,18 +169,18 @@ public sealed class EmailDeliveryConsumerTests(MessagingTestFixture fixture)
                 ct
             );
 
-            Assert.True(allDelivered, "Not all 5 messages recovered after SQL Server came back.");
+            Assert.True(allDelivered, "Not all 5 messages recovered after the database came back.");
         }
         finally
         {
             await consumer.StopAsync(CancellationToken.None);
-            await fixture.StartSqlServerAsync(CancellationToken.None);
-            await fixture.WaitForSqlServerReadyAsync(CancellationToken.None);
+            await fixture.StartDatabaseAsync(CancellationToken.None);
+            await fixture.WaitForDatabaseReadyAsync(CancellationToken.None);
         }
     }
 
     [Fact]
-    public async Task SaveChangesAsync_DuplicatePrimaryKey_ThrowsClassifiableSqlException()
+    public async Task SaveChangesAsync_DuplicatePrimaryKey_ThrowsClassifiablePostgresException()
     {
         using CancellationTokenSource cts = new(TimeSpan.FromSeconds(30));
         CancellationToken ct = cts.Token;
@@ -196,8 +196,8 @@ public sealed class EmailDeliveryConsumerTests(MessagingTestFixture fixture)
 
         DbUpdateException ex = await Assert.ThrowsAsync<DbUpdateException>(() => db2.SaveChangesAsync(ct));
 
-        SqlException sqlEx = Assert.IsType<SqlException>(ex.InnerException);
-        Assert.True(sqlEx.Number is 2627 or 2601, $"Expected a PK/unique-index violation, got SqlException.Number={sqlEx.Number}.");
+        PostgresException pgEx = Assert.IsType<PostgresException>(ex.InnerException);
+        Assert.Equal(PostgresErrorCodes.UniqueViolation, pgEx.SqlState);
     }
 
     [Fact]

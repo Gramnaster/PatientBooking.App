@@ -11,15 +11,12 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- Lifts the transitive 10.0.2 from SqlClient/IdentityModel past GHSA-jhxf-6qff-p2jg (NU1903). -->
-    <PackageReference Include="Microsoft.Bcl.Cryptography" />
     <PackageReference Include="Google.Apis.Auth" />
     <PackageReference Include="MailKit" />
     <PackageReference Include="Microsoft.AspNetCore.Identity.EntityFrameworkCore" />
-    <PackageReference Include="Microsoft.Data.SqlClient" />
-    <PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" />
     <PackageReference Include="Microsoft.Extensions.Http.Resilience" />
     <PackageReference Include="MimeKit" />
+    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" />
     <PackageReference Include="RabbitMQ.Client" />
 
     <!-- All analyzers are applied globally via Directory.Build.props -->
