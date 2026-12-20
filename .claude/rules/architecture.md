@@ -26,6 +26,10 @@ rules apply it; where a generic kit default differs, this file and `AGENTS.md` w
 ## Data access
 
 - **No repository pattern over EF Core.** Slice handlers inject `IPatientBookingDbContext` (DbSets, `Database`, `ChangeTracker`, `SaveChangesAsync`); Infrastructure, the Api project, and the tests use `PatientBookingDbContext`. The context is already the unit of work and repository, and a wrapper hides change tracking, batching, and compiled queries.
+- **One `NpgsqlDataSource`.** `InfrastructureModule.CreateDataSource` builds a DI singleton from configuration and applies `NoResetOnClose`, `MaxAutoPrepare=128`, `AutoPrepareMinUsages=2`, and `MaxPoolSize=64` only when the connection string leaves the key unset. Never add `EnableRetryOnFailure()` (5 explicit `BeginTransactionAsync` sites).
+- **Optimistic concurrency is shadow `xmin`.** `RefreshToken` carries it. `DbUpdateConcurrencyException` and PostgreSQL `40001`/`40P01` map to 409 `database.concurrency-conflict`. PostgreSQL readers do not block on a row lock, so a concurrent tracked read-modify-write throws; use a set-based `ExecuteUpdateAsync` where losing is harmless (`RefreshTokenRevoker`). Any error aborts the whole transaction (`25P02`).
+- **Nondeterministic ICU collation on `Clinic.Name`** (`case_insensitive`, `und-u-ks-level2`). PostgreSQL does not support `LIKE`, `ILike`, or regex on such a column, so use equality and ordering only. The collation does not pad trailing spaces like SQL Server, so `ClinicNameQueries` pre-checks the trimmed name.
+- **Write `DateTimeOffset` with offset 0.** Npgsql 11 rejects other offsets for `timestamptz`, which stores microseconds.
 
 ## Shared kernel
 

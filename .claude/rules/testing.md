@@ -2,7 +2,7 @@
 alwaysApply: true
 description: >
   Test conventions: xUnit v3 on Microsoft.Testing.Platform, WebApplicationFactory
-  hosting, Testcontainers SQL Server/RabbitMQ/smtp4dev, fixtures, naming, and structure.
+  hosting, Testcontainers PostgreSQL/RabbitMQ/smtp4dev, fixtures, naming, and structure.
 ---
 
 # Testing
@@ -13,8 +13,10 @@ description: >
 - Pass `TestContext.Current.CancellationToken` to every async call.
 - Async setup and teardown implement xUnit v3 `IAsyncLifetime` with `ValueTask InitializeAsync()` and `ValueTask DisposeAsync()`.
 - Host the API with `WebApplicationFactory<Program>` the way `BookingEndpointTestFixture` does: override `ConfigureWebHost`, set the environment and settings, swap services in `ConfigureTestServices`.
-- Database tests run real SQL Server through `Testcontainers.MsSql` with migrations applied; messaging tests add `Testcontainers.RabbitMq` and smtp4dev. `UseInMemoryDatabase` and SQLite stand-ins hide constraints, filtered indexes, and query translation, so they never substitute.
+- Database tests run real PostgreSQL 18 (`postgres:18.7-alpine`) through `Testcontainers.PostgreSql` with the `InitialPostgres` migration applied; `PostgresParityTests` pins the behaviors that differ from SQL Server (collation, `xmin` concurrency, `timestamptz` precision, error mapping). Messaging tests add `Testcontainers.RabbitMq` and smtp4dev. `UseInMemoryDatabase` and SQLite stand-ins hide constraints, filtered indexes, and query translation, so they never substitute.
 - Share containers with `ICollectionFixture<T>` (`BookingEndpointCollection`, `MessagingCollection`, `EmailCollection`). Give each test its own data instead of restarting a container. Tests run sequentially (`xunit.runner.json`) because fixtures mutate shared infrastructure.
+- `ArchitectureTests` (ArchUnitNET core package, static SQL scanner, DFS acyclic `.csproj` check) and `DomainPropertyTests` (CsCheck) need no Docker. Give an ArchUnitNET rule about an external type a positive control, because `Types()` lists only the loaded architecture's own assemblies and an external-type rule can pass vacuously.
+- Never use `EF.Functions.ILike`, `LIKE`, or regex on a column with a nondeterministic collation (`Clinic.Name`): PostgreSQL rejects them. Test names with equality or ordering only.
 - Without Docker, run `dotnet test PatientBooking.App.slnx --list-tests` and report that the suite did not execute.
 
 ## Shape

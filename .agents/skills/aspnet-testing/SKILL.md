@@ -2,7 +2,7 @@
 name: aspnet-testing
 description: >
   Tests for this repo: xUnit v3 on Microsoft.Testing.Platform, run sequentially,
-  shared collection fixtures over Testcontainers SQL Server, RabbitMQ, and
+  shared collection fixtures over Testcontainers PostgreSQL, RabbitMQ, and
   smtp4dev, WebApplicationFactory<Program> endpoint tests with real JWT logins,
   and the email pipeline worker tests. Use when writing, fixing, running, or
   reviewing tests.
@@ -25,7 +25,7 @@ dotnet test PatientBooking.App.slnx                  # full run, Docker Desktop 
   test executable (`UseMicrosoftTestingPlatformRunner`). The built
   `PatientBooking.Api.Tests\bin\Debug\net11.0\PatientBooking.Api.Tests.exe` also runs directly.
 - `xunit.runner.json` disables all parallelism. The fixtures share containers and some tests
-  stop SQL Server or apply broker policies, so they must run one at a time.
+  stop the database or apply broker policies, so they must run one at a time.
 - New `dotnet test` exit codes in .NET 11: 3 means a timeout, 13 means the max-failed limit hit.
 - If Docker is stopped, report that the suite did not run; never count discovery as a pass.
 
@@ -33,8 +33,8 @@ dotnet test PatientBooking.App.slnx                  # full run, Docker Desktop 
 
 | Collection | Fixture | Provides |
 |---|---|---|
-| `BookingEndpointCollection` | `BookingEndpointTestFixture` (`WebApplicationFactory<Program>`) | SQL Server 2022 container, migrated schema, `CreatePatientClientAsync(firstName, lastName, ct)` (registers a patient, logs in through the real endpoint, returns a Bearer `HttpClient` and user ID), `CreateRawDbContext` |
-| `MessagingCollection` | `MessagingTestFixture` | SQL Server + RabbitMQ + smtp4dev, `CreateServiceProvider` for the worker graph, SQL stop/start, failed-queue helpers |
+| `BookingEndpointCollection` | `BookingEndpointTestFixture` (`WebApplicationFactory<Program>`) | PostgreSQL 18 container, migrated schema, `CreatePatientClientAsync(firstName, lastName, ct)` (registers a patient, logs in through the real endpoint, returns a Bearer `HttpClient` and user ID), `CreateRawDbContext` |
+| `MessagingCollection` | `MessagingTestFixture` | PostgreSQL + RabbitMQ + smtp4dev, `CreateServiceProvider` for the worker graph, database stop/start, failed-queue helpers |
 | `EmailCollection` | `EmailTestFixture` | smtp4dev and a real `SmtpIdentityEmailSender`, `GetLatestHtmlBodyAsync` |
 
 Add tests to an existing collection before creating a new container fixture. Containers start

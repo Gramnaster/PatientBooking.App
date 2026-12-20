@@ -1,7 +1,7 @@
 # RabbitMQ email delivery knowledge
 
 Last reviewed: 2026-09-10. Scope: this project's booking notifications and patient
-registration confirmation, using raw RabbitMQ.Client, EF Core/SQL Server, and MailKit
+registration confirmation, using raw RabbitMQ.Client, EF Core/PostgreSQL, and MailKit
 SMTP. Read this before modifying publishing, consumers, retry policy, or background
 email delivery.
 
@@ -198,7 +198,7 @@ promise of any particular API response time. See Microsoft's
 | Failure | Lesson |
 |---|---|
 | SQL fails before SMTP | Scope resolution and dedup lookup belong inside the delivery try/catch. An escaping exception can leave deliveries unacknowledged and fill all five prefetch slots. |
-| Saving the sent record fails | Do not acknowledge every `DbUpdateException` as a duplicate. Current SQL Server classification accepts only inner `SqlException` numbers 2627/2601 in the dedup insert scope. Other failures retry. Revisit classification if that save gains other writes. |
+| Saving the sent record fails | Do not acknowledge every `DbUpdateException` as a duplicate. Current classification accepts only a `PostgresException { SqlState: UniqueViolation }` in the dedup insert scope. Other failures retry. Revisit classification if that save gains other writes. |
 | An envelope expires before it is sent | Check `ExpiresAtUtc` both at dispatch time (dispatcher) and at send time (consumer) - a message can sit queued through an outage. Mark it abandoned/ack it without ever recording `SentEmailNotifications`. Never invent an unrelated timeout; align it to the actual token/data lifetime that made expiry meaningful in the first place. |
 | Required payload fields are missing | Reject without requeue; retries cannot repair malformed input. |
 | Broker cancels a consumer without disconnecting | `UnregisteredAsync` wakes the outer loop to redeclare topology and consume again. Connection recovery alone does not cover every cancellation scenario. |
@@ -378,8 +378,9 @@ Still unverified by the reported suite:
    message.
 2. Genuine concurrent duplicate-key race through the complete send/persist pipeline.
 3. Effective policy, port binding, migrations, and notification delivery on the VPS.
-4. The migration's data-carry-forward SQL (`INSERT ... SELECT ... WHERE NOT EXISTS`) is
-   now covered by a dedicated test, `EmailDeliveryMigrationCompatibilityTests` (its own
+4. (Historical, SQL Server era; Phase 8 retired the test and the 20 old migrations.) The
+   migration's data-carry-forward SQL (`INSERT ... SELECT ... WHERE NOT EXISTS`) was
+   covered by a dedicated test, `EmailDeliveryMigrationCompatibilityTests` (its own
    fresh SQL Server container, migrated only up to the pre-consolidation schema, then
    deliberately populated with rows in all four old tables - including one `Id` present
    in both old dedup tables at once, to prove the `WHERE NOT EXISTS` guard skips it on
@@ -389,8 +390,7 @@ Still unverified by the reported suite:
    database/backup - the populated rows are deliberately constructed, not a real
    production data shape.
 
-Keep tests isolated from normal development data and real recipients. When PostgreSQL
-replaces SQL Server, preserve the delivery design but replace provider-specific error
-classification, migrations, and test infrastructure; SQL Server error numbers are not
-portable. Avoid introducing a messaging framework or rewriting this working flow solely
+Keep tests isolated from normal development data and real recipients. Phase 8 replaced
+SQL Server with PostgreSQL and kept the delivery design; only the provider-specific error
+classification, migrations, and test infrastructure changed. Avoid introducing a messaging framework or rewriting this working flow solely
 to capture these lessons.

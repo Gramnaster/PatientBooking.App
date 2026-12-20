@@ -36,7 +36,8 @@ Then add the extra checks the change type needs:
 - **Model check** for entities, configurations, or `PatientBookingDbContext`:
   `dotnet ef migrations has-pending-model-changes --project PatientBooking.Api.Infrastructure --startup-project PatientBooking.Api`.
 - **Vulnerability scan** for packages (step 5).
-- **Container check** for `Dockerfile` or `docker-compose.yml`: `docker compose config`.
+- **Container check** for `Dockerfile` or `docker-compose.yml`: `docker compose config`
+  (with `POSTGRES_USER` and `POSTGRES_PASSWORD` set, since the file requires them).
 
 ## Phase 1: Build (critical)
 
@@ -74,8 +75,10 @@ dotnet test PatientBooking.App.slnx --no-build
 
 Any failure is FAIL: stop and fix the code. Read the MTP `Test run summary` block (`total`,
 `failed`, `succeeded`) directly; `post-test-analyze.sh` does not parse MTP output yet. Tests
-that use Testcontainers need Docker running; if Docker is down, report those tests as not run,
-never as passed.
+that use Testcontainers (PostgreSQL, RabbitMQ, smtp4dev) need Docker running; if Docker is down,
+report those tests as not run, never as passed. `ArchitectureTests` and `DomainPropertyTests` need
+no Docker and always run. `PatientBooking.Benchmarks` is not part of `dotnet test`; run it only for
+a performance claim (`dotnet run -c Release --project PatientBooking.Benchmarks`).
 
 ## Phase 5: Security
 

@@ -95,4 +95,73 @@ Execution task plan: [phase-8-tasks.md](phase-8-tasks.md).
 ---
 
 ## Completed Implementation & Empirical Results (filled at Phase 8 close-out)
-- *Pending Phase 8 execution.*
+Closed 2026-12-20, committed on `master` (a98f6b4..0de1337). Decision record: [ADR 009](../../.claude/knowledge/decisions/009-postgresql18-npgsql-cutover.md).
+
+### What shipped
+
+- **Cutover.** `postgres:18.7-alpine`, Npgsql 11.0.0, a single `NpgsqlDataSource` singleton (`NoResetOnClose`, `MaxAutoPrepare=128`, `AutoPrepareMinUsages=2`, `MaxPoolSize=64`, `CommandTimeout(30)`), no `EnableRetryOnFailure()`, shadow `xmin` on `RefreshToken`, ICU `case_insensitive` on `Clinic.Name`, 7 partial unique indexes, and one `InitialPostgres` migration in place of the 20 SQL Server migrations.
+- **409 mapping.** `DbUpdateConcurrencyException` and PG `40001`/`40P01` return `database.concurrency-conflict` (EventId 3202). `Problems.WriteEmptyStatusProblemAsync` also covers 405. `RefreshTokenRevoker.RevokeAllActiveAsync` is set-based.
+- **Hosting.** AppHost `AddPostgres(...).WithImageTag("18.7-alpine").WithDataVolume("postgres-data")` with `PatientBookingDb`; root `docker-compose.yml` and `docker/dev.compose.yaml` rewritten for PostgreSQL.
+- **Guardrails.** `ArchitectureTests` (ArchUnitNET 0.13.5 core, 42 tests) and `DomainPropertyTests` (CsCheck 5.0.2, 10 tests), both zero-Docker. `PostgresParityTests` adds 19 Testcontainers tests.
+- **Benchmarks.** `PatientBooking.Benchmarks` on BenchmarkDotNet 0.15.8.
+- **Docs.** `AGENTS.md`, `.claude/rules/*`, the `ef-core`, `verify`, and `aspnet-testing` skills in both `.claude/skills/` and `.agents/skills/` (parity confirmed), `docs/deployment.md`, the Dokploy knowledge file, ADR 009, and the handoff.
+
+### Test delta
+
+Baseline 144. Retired `EmailDeliveryMigrationCompatibilityTests` (-1), added 19 `PostgresParityTests` (162), then 42 `ArchitectureTests` and 10 `DomainPropertyTests`. Measured total 214, failed 0, succeeded 214, skipped 0, duration 3m 30s 876ms.
+
+### EXPLAIN evidence
+
+`PostgresParityTests.ExplainAnalyze_ClinicNameTrimPredicate_RunsAsFilterWhilePlainEqualityUsesIndex` runs `EXPLAIN (ANALYZE, COSTS OFF)` inside a transaction with `SET LOCAL enable_seqscan = off`. The `btrim(c."Name") = btrim($1)` predicate (the `ClinicNameQueries` form) appears only as a `Filter:` line, never as an `Index Cond:`. Plain `c."Name" = $1` uses `IX_Clinics_Name` with an `Index Cond`. The plans go to the xUnit output helper, so the raw plan text was not captured in the repo.
+
+### Benchmark baseline (Task 7 implementer run)
+
+BenchmarkDotNet 0.15.8, `--job short`, in-process because 0.15.8 does not recognise `net11.0` (`Program.cs` appends `--inProcess`). Error and StdDev are large; treat this as a rough Phase 9 baseline.
+
+| Method | Mean | Error | StdDev | Gen0 | Allocated |
+|---|---:|---:|---:|---:|---:|
+| JsonSerialize | 693.87 ns | 472.63 ns | 25.906 ns | 0.0610 | 984 B |
+| JsonDeserialize | 1,348.94 ns | 377.53 ns | 20.694 ns | 0.0820 | 1304 B |
+| PersonalDataProtect | 2,946.69 ns | 789.55 ns | 43.278 ns | 0.0267 | 464 B |
+| PersonalDataUnprotect | 2,521.44 ns | 2,187.59 ns | 119.909 ns | 0.0153 | 272 B |
+| BookingCreate | 44.98 ns | 151.28 ns | 8.292 ns | 0.0326 | 512 B |
+| BookingCancel (includes a Create) | 57.55 ns | 150.75 ns | 8.263 ns | 0.0326 | 512 B |
+
+### Deviations from the plan
+
+- The spec said 8 filtered indexes. The old snapshot's 9 filters were 7 app indexes plus 2 automatic Identity filters, so the spec's 8 was a miscount.
+- BenchmarkDotNet needs `--inProcess` on `net11.0`.
+- `POSTGRES_DB: PatientBookingDb` added to the root compose so the database exists with exact casing on first boot.
+- `RefreshTokenRevoker` became set-based (`ExecuteUpdateAsync`) because MVCC readers do not block under an `xmin` token.
+- Dev compose uses the `postgres18-data` volume and binds the port to `127.0.0.1`.
+- The compose healthcheck uses `-h 127.0.0.1` because the init-time temporary server is socket-only.
+- The `Microsoft.Bcl.Cryptography` 11.0.1 pin stays (removing it causes NU1903).
+- The layering rule exempts exactly the `Microsoft.AspNetCore.Identity` namespace (it lives in Microsoft.Extensions.Identity assemblies).
+- The ArchUnit DTO rule is stricter than the spec.
+
+### Deferred items
+
+1. `Clinic.Name` trailing-space uniqueness gap. Decision for JP: trim in `Clinic.Create`/`UpdateDetails` plus a data migration.
+2. `AdminBootstrapper` Serializable transaction can throw `40001` at startup with 2 or more instances.
+3. `BookingPlacement.cs:76`: a concurrent request with the same idempotency key returns SlotUnavailable (predates the port).
+4. `RefreshToken.cs:15` `[MaxLength(450)]` is a SQL Server leftover.
+5. `DateTimeOffset.MaxValue` loses sub-microsecond precision (harmless).
+6. Policy question for JP: should the revoke-all race winner's new token survive? The set-based revoker revokes everything active at execution time.
+7. Npgsql metrics were not verified at runtime in the Aspire smoke (Aspire CLI 17.0.2 has no `otel metrics` command); traces were.
+8. A `WRN` about `ApplicationUserConfiguration` having no parameterless constructor appears in api and migrator logs (origin unchecked).
+9. Gitignored `.env` and `docker/.env.dev` still hold `MSSQL_*` variables; JP replaces them.
+10. BenchmarkDotNet 0.16.0-preview.2 may recognise `net11.0` natively; revisit in Phase 9.
+
+### Verification gate results
+
+| # | Gate item | Result |
+|---|---|---|
+| 1 | Release build, 0 warnings / 0 errors | `measured`: 0 / 0 |
+| 2 | `dotnet format --verify-no-changes` | `measured`: exit 0 |
+| 3 | Zero SQL Server pattern matches in code and config | `measured`: 0 code/config hits; remaining hits are historical docs only |
+| 4 | `has-pending-model-changes` | `measured`: no changes (run with an env-var connection string because a stale SQL Server value sits in the local user-secrets) |
+| 5 | `dotnet test` (total/failed/succeeded) | `measured`: 214 / 0 / 214, 3m 30s 876ms |
+| 6 | Benchmarks baseline | Recorded above (Task 7 run); not re-run at the gate |
+| 7 | OpenAPI SHA-256, health probes | `measured`: 3.2.0, 0 `/health` paths, hash identical to the Task 1 baseline once the embedded `servers` URL (host and port of the run) is normalized; `/health/live` and `/health/ready` both 200; endpoint map 39 routes, 0 unmarked; antipatterns 0 high, 11 medium (all AP005) |
+| 8 | Aspire local smoke | `measured`: AppHost started, migrator exit 0, api/postgres/rabbitmq healthy, Npgsql `postgresql` trace spans seen, `aspire stop` clean; Npgsql metrics not verified (CLI has no metrics command) |
+| 9 | Compose config, Docker build, Production `--migrate`, clean-container build, vulnerable packages, discard arms, skills parity, LF | `measured`: compose config rc 0, `docker build` rc 0, Production `--migrate` without `App:PublicBaseUrl` rc 0 (1 history row), clean `dotnet/sdk:11.0` restore/format/Release build 0 warnings / 0 errors, 0 vulnerable packages, no discard arm over `AppError`/`Outcome`, `.claude/skills` identical to `.agents/skills`, 0 CR bytes |

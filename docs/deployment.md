@@ -47,9 +47,36 @@ then exits without starting another web server or running the admin-seed block.
 Normal deployment and API startup do not apply migrations automatically.
 
 Success prints `Database migrations completed successfully.` Failure logs the exception
-and exits with code 1. Running it again applies only migrations still pending. With the
-current SQL Server `sa` connection it can also create the missing `PatientBookingDb`.
+and exits with code 1. Running it again applies only migrations still pending. The `postgres`
+service creates `PatientBookingDb` on its first boot (`POSTGRES_DB`), so the migrator never has to.
 Check `/api/clinic` after the command succeeds.
+
+### PostgreSQL 18 first deploy and cutover from SQL Server (Phase 8)
+
+The root `docker-compose.yml` runs `postgres:18.7-alpine` as service `postgres` (no host port, volume
+`postgres-data` mounted at `/var/lib/postgresql`, healthcheck `pg_isready -h 127.0.0.1`). The API and the
+`migrator` wait for it to be healthy. Nothing is converted from SQL Server: the new volume starts empty and the
+old data stays where it is.
+
+1. In Dokploy's **Environment** editor, remove `MSSQL_SA_PASSWORD` and add `POSTGRES_USER` and
+   `POSTGRES_PASSWORD`. Compose refuses to start without both. Use an alphanumeric or hex password
+   (`openssl rand -hex 24`): `;`, `=`, `$`, quotes, and leading or trailing spaces break the plain
+   connection string or Compose interpolation. Never commit the values.
+2. Deploy so `postgres` becomes healthy, but do not send traffic to the API yet.
+3. Run the migrator once before the API handles requests: `dotnet PatientBooking.Api.dll --migrate` in the
+   `api` terminal, or the `migrator` service from the `tools` profile. It applies the single `InitialPostgres`
+   migration. The migration runs `CREATE COLLATION`, which needs `CREATE` on schema `public`, so the migrator
+   login must own the database. `POSTGRES_USER` does, because the image creates `POSTGRES_DB` for it.
+4. Start or restart the `api`. Admin seeding runs against an empty database, so supply the `ADMIN_SEED_*`
+   values from "Initial admin account" again. Patients, clinics, and bookings from SQL Server are not carried
+   over.
+5. Check `/health/ready` (it now checks PostgreSQL) and `/api/clinic`.
+
+The old VPS `sqlserver-data` volume is not touched by this deploy. Dropping it is a manual step for JP, taken only
+after the new database is confirmed healthy and nothing needs the old data. Do not script or automate it.
+
+Concurrent writes that lose an optimistic-concurrency race, a serialization failure (`40001`), or a deadlock
+(`40P01`) return `409` with `extensions.code` `database.concurrency-conflict`, so a client can retry.
 
 Create new migrations locally using EF tooling and commit them before deployment. This
 command only applies migrations; it does not generate them or support rollback targets.
@@ -165,7 +192,7 @@ into an empty entry, and startup rejects it. Credentials are never allowed (the 
 HSTS (`Strict-Transport-Security`, 30-day default) is sent outside Development. It runs after
 `UseForwardedHeaders`, so it sees Traefik's `X-Forwarded-Proto: https`.
 
-The container also serves `/health/live` (no dependencies) and `/health/ready` (checks SQL Server,
+The container also serves `/health/live` (no dependencies) and `/health/ready` (checks PostgreSQL,
 503 when it cannot connect). Both are anonymous, skip rate limiting, and are not in OpenAPI.
 
 ## Local Aspire AppHost versus what Dokploy deploys
@@ -184,7 +211,7 @@ project.
 Supply `RABBITMQ_USER` and `RABBITMQ_PASSWORD` in Dokploy's Compose **Environment** editor before
 first deploy - Compose maps them straight to the broker's `RABBITMQ_DEFAULT_USER`/`RABBITMQ_DEFAULT_PASS`
 and to the API's `RabbitMq__UserName`/`RabbitMq__Password`. AMQP (5672) has no host mapping, same as
-SQL Server - the API reaches the broker over the internal Compose network by service name and never
+PostgreSQL - the API reaches the broker over the internal Compose network by service name and never
 needs a published port. The management UI (15672) is published loopback-only
 (`127.0.0.1:15672:15672`) so it's reachable through an SSH tunnel but never from the public
 interface - binding to `127.0.0.1` rather than `0.0.0.0` is what keeps it non-public even though a
@@ -306,6 +333,11 @@ queue) with full `x-death` history for diagnosis - see
 
 ### One-time migration cutover from the old per-domain pipelines (this deploy only)
 
+> **Phase 8 note.** This runbook was written against SQL Server. The PostgreSQL cutover above starts from an empty
+> database that never held the legacy `BookingOutboxMessages`/`RegistrationOutboxMessages` tables or the old queues'
+> in-flight work, so the drain and migration-content steps apply only to a deployment still on the SQL Server
+> schema. The commands below use PostgreSQL syntax and service names so they match the current Compose file.
+
 This deploy replaces the previous two separate pipelines (`booking-confirmed` /
 `registration-confirmation`, each with their own outbox and dedup table) with the single
 `email-delivery` pipeline above. Booking and registration confirmation used to each run their own
@@ -326,8 +358,8 @@ its default always starts every non-tool-profile service together (see step 7).
 
 **Terminal labels used below:** **local PowerShell** (your own machine, outside the VPS),
 **VPS SSH** (an SSH session on the VPS host itself, not inside any container), **RabbitMQ
-terminal** / **SQL Server terminal** (Dokploy's container-terminal feature for the `rabbitmq` /
-`sqlserver` service), **Dokploy UI** (the web panel for anything other than a container terminal).
+terminal** / **PostgreSQL terminal** (Dokploy's container-terminal feature for the `rabbitmq` /
+`postgres` service, then `psql -U "$POSTGRES_USER" -d PatientBookingDb`), **Dokploy UI** (the web panel for anything other than a container terminal).
 
 **Placeholders, defined once:** `<domain>` is the API's public domain
 (`api.industrialhinterlands.cloud` per the Compose file's network comment - confirm in Dokploy's
@@ -461,11 +493,11 @@ response, is not. **Stop and investigate instead of proceeding to step 2 if eith
 returns a real HTTP response** - traffic is not actually blocked, and continuing risks a booking
 or registration landing after you've started treating the outboxes as drained.
 
-**Step 2 - drain the old outboxes.** *(SQL Server terminal)* They normally clear within seconds,
+**Step 2 - drain the old outboxes.** *(PostgreSQL terminal)* They normally clear within seconds,
 since `BookingOutboxDispatcher`/`RegistrationOutboxDispatcher` poll every 5s:
 ```sql
-SELECT COUNT(*) FROM BookingOutboxMessages WHERE DispatchedAtUtc IS NULL;
-SELECT COUNT(*) FROM RegistrationOutboxMessages WHERE DispatchedAtUtc IS NULL;
+SELECT COUNT(*) FROM "BookingOutboxMessages" WHERE "DispatchedAtUtc" IS NULL;
+SELECT COUNT(*) FROM "RegistrationOutboxMessages" WHERE "DispatchedAtUtc" IS NULL;
 ```
 Expected: both `0`. **If either is non-zero, wait and recheck rather than proceeding** - do not
 continue while a row could still be in flight, since nothing will dispatch it once step 6 stops
@@ -507,7 +539,7 @@ docker compose -p <project-name> --env-file .env -f <compose-file> ps -a api
 Expected: the second command shows state `exited` (`-a` is required here - `ps` without it can
 omit stopped containers). Using `stop`, not `down` or `rm`, is deliberate - it ends the process
 (so the dispatcher/consumer definitely stop, matching what steps 2-5 just confirmed is safe)
-without touching `sqlserver`, `rabbitmq`, their networks, or volumes. **This alone is not the
+without touching `postgres`, `rabbitmq`, their networks, or volumes. **This alone is not the
 rollback plan** - step 8 rebuilds the `api` service, and Compose recreating a service removes its
 prior container as part of that (see step 8's rollback note); the real fallback is the image
 tagged in step 0. **Do not proceed to step 7 until `ps -a` shows `exited`.**
@@ -515,7 +547,7 @@ tagged in step 0. **Do not proceed to step 7 until `ps -a` shows `exited`.**
 **Step 7 - advance the checkout through Dokploy itself, then run the migration and broker policy
 with no API process running.** This app builds its image from source on every deploy (the
 Dockerfile, not a pulled registry image - see the Compose file's own top comment), and the
-`migrator` service (`profiles: ["tools"]`, `depends_on: sqlserver` only - confirmed by reading
+`migrator` service (`profiles: ["tools"]`, `depends_on: postgres` only - confirmed by reading
 `docker-compose.yml`, so running it cannot start `api` as a side effect) builds from whatever
 commit is currently checked out in `<working_dir>`.
 
@@ -527,7 +559,7 @@ Domains-tab configuration (see "Locating the Dokploy project directory" above). 
 Dokploy's label-generation step, so the *next* time `api` is actually started (step 8), whatever
 process starts it needs to be Dokploy's own pipeline again, or those labels never get written and
 the domain silently stops routing to the new container. Dokploy's own **Deploy** button normally
-starts every non-tool-profile service (`sqlserver`, `rabbitmq`, `api`) together, with no separate
+starts every non-tool-profile service (`postgres`, `rabbitmq`, `api`) together, with no separate
 action that fetches new code without starting `api` - but Dokploy's Compose **Advanced** tab
 (from "Locating the Dokploy project directory" above) exposes a **Custom Command** override that
 fully replaces the command Dokploy runs at the end of its normal deploy pipeline (git pull, build,
@@ -543,7 +575,7 @@ using the exact project name and compose file(s) from "Locating the Dokploy proj
 above (repeat `-f` once per file if more than one was listed). Save, then trigger **Deploy**.
 
 Expected in the deploy log: the normal git-pull/build steps, then the migrator's own log line
-`Database migrations completed successfully.`, and no `api`/`sqlserver`/`rabbitmq` container
+`Database migrations completed successfully.`, and no `api`/`postgres`/`rabbitmq` container
 restart reported. **Stop here - do not proceed further - on any other outcome.** It is safe to
 just fix the cause and trigger **Deploy** again: the migration only applies pending changes and
 is documented as safe to re-run (see "The migration" below), and no API instance is running yet
@@ -666,8 +698,8 @@ in which case block it permanently as its own follow-up, separate from this main
 Create one real booking and one real patient registration through the live API and confirm both
 confirmation emails actually arrive at a real inbox within a few minutes - a clean migration and
 a correct policy are necessary but not sufficient, and this is the only check that proves the
-whole pipeline end to end. If either does not arrive, check `SentEmailNotifications` *(SQL Server
-terminal: `SELECT TOP 5 * FROM SentEmailNotifications ORDER BY SentAtUtc DESC;`)* and the
+whole pipeline end to end. If either does not arrive, check `SentEmailNotifications` *(PostgreSQL
+terminal: `SELECT * FROM "SentEmailNotifications" ORDER BY "SentAtUtc" DESC LIMIT 5;`)* and the
 `email-delivery`/`email-delivery.failed` queues in the RabbitMQ management UI before assuming the
 whole cutover failed - a single delivery hiccup doesn't necessarily mean the pipeline is broken.
 
@@ -694,7 +726,7 @@ removed with `rabbitmqctl clear_policy`; neither is required for the new pipelin
 
 ### Recovery from `email-delivery.failed` is manual, not automatic
 
-If SQL Server stays unavailable long enough for a delivery to exhaust its 3 attempts (each retry
+If PostgreSQL stays unavailable long enough for a delivery to exhaust its 3 attempts (each retry
 waits 1 second plus reject/redeliver latency, so this takes on the order of seconds, not minutes),
 the confirmation lands in the failed queue even though the underlying cause was transient and would
 have succeeded on a later retry. Nothing consumes the failed queue - `Program.cs` registers two
@@ -708,7 +740,7 @@ confirmed to have worked. Get Message(s) with Ack Mode "Nack message requeue fal
 loses the message for good. Never use the queue's **Purge Messages** action for this: it discards
 every message in the queue with no replay at all.
 
-To replay a message once the underlying problem (SQL Server, SMTP, etc.) is fixed, from the
+To replay a message once the underlying problem (PostgreSQL, SMTP, etc.) is fixed, from the
 management UI (`http://localhost:15672` through the SSH tunnel above):
 
 1. Open the `email-delivery.failed` queue's page and use **Get Message(s)** with **Ack Mode**

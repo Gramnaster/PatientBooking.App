@@ -1,12 +1,12 @@
 # PatientBooking.App
 
-Patient booking API on `net11.0` / C# 15 / ASP.NET Core 11 / EF Core 11 (SQL Server).
+Patient booking API on `net11.0` / C# 15 / ASP.NET Core 11 / EF Core 11 (PostgreSQL 18).
 Solo, personal/learning project. This file is the canonical instruction document for every
 coding agent in this repository: `CLAUDE.md` and `GEMINI.md` only import it, and Codex loads
 it natively. Edit policy here, never in those pointers.
 
 The repo is mid-way through a 13-phase modernization into a .NET 11 reference architecture
-(Phases 1 to 7 done, Phases 8 to 13 planned). Read
+(Phases 1 to 8 done, Phases 9 to 13 planned). Read
 [docs/net11-modernization-handoff.md](docs/net11-modernization-handoff.md) and only the
 `phase-N.md` (and `phase-N-tasks.md`, when present) you were assigned before working on that
 initiative.
@@ -52,11 +52,12 @@ PatientBooking.Api.Application     → feature slices (Features/<Area>/<UseCase>
 PatientBooking.Api.Infrastructure  → PatientBookingDbContext, configurations, migrations, Security, Identity, RabbitMQ, MailKit, Google; references Application, Domain
 PatientBooking.Api                 → presentation: Minimal API endpoints (Features/), background services, Program.cs; references Application, Infrastructure, ServiceDefaults
 PatientBooking.ServiceDefaults     → OpenTelemetry, service discovery, /health/live + /health/ready mapping; shared by hosts, references no layer
-PatientBooking.AppHost             → Aspire 17 local orchestration only (SQL Server, RabbitMQ, smtp4dev, Api, manual migrator); builds the Api, never deployed
+PatientBooking.AppHost             → Aspire 17 local orchestration only (PostgreSQL 18, RabbitMQ, smtp4dev, Api, manual migrator); builds the Api, never deployed
+PatientBooking.Benchmarks          → BenchmarkDotNet console project (Phase 8 baseline); not run by `dotnet test`, never deployed
 ```
 
 - **Local orchestration (Phase 7, done).** `aspire start --apphost PatientBooking.AppHost/PatientBooking.AppHost.csproj`
-  (or `aspire run`) boots SQL Server, RabbitMQ, smtp4dev, and the Api with the live OTel dashboard. `aspire` is
+  (or `aspire run`) boots PostgreSQL 18, RabbitMQ, smtp4dev, and the Api with the live OTel dashboard. `aspire` is
   not always on `PATH`; the WinGet link is `%LOCALAPPDATA%\Microsoft\WinGet\Links\aspire.exe`. The AppHost
   does not migrate: run `aspire resource migrator start` once. `docker/dev.compose.yaml` stays as the
   `dotnet watch` + Seq fallback. The AppHost never generates Dokploy's file; the hand-written root
@@ -100,6 +101,10 @@ PatientBooking.AppHost             → Aspire 17 local orchestration only (SQL S
   synchronous Identity email. Read
   [.claude/knowledge/rabbitmq-email-delivery.md](.claude/knowledge/rabbitmq-email-delivery.md)
   before touching RabbitMQ, the outbox, consumer retries, or email.
+- **PostgreSQL rules (Phase 8, ADR 009).** Never add `EnableRetryOnFailure()` (it breaks the 5 explicit
+  `BeginTransactionAsync` sites). `Clinic.Name` uses a nondeterministic ICU collation, so never apply `EF.Functions.ILike`,
+  `LIKE`, or regex to it: equality and ordering only. Concurrent writes to `RefreshToken` surface as
+  `database.concurrency-conflict` (409). The migrator login must own the database (`CREATE COLLATION`).
 - **PII stays encrypted.** `PersonalDataProtector` (Data Protection) encrypts personal columns
   and the HMAC `LookupProtector` makes them queryable. Never log PII at Information or below.
 - **Every endpoint is explicitly authorized.** `.RequireAuthorization(...)` or `.AllowAnonymous()`
@@ -113,7 +118,7 @@ PatientBooking.AppHost             → Aspire 17 local orchestration only (SQL S
 
 | Concern | Choice |
 |---|---|
-| Database | SQL Server via EF Core 11 (`Microsoft.EntityFrameworkCore.SqlServer`) |
+| Database | PostgreSQL 18 (`postgres:18.7-alpine`) via EF Core 11 (`Npgsql.EntityFrameworkCore.PostgreSQL` 11.0.0); one `NpgsqlDataSource` singleton, shadow `xmin` concurrency token, ICU collation on `Clinic.Name`, ADR 009 |
 | Auth | JWT Bearer + ASP.NET Core Identity (EF store) + Google sign-in (`Google.Apis.Auth`); table-derived roles (Admin/Employee/Patient) |
 | Messaging | `RabbitMQ.Client` 7.x (raw), transactional outbox |
 | Email | MailKit / MimeKit |
@@ -123,7 +128,7 @@ PatientBooking.AppHost             → Aspire 17 local orchestration only (SQL S
 | Observability | Serilog (console, file, Seq) for structured logs; OpenTelemetry (traces + metrics, OTLP) via `ServiceDefaults`, including RabbitMQ publish/consume spans |
 | Orchestration | Aspire 17 `AppHost` for local runs (`Aspire.Hosting.*` 17.0.2); Dokploy deploys the root `docker-compose.yml` |
 | API docs | `Microsoft.AspNetCore.OpenApi` + Scalar (not Swashbuckle) |
-| Tests | xUnit v3 on Microsoft.Testing.Platform, Testcontainers (SQL Server, RabbitMQ, smtp4dev) |
+| Tests | xUnit v3 on Microsoft.Testing.Platform, Testcontainers (PostgreSQL, RabbitMQ, smtp4dev), ArchUnitNET + CsCheck guardrails (zero Docker), BenchmarkDotNet in `PatientBooking.Benchmarks` |
 
 ## Build conventions
 

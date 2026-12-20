@@ -1,8 +1,8 @@
 # ASP.NET Core deployment with Dokploy
 
 Last checked against local source: 2026-09-09. Scope: PatientBooking portfolio app,
-ASP.NET Core/.NET 10, Docker Compose, Dokploy on a Hostinger VPS, SQL Server.
-Future PostgreSQL applications can reuse the workflow, with provider-specific changes.
+ASP.NET Core, Docker Compose, Dokploy on a Hostinger VPS. The database moved from SQL Server to
+PostgreSQL 18.7 in Phase 8 (ADR 009); the 2026-09 observations below were made on SQL Server.
 
 ## Read this before deployment work
 
@@ -55,8 +55,9 @@ Migration mode still skips bootstrap and normal startup still does not apply mig
 | VPS host terminal | Recovery using the actual Dokploy Compose project, files and environment. |
 
 First deployment requires the application database/schema as well as a healthy database
-server. The current SQL healthcheck runs `SELECT 1`; it does not establish that
-`PatientBookingDb` exists or contains the required schema.
+server. The current PostgreSQL healthcheck is `pg_isready -h 127.0.0.1 -U "$POSTGRES_USER" -d PatientBookingDb`
+(`-h 127.0.0.1` because the image's first-start temporary server listens on the socket only); it shows the
+server accepts connections, not that the schema exists. Run the migrator once before the API serves traffic.
 
 If the API cannot remain running, its terminal is unavailable. The optional `migrator`
 service in the `tools` profile supports manual recovery using the same runtime command.
@@ -100,18 +101,21 @@ and [Microsoft's NETSDK1064 guidance](https://learn.microsoft.com/en-us/dotnet/c
 
 ## Configuration caveats to recheck
 
-- Compose connects the API to `default` and external `dokploy-network`; SQL uses the
+- Compose connects the API to `default` and external `dokploy-network`; PostgreSQL uses the
   default network. Verify the Dokploy domain targets the API on port 8080 with the intended
   path handling. This note does not certify the remote domain/proxy settings.
 - The external network must exist; the Compose comment claiming unmodified local startup
   should not be treated as a verified prerequisite-free procedure.
-- SQL has no published host port. The existing SSH example targeting host `localhost:1433`
-  is incomplete for this configuration; establish a reachable destination before using it.
+- PostgreSQL has no published host port. An SSH tunnel to `localhost:5432` on the VPS reaches nothing
+  in this configuration; use the `postgres` container terminal (`psql`) or establish a reachable destination first.
 - API port `8080:8080` is published. Do not assume UFW alone prevents public access or
   justifies trusting every forwarded-header sender. Inspect actual networking and proxy
   trust. [Docker documents its interaction with host firewall rules](https://docs.docker.com/engine/network/packet-filtering-firewalls/).
-- SQL data uses a named volume and logs use a bind mount. Preserve the deployed volume
-  identity during recovery; never suggest deleting volumes to fix a missing database.
+- PostgreSQL data uses the named volume `postgres-data`, mounted at `/var/lib/postgresql` (PostgreSQL 18 keeps
+  `PGDATA` under `/var/lib/postgresql/18/docker`; mounting `/var/lib/postgresql/data` makes the image refuse to
+  start). Logs use a bind mount. Preserve the deployed volume identity during recovery; never suggest deleting
+  volumes to fix a missing database. The old VPS `sqlserver-data` volume is left in place by the cutover, and
+  dropping it is a manual step that needs JP's separate approval.
   Compose now mounts `api-keys` at `/app/keys`. The Dockerfile prepares that directory
   for the non-root app user with mode 700, inherited by a new empty named volume.
   This fixes the reported registration failure (`Access to the path '/app/keys' is denied`).
@@ -121,20 +125,21 @@ and [Microsoft's NETSDK1064 guidance](https://learn.microsoft.com/en-us/dotnet/c
   Filesystem permissions do not encrypt the key files or prevent VPS/Docker administrators
   from reading them. Back up the keys securely alongside the database.
 
-## PostgreSQL for future applications
+## PostgreSQL 18 (Phase 8)
 
-The manual migration entry point can follow the same host/DI pattern. Configure
-`Npgsql.EntityFrameworkCore.PostgreSQL` and `UseNpgsql` with versions compatible with the
-application's EF Core version; see [Npgsql's provider documentation](https://www.npgsql.org/efcore/).
+The application uses `Npgsql.EntityFrameworkCore.PostgreSQL` 11.0.0 with `postgres:18.7-alpine`; ADR 009 records
+the decisions. The deploy-time facts:
 
-SQL Server migrations are not a portable PostgreSQL schema. Generate and review migrations
-for the selected provider; applications supporting both need provider-specific migration
-sets. See [EF Core migrations with multiple providers](https://learn.microsoft.com/en-us/ef/core/managing-schemas/migrations/providers).
-
-Recheck connection strings, container image/version, initialization variables, data-volume
-paths, readiness checks, permissions, backup/restore tools, raw SQL and type mappings.
-Starting a new PostgreSQL application and moving existing SQL Server data are separate tasks.
-No PostgreSQL deployment or data conversion has been tested in this project.
+- Compose requires `POSTGRES_USER` and `POSTGRES_PASSWORD` (`${VAR:?...}`) and sets `POSTGRES_DB: PatientBookingDb`
+  so the database exists with that exact casing after the first boot. Use alphanumeric or hex passwords
+  (`openssl rand -hex 24`): `;`, `=`, `$`, quotes, and leading or trailing spaces break the plain connection string
+  or Compose interpolation.
+- The migrator creates a nondeterministic ICU collation (`CREATE COLLATION`), which needs `CREATE` on schema
+  `public`. The login must own the database; `POSTGRES_USER` does.
+- The new `postgres-data` volume starts empty. Nothing is converted from SQL Server data; the SQL Server migrations
+  were replaced by one `InitialPostgres` migration. The runbook for first deploy is in `docs/deployment.md`.
+- Run the migrator once before the API handles traffic, and re-supply the `ADMIN_SEED_*` values for the empty database.
+- This sequence has not been run on the VPS.
 
 ## Verification boundary and maintenance
 
@@ -196,7 +201,7 @@ process as `booking-confirmed` and can't be independently stopped. This is Rabbi
 documented way to force a target queue to reject every enqueue
 (quorum-queues#dead-lettering's "push back" wording).
 
-Recovery from `booking-confirmed.failed` is manual in all cases, including a SQL Server outage long
+Recovery from `booking-confirmed.failed` is manual in all cases, including a database outage long
 enough to exhaust the 3-attempt delivery limit - nothing in `Program.cs` consumes that queue. See
 `docs/deployment.md`'s "Recovery from booking-confirmed.failed is manual, not automatic" section for
 the exact management-UI replay procedure (get-message-then-republish, no Shovel plugin).
@@ -345,5 +350,5 @@ Compose change for a later phase and must use the value the live broker already 
 RabbitMQ's documented node-naming behavior and Docker's default hostname, not run on the VPS.
 
 Two other pre-existing items from the same review, both unchanged: `api` publishes `8080:8080` (the compose file's own
-comment says it is safe only while the VPS firewall blocks 8080), and the SQL Server healthcheck passes the SA password to `sqlcmd -P` in the process
-arguments inside the container.
+comment says it is safe only while the VPS firewall blocks 8080). The second item (the SQL Server healthcheck passing
+the SA password to `sqlcmd -P`) no longer applies: `pg_isready` takes no password.
