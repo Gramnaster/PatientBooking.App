@@ -73,7 +73,7 @@ public sealed class RabbitMqEmailPublisher(
     // exist; its retry/dead-letter behavior comes from a broker policy applied once via rabbitmqctl
     // set_policy (see docs/deployment.md's RabbitMQ section), not from arguments on email-delivery
     // itself. Deliberately not a definitions.json boot-time import - see
-    // .claude/knowledge/aspnet-dokploy-deployment.md for why that breaks default user/vhost seeding.
+    // docs/knowledge/aspnet-dokploy-deployment.md for why that breaks default user/vhost seeding.
     public static async Task DeclareTopologyAsync(IChannel channel, CancellationToken ct)
     {
         await channel.QueueDeclareAsync(

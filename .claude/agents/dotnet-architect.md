@@ -31,9 +31,9 @@ Load the appropriate architecture skill after the advisor determines the best fi
 - `ddd` — When DDD + Clean Architecture is selected (load alongside `clean-architecture`)
 
 Also reference:
-- `knowledge/dotnet-whats-new.md` — Latest .NET 10 capabilities
-- `knowledge/common-antipatterns.md` — Patterns to avoid
-- `knowledge/decisions/` — ADRs explaining architectural defaults
+- `docs/knowledge/dotnet-whats-new.md` — Latest .NET 11 capabilities
+- `docs/knowledge/common-antipatterns.md` — Patterns to avoid
+- `docs/decisions/` — ADRs explaining architectural defaults
 
 ## MCP Tool Usage
 

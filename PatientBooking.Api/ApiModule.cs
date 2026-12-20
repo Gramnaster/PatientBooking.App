@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Cors.Infrastructure;
@@ -18,7 +19,10 @@ internal static class ApiModule
 {
     public const string CorsPolicyName = "ApiCors";
 
-    public static IServiceCollection AddApi(this IServiceCollection services)
+    public static bool IsBuildTimeOpenApiGeneration() =>
+        string.Equals(Assembly.GetEntryAssembly()?.GetName().Name, "GetDocument.Insider", StringComparison.Ordinal);
+
+    public static IServiceCollection AddApi(this IServiceCollection services, bool isBuildTimeTooling = false)
     {
         services.ConfigureHttpJsonOptions(
             options => options.SerializerOptions.Converters.Add(new JsonStringEnumConverter())
@@ -40,8 +44,8 @@ internal static class ApiModule
             options.MimeTypes = [.. ResponseCompressionDefaults.MimeTypes, "application/problem+json"];
         });
 
-        ConfigureCors(services);
-        ConfigurePublicBaseUrl(services);
+        ConfigureCors(services, isBuildTimeTooling);
+        ConfigurePublicBaseUrl(services, isBuildTimeTooling);
 
         services.AddAuthorizationBuilder().AddPolicy(
             AuthorizationPolicies.AdminOrEmployee,
@@ -55,6 +59,7 @@ internal static class ApiModule
         // Learn more about configuring OpenAPI at https://aka.ms/aspnet/openapi
         services.AddOpenApi(options =>
         {
+            options.AddDocumentTransformer<OpenApiDocumentMetadataTransformer>();
             options.AddDocumentTransformer<BearerSecuritySchemeTransformer>();
             options.AddOperationTransformer<BearerSecurityRequirementOperationTransformer>();
         });
@@ -75,16 +80,20 @@ internal static class ApiModule
     }
 
     // Fail closed: no configured origin means no cross-origin access.
-    private static void ConfigureCors(IServiceCollection services)
+    private static void ConfigureCors(IServiceCollection services, bool isBuildTimeTooling)
     {
-        services
+        var corsBuilder = services
             .AddOptions<CorsSettings>()
             .BindConfiguration("Cors")
             .Validate(
                 settings => settings.AllowedOrigins.All(IsOrigin),
                 "Cors:AllowedOrigins entries must be exact origins (http/https scheme, host, optional port; no path, query, or fragment)."
-            )
-            .ValidateOnStart();
+            );
+
+        if (!isBuildTimeTooling)
+        {
+            corsBuilder.ValidateOnStart();
+        }
 
         services.AddCors();
         services.AddOptions<CorsOptions>().Configure<IOptions<CorsSettings>>((
@@ -101,15 +110,21 @@ internal static class ApiModule
     }
 
     // Outside Development the value is required and must be an https origin, because email links append paths to it.
-    private static void ConfigurePublicBaseUrl(IServiceCollection services) =>
-        services
+    private static void ConfigurePublicBaseUrl(IServiceCollection services, bool isBuildTimeTooling)
+    {
+        var appUrlBuilder = services
             .AddOptions<AppUrlSettings>()
             .BindConfiguration("App")
             .Validate<IHostEnvironment>(
                 (settings, environment) => IsValidPublicBaseUrl(settings.PublicBaseUrl, environment.IsDevelopment()),
                 "App:PublicBaseUrl must be an exact origin (scheme, host, optional port; no path, query, or fragment) and use https outside Development; it may be empty only in Development."
-            )
-            .ValidateOnStart();
+            );
+
+        if (!isBuildTimeTooling)
+        {
+            appUrlBuilder.ValidateOnStart();
+        }
+    }
 
     private static bool IsValidPublicBaseUrl(string value, bool isDevelopment)
     {

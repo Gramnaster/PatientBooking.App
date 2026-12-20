@@ -1,12 +1,12 @@
 {
-  "command-guard-and-allow": {
+  "fail-closed-pretooluse-guard": {
     "PreToolUse": [
       {
-        "matcher": "run_command",
+        "matcher": "edit_file|write_file|run_command|replace_file_content|multi_replace_file_content|write_to_file",
         "hooks": [
           {
             "type": "command",
-            "command": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File hooks/pre-run-command.ps1",
+            "command": "python -I -S hooks/pre_tool_guard.py --client antigravity",
             "timeout": 15
           }
         ]

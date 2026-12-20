@@ -95,7 +95,7 @@ Execution task plan: [phase-8-tasks.md](phase-8-tasks.md).
 ---
 
 ## Completed Implementation & Empirical Results (filled at Phase 8 close-out)
-Closed 2026-12-20, committed on `master` (a98f6b4..0de1337). Decision record: [ADR 009](../../.claude/knowledge/decisions/009-postgresql18-npgsql-cutover.md).
+Closed 2026-12-20, committed on `master` (a98f6b4..0de1337). Decision record: [ADR 009](../decisions/009-postgresql18-npgsql-cutover.md).
 
 ### What shipped
 

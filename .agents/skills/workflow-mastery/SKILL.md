@@ -85,7 +85,7 @@ Leave `git push`, `docker compose`, and anything touching the VPS or Dokploy off
 For a change touching three or more files or any architecture choice:
 
 1. Read the matching sources: `AGENTS.md` (Architecture) for placement, the
-   modernization handoff and its phase file for scope, `.claude/knowledge/` for prior lessons.
+   modernization handoff and its phase file for scope, `docs/knowledge/` and `docs/decisions/` for prior lessons.
 2. Write the plan with 3 to 6 checkable success criteria ("`GET /api/Booking/{id}` returns
    404 for another patient's booking, covered by a test").
 3. Ask a second session to attack the plan as a staff engineer before implementing.

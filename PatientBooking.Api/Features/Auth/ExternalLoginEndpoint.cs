@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Mvc;
 using PatientBooking.Api.Application.Features.Auth.Common;
@@ -14,12 +15,18 @@ internal sealed class ExternalLoginEndpoint : IEndpoint
             .MapPost("/api/Auth/external", HandleAsync)
             .WithName("ExternalLogin")
             .WithSummary("Signs in with a Google ID token.")
+            .WithDescription(
+                "Validates an external provider ID token and signs in or links the matching account. Returns 400 on validation, unsupported provider (auth.unsupported-provider), or identity rejection (auth.identity-rejected), 401 on invalid external token (auth.invalid-external-token), and 403 when the external email is unverified (auth.external-email-unverified) or the account is deactivated (auth.account-deactivated)."
+            )
             .WithTags("Auth")
+            .ProducesValidationProblem()
+            .ProducesProblem(StatusCodes.Status401Unauthorized)
+            .ProducesProblem(StatusCodes.Status403Forbidden)
             .AllowAnonymous();
     }
 
     private static async Task<Results<Ok<LoginResponseDto>, ProblemHttpResult>> HandleAsync(
-        [FromBody] ExternalLoginDto externalLoginDto,
+        [FromBody][Description("External provider name and ID token for federated sign-in.")] ExternalLoginDto externalLoginDto,
         ExternalLoginHandler handler,
         CancellationToken ct
     ) => OutcomeResults.ToOk(await handler.HandleAsync(externalLoginDto, ct));

@@ -12,7 +12,11 @@ internal sealed class ListSessionsEndpoint : IEndpoint
             .MapGet("/api/Auth/sessions", HandleAsync)
             .WithName("ListSessions")
             .WithSummary("Lists the caller's active sessions.")
+            .WithDescription(
+                "Returns all non-revoked refresh token sessions for the authenticated caller. Returns 401 when unauthenticated."
+            )
             .WithTags("Auth")
+            .ProducesProblem(StatusCodes.Status401Unauthorized)
             .RequireAuthorization();
     }
 

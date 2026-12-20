@@ -3,6 +3,9 @@
   <PropertyGroup>
 	<GenerateDocumentationFile>true</GenerateDocumentationFile>
 	<NoWarn>$(NoWarn);1591</NoWarn>
+	<OpenApiGenerateDocumentsOnBuild>true</OpenApiGenerateDocumentsOnBuild>
+	<OpenApiDocumentsDirectory>$(MSBuildThisFileDirectory)..\docs\openapi</OpenApiDocumentsDirectory>
+	<OpenApiGenerateDocumentsOptions>--file-name v1</OpenApiGenerateDocumentsOptions>
 
 	<UserSecretsId>a6c0da1f-e840-4008-afe1-d1d2c8ab67cf</UserSecretsId>
   </PropertyGroup>
@@ -11,6 +14,7 @@
 		<PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" />
 
 		<PackageReference Include="Microsoft.AspNetCore.OpenApi" />
+		<PackageReference Include="Microsoft.Extensions.ApiDescription.Server" PrivateAssets="all" />
 		<!-- Leave the EFCore Design here in the main project -->
 		<PackageReference Include="Microsoft.EntityFrameworkCore.Design">
 			<PrivateAssets>all</PrivateAssets>

@@ -26,7 +26,7 @@ CLI sessions.
    remove an entry only with proof (`file:line` or a commit hash), labeled `measured` or
    `inferred`. Add durable corrections from the sessions that memory lacks.
 4. **Compact.** Merge duplicates. Keep the file under 200 lines. If detail pushes it past 150,
-   move the detail to `.claude/knowledge/` or `docs/` and leave a one-line pointer. Use
+   move the detail to `docs/knowledge/` or `docs/` and leave a one-line pointer. Use
    American spelling and no em dashes.
 5. **Show the diff and wait.** Present a unified diff of every proposed change and a table of
    what was fixed, merged, or pruned with its proof. Write nothing until JP says yes.

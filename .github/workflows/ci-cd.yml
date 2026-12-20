@@ -14,6 +14,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
 
       - uses: actions/setup-dotnet@v6
         with:
@@ -22,6 +24,22 @@ jobs:
       - run: dotnet restore PatientBooking.App.slnx
       - run: dotnet format PatientBooking.App.slnx --verify-no-changes --no-restore
       - run: dotnet build PatientBooking.App.slnx -c Release --no-restore
+
+      - name: Verify OpenAPI 3.2 contract, descriptions, and breaking diffs
+        shell: bash
+        run: |
+          python3 -m unittest discover -s scripts -p "test_*.py"
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            BASELINE_REF="origin/${{ github.base_ref }}"
+          else
+            BASELINE_REF="HEAD~1"
+          fi
+          python3 scripts/check_openapi.py \
+            --spec docs/openapi/v1.json \
+            --check-committed-sync \
+            --baseline-git-ref "$BASELINE_REF" \
+            --approved docs/openapi/approved-breaking-changes.json
+
       # Testcontainers uses the runner's Docker; the fixtures generate their own keys, so no secrets.
       - run: dotnet test PatientBooking.App.slnx -c Release --no-build
 

@@ -33,28 +33,40 @@ public static class InfrastructureModule
     public static IServiceCollection AddInfrastructure(
         this IServiceCollection services,
         IConfiguration configuration,
-        IHostEnvironment environment
+        IHostEnvironment environment,
+        bool isBuildTimeTooling = false
     )
     {
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(configuration);
         ArgumentNullException.ThrowIfNull(environment);
 
-        // Fail fast at registration; the data source re-reads the value so host setting overrides still apply.
-        _ = GetConnectionString(configuration);
+        if (isBuildTimeTooling)
+        {
+            // Build-time OpenAPI generation inspects route metadata without connecting to PostgreSQL.
+            services.AddDbContext<PatientBookingDbContext>(
+                options => options.UseNpgsql("Host=localhost;Database=openapi_build")
+            );
+        }
+        else
+        {
+            // Fail fast at registration; the data source re-reads the value so host setting overrides still apply.
+            _ = GetConnectionString(configuration);
 
-        // The container owns the data source and disposes it on shutdown.
-        services.AddSingleton(sp => CreateDataSource(sp.GetRequiredService<IConfiguration>()));
-        services.AddDbContext<PatientBookingDbContext>(
-            (sp, options) => options.UseNpgsql(
-                sp.GetRequiredService<NpgsqlDataSource>(),
-                npgsql => npgsql.CommandTimeout(CommandTimeoutSeconds)
-            )
-        );
+            // The container owns the data source and disposes it on shutdown.
+            services.AddSingleton(sp => CreateDataSource(sp.GetRequiredService<IConfiguration>()));
+            services.AddDbContext<PatientBookingDbContext>(
+                (sp, options) => options.UseNpgsql(
+                    sp.GetRequiredService<NpgsqlDataSource>(),
+                    npgsql => npgsql.CommandTimeout(CommandTimeoutSeconds)
+                )
+            );
+        }
+
         services.AddScoped<IPatientBookingDbContext>(sp => sp.GetRequiredService<PatientBookingDbContext>());
 
-        AddSettings(services);
-        AddPersonalDataProtection(services, configuration, environment);
+        AddSettings(services, isBuildTimeTooling);
+        AddPersonalDataProtection(services, configuration, environment, isBuildTimeTooling);
         AddEmailAndMessaging(services);
         AddIdentityAdapters(services);
 
@@ -105,23 +117,27 @@ public static class InfrastructureModule
         return dataSourceBuilder.Build();
     }
 
-    private static void AddSettings(IServiceCollection services)
+    private static void AddSettings(IServiceCollection services, bool isBuildTimeTooling)
     {
-        services
+        var emailBuilder = services
             .AddOptions<EmailSettings>()
             .BindConfiguration("EmailSettings")
-            .ValidateDataAnnotations()
-            .ValidateOnStart();
-        services
+            .ValidateDataAnnotations();
+        var rabbitBuilder = services
             .AddOptions<RabbitMqSettings>()
             .BindConfiguration("RabbitMq")
-            .ValidateDataAnnotations()
-            .ValidateOnStart();
-        services
+            .ValidateDataAnnotations();
+        var lookupBuilder = services
             .AddOptions<LookupProtectionSettings>()
             .BindConfiguration("LookupProtection")
-            .ValidateDataAnnotations()
-            .ValidateOnStart();
+            .ValidateDataAnnotations();
+
+        if (!isBuildTimeTooling)
+        {
+            emailBuilder.ValidateOnStart();
+            rabbitBuilder.ValidateOnStart();
+            lookupBuilder.ValidateOnStart();
+        }
 
         // Optional: an empty ClientId makes every Google ID token fail audience validation.
         services.AddOptions<GoogleAuthSettings>().BindConfiguration("Authentication:Google");
@@ -131,25 +147,30 @@ public static class InfrastructureModule
     private static void AddPersonalDataProtection(
         IServiceCollection services,
         IConfiguration configuration,
-        IHostEnvironment environment
+        IHostEnvironment environment,
+        bool isBuildTimeTooling
     )
     {
         services.AddSingleton<IPersonalDataProtector, PersonalDataProtector>();
         services.AddSingleton<ILookupProtectorKeyRing, LookupProtectorKeyRing>();
         services.AddSingleton<ILookupProtector, LookupProtector>();
 
+        var dataProtectionBuilder = services.AddDataProtection().SetApplicationName(DataProtectionApplicationName);
+
+        if (isBuildTimeTooling)
+        {
+            return;
+        }
+
         // Data Protection's own key ring, persisted to disk so keys survive app restarts
         var dataProtectionKeyPath = configuration["DataProtection:KeyPath"];
-        services
-            .AddDataProtection()
-            .SetApplicationName(DataProtectionApplicationName)
-            .PersistKeysToFileSystem(
-                new DirectoryInfo(
-                    string.IsNullOrWhiteSpace(dataProtectionKeyPath)
-                        ? Path.Combine(environment.ContentRootPath, "keys")
-                        : dataProtectionKeyPath
-                )
-            );
+        dataProtectionBuilder.PersistKeysToFileSystem(
+            new DirectoryInfo(
+                string.IsNullOrWhiteSpace(dataProtectionKeyPath)
+                    ? Path.Combine(environment.ContentRootPath, "keys")
+                    : dataProtectionKeyPath
+            )
+        );
     }
 
     private static void AddEmailAndMessaging(IServiceCollection services)

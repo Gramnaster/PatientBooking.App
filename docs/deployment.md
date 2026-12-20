@@ -200,7 +200,7 @@ The container also serves `/health/live` (no dependencies) and `/health/ready` (
 `PatientBooking.AppHost` (Aspire 17) runs the stack on a developer machine only: `aspire start --apphost
 PatientBooking.AppHost/PatientBooking.AppHost.csproj`. Dokploy never sees it. Dokploy builds the root
 `Dockerfile` and runs the hand-written root `docker-compose.yml`, which is the single deploy source
-([ADR 008](../.claude/knowledge/decisions/008-aspire17-apphost-and-dokploy-compose.md) records why Aspire's
+([ADR 008](decisions/008-aspire17-apphost-and-dokploy-compose.md) records why Aspire's
 Compose publisher was probed and not adopted). Nothing in the Dokploy Environment tab, the volumes, or the
 rollback steps in this runbook changed with Phase 7. The Dockerfile gained one `COPY` line for
 `PatientBooking.ServiceDefaults`, so a deploy built from an older commit and a newer one differ only by that
@@ -286,7 +286,7 @@ one failed queue (`email-delivery.failed`), one dispatcher (`EmailOutboxDispatch
 consumer (`EmailDeliveryConsumer`). `BookingPlacement`/`RegisterHandler` each compose their own
 Subject/HtmlBody before staging a row - the shared consumer never inspects what kind of email it's
 sending, so adding another ordinary email type does not require another table, queue, dispatcher, or
-consumer. See `.claude/knowledge/rabbitmq-email-delivery.md` for the contributor walkthrough of
+consumer. See `docs/knowledge/rabbitmq-email-delivery.md` for the contributor walkthrough of
 adding a new email type.
 
 ### Retry/dead-letter policy (one-time, per broker)

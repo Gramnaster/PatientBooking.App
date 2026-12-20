@@ -46,7 +46,7 @@ See [../net11-modernization-handoff.md](../net11-modernization-handoff.md) for e
    - **Approval Gate:** Present the final Release `Dockerfile` and any hand-written Compose resource-limit tuning diff to JP before updating root `docker-compose.yml` or pushing to CI.
 
 4. **ADR `014` & Final Close-Out Docs:**
-   - Write `.claude/knowledge/decisions/014-conformance-r2r-and-k6-performance-baseline.md` recording the full empirical scorecard and the `InvariantGlobalization` verdict.
+   - Write `docs/decisions/014-conformance-r2r-and-k6-performance-baseline.md` recording the full empirical scorecard and the `InvariantGlobalization` verdict.
    - Update `AGENTS.md`, `docs/deployment.md`, `docs/net11-modernization-handoff.md` (Phase 13 DONE, final test floor, full scorecard), and sync `.claude/skills/` == `.agents/skills/`.
 
 ## 4. `IndustrialHinterlands.App` Transfer Matrix (Close-Out Reference)

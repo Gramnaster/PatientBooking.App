@@ -29,52 +29,63 @@ using Serilog;
 using Serilog.Enrichers.Span;
 using Serilog.Events;
 
-Log.Logger = new LoggerConfiguration()
-    .MinimumLevel
-    .Information()
-    .MinimumLevel
-    .Override("Microsoft", LogEventLevel.Warning)
-    .MinimumLevel
-    .Override("Microsoft.Hosting.Lifetime", LogEventLevel.Information)
-    .MinimumLevel
-    .Override("Microsoft.EntityFrameworkCore", LogEventLevel.Warning)
-    .Enrich
-    .FromLogContext()
-    .Enrich
-    .WithSpan()
-    .WriteTo
-    .Console(formatProvider: CultureInfo.InvariantCulture)
-    .WriteTo
-    .File("Logs/log-.txt", formatProvider: CultureInfo.InvariantCulture, rollingInterval: RollingInterval.Day)
-    .CreateBootstrapLogger();
+bool isBuildTimeOpenApi = ApiModule.IsBuildTimeOpenApiGeneration();
+
+if (!isBuildTimeOpenApi)
+{
+    Log.Logger = new LoggerConfiguration()
+        .MinimumLevel
+        .Information()
+        .MinimumLevel
+        .Override("Microsoft", LogEventLevel.Warning)
+        .MinimumLevel
+        .Override("Microsoft.Hosting.Lifetime", LogEventLevel.Information)
+        .MinimumLevel
+        .Override("Microsoft.EntityFrameworkCore", LogEventLevel.Warning)
+        .Enrich
+        .FromLogContext()
+        .Enrich
+        .WithSpan()
+        .WriteTo
+        .Console(formatProvider: CultureInfo.InvariantCulture)
+        .WriteTo
+        .File("Logs/log-.txt", formatProvider: CultureInfo.InvariantCulture, rollingInterval: RollingInterval.Day)
+        .CreateBootstrapLogger();
+}
 
 try
 {
-    var migrateOnly = args.Contains("--migrate", StringComparer.Ordinal);
-    Log.Information(migrateOnly ? "Applying database migrations..." : "Starting the PatientBooking API...");
+    var migrateOnly = !isBuildTimeOpenApi && args.Contains("--migrate", StringComparer.Ordinal);
+    if (!isBuildTimeOpenApi)
+    {
+        Log.Information(migrateOnly ? "Applying database migrations..." : "Starting the PatientBooking API...");
+    }
 
     var builder = WebApplication.CreateBuilder(
         args.Where(arg => !string.Equals(arg, "--migrate", StringComparison.Ordinal)).ToArray()
     );
 
-    builder.Host.UseSerilog(
-        (context, services, configuration) => configuration
-            .ReadFrom
-            .Configuration(context.Configuration)
-            .ReadFrom
-            .Services(services)
-            .Enrich
-            .FromLogContext()
-            .Enrich
-            .WithSpan()
-            .Enrich
-            .WithProperty("Application", builder.Environment.ApplicationName)
-    );
+    if (!isBuildTimeOpenApi)
+    {
+        builder.Host.UseSerilog(
+            (context, services, configuration) => configuration
+                .ReadFrom
+                .Configuration(context.Configuration)
+                .ReadFrom
+                .Services(services)
+                .Enrich
+                .FromLogContext()
+                .Enrich
+                .WithSpan()
+                .Enrich
+                .WithProperty("Application", builder.Environment.ApplicationName)
+        );
+    }
 
     builder.AddServiceDefaults();
 
     // PostgreSQL, Identity stores' DbContext, PII protection, SMTP, RabbitMQ, HIBP, Google
-    builder.Services.AddInfrastructure(builder.Configuration, builder.Environment);
+    builder.Services.AddInfrastructure(builder.Configuration, builder.Environment, isBuildTimeOpenApi);
 
     // Built-in Minimal API endpoints
     builder
@@ -97,18 +108,33 @@ try
         .AddEntityFrameworkStores<PatientBookingDbContext>();
 
     // Adds JWT as the default scheme
-    builder
+    var jwtOptionsBuilder = builder
         .Services
         .AddOptions<JwtSettings>()
         .BindConfiguration("JwtSettings")
-        .ValidateDataAnnotations()
-        .ValidateOnStart();
+        .ValidateDataAnnotations();
+
+    if (!isBuildTimeOpenApi)
+    {
+        jwtOptionsBuilder.ValidateOnStart();
+    }
 
     // Fail fast if key is missing rather than issuing tokens none can validate
     var jwtSettings = builder.Configuration.GetSection("JwtSettings").Get<JwtSettings>() ?? new JwtSettings();
+    string signingKey;
     if (string.IsNullOrWhiteSpace(jwtSettings.Key))
     {
-        throw new InvalidOperationException("JwtSettings:Key is not configured");
+        if (!isBuildTimeOpenApi)
+        {
+            throw new InvalidOperationException("JwtSettings:Key is not configured");
+        }
+
+        // Build-time OpenAPI generation registers JwtBearer so BearerSecuritySchemeTransformer emits the scheme without secrets.
+        signingKey = new string('0', 32);
+    }
+    else
+    {
+        signingKey = jwtSettings.Key;
     }
 
     builder
@@ -129,7 +155,7 @@ try
                 ValidateIssuerSigningKey = true,
                 ValidIssuer = jwtSettings.Issuer,
                 ValidAudience = jwtSettings.Audience,
-                IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtSettings.Key)),
+                IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(signingKey)),
                 ClockSkew = TimeSpan.Zero, // Default is 5 mins
             };
             options.Events = new JwtBearerEvents
@@ -162,8 +188,11 @@ try
     builder.Services.AddSingleton(TimeProvider.System);
 
     // Outbox → RabbitMQ → SMTP background pipeline
-    builder.Services.AddHostedService<EmailDeliveryConsumer>();
-    builder.Services.AddHostedService<EmailOutboxDispatcher>();
+    if (!isBuildTimeOpenApi)
+    {
+        builder.Services.AddHostedService<EmailDeliveryConsumer>();
+        builder.Services.AddHostedService<EmailOutboxDispatcher>();
+    }
 
     builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
 
@@ -224,7 +253,7 @@ try
     });
 
     // Minimal API surface: JSON, binding, authorization policies (AddAuthorizationBuilder), and OpenAPI
-    builder.Services.AddApi();
+    builder.Services.AddApi(isBuildTimeOpenApi);
 
     var app = builder.Build();
 
@@ -241,8 +270,9 @@ try
         return;
     }
 
-    await using (var scope = app.Services.CreateAsyncScope())
+    if (!isBuildTimeOpenApi)
     {
+        await using var scope = app.Services.CreateAsyncScope();
         await AdminBootstrapper.SeedAsync(
             scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>(),
             scope.ServiceProvider.GetRequiredService<PatientBookingDbContext>(),

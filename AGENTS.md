@@ -24,6 +24,8 @@ speculative abstractions that do not buy correctness, security, or measured spee
 - **Model routing.** Claude Code: Sonnet for routine work, Haiku `scout` for read-only
   lookups, Opus for multi-file/design work, ask JP before Fable. Codex: default model for
   scoped edits, `scout` for lookups, higher reasoning for multi-file/design work.
+  Antigravity (`Gemini Neon XHigh`, ~10%) owns upfront planning, `/grill-me`, and hard root-cause diagnosis; **Claude Code** on Claude Pro (~80%: Sonnet workhorse, Opus hard slices, Haiku lookups/reporting) executes directly from the approved plan.
+  **Codex** (`gpt-6.3-astra xhigh`, ~10%) runs backup architecture checks and independent diff reviews; spill over to Antigravity Claude 5.5 or Gemini Helium only when Claude Pro hits quota limits.
 - **Context discipline.** Query `cwm-roslyn-navigator` before reading files (`find_symbol`,
   `find_references`, `get_symbol_source`, `get_endpoint_map`, `get_diagnostics`,
   `get_project_graph`). Read in full only files you plan to edit. Give a subagent one
@@ -38,8 +40,7 @@ speculative abstractions that do not buy correctness, security, or measured spee
   `PatientBooking.Api.exe` after a smoke run (it locks build output).
 - **JP writes his own code.** Outside an explicitly assigned task (such as a modernization
   phase), suggest changes instead of editing source, config, or infra files.
-- **Work directly on `master`.** No feature branches. Commits still need JP's ask, and pushes
-  still need his approval.
+- **Work directly on `master`.** No feature branches. On an explicitly assigned task, agents may stage scoped paths, commit, and run normal `git push origin master` directly once all required checks (build, format, tests, OpenAPI check, and cross-family diff review where required) pass. Never stage local-only files (`.claude/settings.local.json`, `.codex/config.toml`), never run destructive flags (`--force`, `--no-verify`, `reset --hard`, `clean -f`), and still stop for JP on governance/CI edits, production deploys, ambiguous decisions, or after 3 failed tries.
 
 ## Architecture
 
@@ -65,7 +66,7 @@ PatientBooking.Benchmarks          → BenchmarkDotNet console project (Phase 8 
 
 - **Presentation is Minimal APIs (Phase 5, done).** One `internal sealed <UseCase>Endpoint : IEndpoint`
   per feature in `PatientBooking.Api/Features/<Area>/`, mapping a full literal route, `.WithName`,
-  `.WithSummary`, explicit auth, and a static `HandleAsync` that takes the slice handler and
+  `.WithSummary`, `.WithDescription`, explicit auth, and a static `HandleAsync` that takes the slice handler and
   `CancellationToken` and returns a `TypedResults` union through `OutcomeResults.ToOk`/`ToNoContent`.
   `ApiModule.MapApi()` maps every `IEndpoint` (reflection, sorted by name) under one group carrying
   `BindingFailureFilterFactory` and `RequestValidationFilterFactory`, so a new route never edits
@@ -90,7 +91,7 @@ PatientBooking.Benchmarks          → BenchmarkDotNet console project (Phase 8 
 
 - **Migrations are manual.** `Program.cs` keeps the `--migrate` CLI mode; never auto-migrate at
   startup. For deployment, Docker/Dokploy, or deployed migrations read
-  [.claude/knowledge/aspnet-dokploy-deployment.md](.claude/knowledge/aspnet-dokploy-deployment.md)
+  [docs/knowledge/aspnet-dokploy-deployment.md](docs/knowledge/aspnet-dokploy-deployment.md)
   and [docs/deployment.md](docs/deployment.md). Use the local tool: `dotnet tool restore`, then
   `dotnet ef ...` (pinned `dotnet-ef` 11.x in `.config/dotnet-tools.json`).
 - **Background email is one pipeline.** `EmailOutboxMessage` rows are written in the business
@@ -99,7 +100,7 @@ PatientBooking.Benchmarks          → BenchmarkDotNet console project (Phase 8 
   dead-lettering, expiry checks, and `SentEmailNotifications` dedup. Booking and registration
   confirmations use it; resend-confirmation, password reset, and login notification are still
   synchronous Identity email. Read
-  [.claude/knowledge/rabbitmq-email-delivery.md](.claude/knowledge/rabbitmq-email-delivery.md)
+  [docs/knowledge/rabbitmq-email-delivery.md](docs/knowledge/rabbitmq-email-delivery.md)
   before touching RabbitMQ, the outbox, consumer retries, or email.
 - **PostgreSQL rules (Phase 8, ADR 009).** Never add `EnableRetryOnFailure()` (it breaks the 5 explicit
   `BeginTransactionAsync` sites). `Clinic.Name` uses a nondeterministic ICU collation, so never apply `EF.Functions.ILike`,
@@ -127,7 +128,7 @@ PatientBooking.Benchmarks          → BenchmarkDotNet console project (Phase 8 
 | Errors | C# 15 `Outcome`/`Outcome<T>` unions over a `closed` `AppError` for expected failures, ProblemDetails with `extensions.code` via `Errors/Problems.cs` + `GlobalExceptionHandler` |
 | Observability | Serilog (console, file, Seq) for structured logs; OpenTelemetry (traces + metrics, OTLP) via `ServiceDefaults`, including RabbitMQ publish/consume spans |
 | Orchestration | Aspire 17 `AppHost` for local runs (`Aspire.Hosting.*` 17.0.2); Dokploy deploys the root `docker-compose.yml` |
-| API docs | `Microsoft.AspNetCore.OpenApi` + Scalar (not Swashbuckle) |
+| API docs | `Microsoft.AspNetCore.OpenApi` + `Microsoft.Extensions.ApiDescription.Server` (build-time `docs/openapi/v1.json`) + Scalar (not Swashbuckle); verified by `scripts/check_openapi.py` (ADR 010) |
 | Tests | xUnit v3 on Microsoft.Testing.Platform, Testcontainers (PostgreSQL, RabbitMQ, smtp4dev), ArchUnitNET + CsCheck guardrails (zero Docker), BenchmarkDotNet in `PatientBooking.Benchmarks` |
 
 ## Build conventions
@@ -166,8 +167,9 @@ mandates beyond the existing encryption, requirements traceability) unless the p
 Run from the repo root. Each must pass before reporting work done.
 
 ```sh
-dotnet build PatientBooking.App.slnx                               # 0 warnings, 0 errors
+dotnet build PatientBooking.App.slnx                               # 0 warnings, 0 errors (also exports docs/openapi/v1.json)
 dotnet format PatientBooking.App.slnx --verify-no-changes          # exit 0
+python scripts/check_openapi.py --spec docs/openapi/v1.json --approved docs/openapi/approved-breaking-changes.json
 dotnet test PatientBooking.App.slnx                                # needs Docker Desktop running
 ```
 
@@ -206,12 +208,14 @@ plugin. Never add a generic skill under the repo: a repo copy shadows the user-l
 The repo `minimal-api` and `verify` override their user-level namesakes on purpose: they
 carry this repo's `IEndpoint` shape and Done-means gate.
 
-Read the matching knowledge file before the work it covers:
+Read the matching provider-neutral knowledge file under `docs/` before the work it covers:
 
-- `.claude/knowledge/dotnet-whats-new.md`: .NET 11 / C# 15 / ASP.NET Core 11 / EF Core 11 features.
-- `.claude/knowledge/security-vulnerability-review-catalog.md`: security audits and reviews.
-- `.claude/knowledge/common-antipatterns.md`: async, EF Core, or DI code.
-- `.claude/knowledge/aspnet-dokploy-deployment.md` and `rabbitmq-email-delivery.md`: see above.
+- `docs/knowledge/dotnet-whats-new.md`: .NET 11 / C# 15 / ASP.NET Core 11 / EF Core 11 features.
+- `docs/knowledge/security-vulnerability-review-catalog.md`: security audits and reviews.
+- `docs/knowledge/common-antipatterns.md`: async, EF Core, or DI code.
+- `docs/knowledge/aspnet-dokploy-deployment.md` and `docs/knowledge/rabbitmq-email-delivery.md`: see above.
+- `docs/decisions/`: ADRs (including `template.md` for new architecture or package decisions).
+- `docs/openapi/v1.json`: build-time OpenAPI 3.2 contract (checked by `scripts/check_openapi.py`).
 - `.claude/dotnet-agent-kit-SOURCE.md`: changing or refreshing agent config.
 
 Hooks are documented in `.claude/hooks/README.md` (Codex: `.codex/hooks/README.md`).

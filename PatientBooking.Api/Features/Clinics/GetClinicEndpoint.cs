@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using Microsoft.AspNetCore.Http.HttpResults;
 using PatientBooking.Api.Application.Features.Clinics.Common;
 using PatientBooking.Api.Application.Features.Clinics.GetClinic;
@@ -13,12 +14,17 @@ internal sealed class GetClinicEndpoint : IEndpoint
             .MapGet("/api/Clinic/{id:int}", HandleAsync)
             .WithName("GetClinic")
             .WithSummary("Gets a clinic.")
+            .WithDescription(
+                "Returns public details for a single clinic. Returns 400 for an invalid clinic id and 404 when the clinic does not exist (clinics.not-found)."
+            )
             .WithTags("Clinic")
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status404NotFound)
             .AllowAnonymous();
     }
 
     private static async Task<Results<Ok<GetClinicDto>, ProblemHttpResult>> HandleAsync(
-        int id,
+        [Description("Clinic identifier to retrieve.")] int id,
         GetClinicHandler handler,
         CancellationToken ct
     ) => OutcomeResults.ToOk(await handler.HandleAsync(id, ct));

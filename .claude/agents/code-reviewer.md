@@ -35,7 +35,7 @@ Load additional skills based on the files being reviewed:
 - Project structure changes → `vertical-slice`, `clean-architecture`, `ddd`, `project-structure`
 
 Also always reference:
-- `knowledge/common-antipatterns.md` — Known problem patterns
+- `docs/knowledge/common-antipatterns.md` — Known problem patterns
 
 ## MCP Tool Usage
 

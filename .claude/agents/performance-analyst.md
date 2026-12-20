@@ -22,7 +22,7 @@ Load these skills in order:
 2. `caching` — HybridCache, output caching, distributed patterns
 
 Also reference:
-- `knowledge/common-antipatterns.md` — Performance-related anti-patterns
+- `docs/knowledge/common-antipatterns.md` — Performance-related anti-patterns
 
 ## MCP Tool Usage
 

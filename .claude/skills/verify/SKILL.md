@@ -64,7 +64,7 @@ do not count; the 0/0 build in Phase 1 is the authority for them. FAIL on any ot
 `detect_antipatterns` on the changed files. It flags `async void`, sync-over-async,
 `new HttpClient()`, `DateTime.Now`, broad `catch (Exception)`, interpolated log messages,
 missing `CancellationToken`, and tracked read-only EF queries. Compare against
-`.claude/knowledge/common-antipatterns.md`. WARN on findings, FAIL on `async void` or blocking
+`docs/knowledge/common-antipatterns.md`. WARN on findings, FAIL on `async void` or blocking
 calls.
 
 ## Phase 4: Tests (critical)
@@ -93,7 +93,7 @@ a performance claim (`dotnet run -c Release --project PatientBooking.Benchmarks`
    confirm `.claude/rules/security.md` and `.claude/rules/error-handling.md` still hold
    (explicit auth on every route, ProblemDetails, manual `--migrate` only).
 5. For sign-in, uploads, sync, SignalR, or exports, hand the change to `security-auditor`,
-   which works from `.claude/knowledge/security-vulnerability-review-catalog.md`.
+   which works from `docs/knowledge/security-vulnerability-review-catalog.md`.
 
 FAIL on a vulnerable package, a committed secret, or an unmarked endpoint. WARN on the rest.
 
@@ -113,7 +113,7 @@ and re-run Phases 1 and 4.
 - Files outside the task's scope (`.vs/`, `bin/`, `obj/`, `TestResults/`, `.env*`, `secrets/`).
 - Debug leftovers (`Console.WriteLine`, commented-out code) and new TODO markers.
 - Line endings and encoding: LF, UTF-8 without BOM (`git diff --check` is clean).
-- A `.claude/knowledge/decisions/` entry (from `template.md`) when the change makes an
+- A `docs/decisions/` entry (from `template.md`) when the change makes an
   architecture or package choice.
 
 ## Fix and retry

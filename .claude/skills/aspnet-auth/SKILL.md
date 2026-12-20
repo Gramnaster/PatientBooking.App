@@ -75,4 +75,4 @@ Phase 2 owns the GoogleAuth/JwtSettings configuration bugs and the HIBP fix list
 `docs/net11-modernization-handoff.md`. Do not fix them opportunistically in other work.
 
 Hand reviews of this area to the `security-auditor` subagent and use
-`.claude/knowledge/security-vulnerability-review-catalog.md`.
+`docs/knowledge/security-vulnerability-review-catalog.md`.

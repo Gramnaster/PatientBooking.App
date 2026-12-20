@@ -12,7 +12,12 @@ internal sealed class TwoFactorSetupEndpoint : IEndpoint
             .MapGet("/api/Auth/2fa/setup", HandleAsync)
             .WithName("TwoFactorSetup")
             .WithSummary("Returns the authenticator key and URI for two-factor setup.")
+            .WithDescription(
+                "Returns the shared authenticator key and otpauth URI so the authenticated caller can enroll an authenticator app. Returns 401 when unauthenticated and 404 when the user does not exist (auth.user-not-found)."
+            )
             .WithTags("Auth")
+            .ProducesProblem(StatusCodes.Status401Unauthorized)
+            .ProducesProblem(StatusCodes.Status404NotFound)
             .RequireAuthorization();
     }
 

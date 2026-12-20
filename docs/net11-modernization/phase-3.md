@@ -45,7 +45,7 @@ See [../net11-modernization-handoff.md](../net11-modernization-handoff.md) for e
 ## Completed Implementation & Empirical Results (filled at Phase 3 close-out)
 
 Status: DONE 2026-12-19, committed on `master` (`e310cd0`..`26bf2b1`). Decision record:
-[ADR-006](../../.claude/knowledge/decisions/006-csharp15-union-outcomes.md).
+[ADR-006](../decisions/006-csharp15-union-outcomes.md).
 
 ### Baseline before any edit (`measured`)
 - `master` at `ca94595`, tree clean apart from `.claude/settings.local.json`. Docker 29.10.1 running.

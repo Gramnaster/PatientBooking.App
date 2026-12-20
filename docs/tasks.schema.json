@@ -1,0 +1,149 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Gramnaster/PatientBooking.App/docs/tasks.schema.json",
+  "title": "PatientBooking.App Slice Ledger Record",
+  "description": "Schema for each JSON Lines record in the root Git-tracked tasks.jsonl slice ledger. Append-only by default; the latest record for a given task_id represents current state.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "task_id",
+    "base_commit",
+    "attempt_count",
+    "approval_hash",
+    "cancelled",
+    "status",
+    "title",
+    "updated_at"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 1,
+      "description": "Ledger record schema version."
+    },
+    "task_id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9._-]{1,63}$",
+      "description": "Stable lowercase slug identifying the slice."
+    },
+    "base_commit": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{7,40}$",
+      "description": "Git commit SHA on master from which this slice starts."
+    },
+    "attempt_count": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Monotonic count of execution attempts for this slice."
+    },
+    "approval_hash": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "SHA-256 hex digest of the human-approved plan or diff, or null before approval."
+    },
+    "cancelled": {
+      "type": "boolean",
+      "description": "True when the slice is explicitly cancelled and must not be resumed."
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "pending",
+        "in_progress",
+        "awaiting_approval",
+        "approved",
+        "completed",
+        "failed",
+        "cancelled"
+      ],
+      "description": "Current lifecycle state of the slice."
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 160,
+      "description": "Short human-readable summary of the slice."
+    },
+    "owner": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "description": "Agent or human role currently responsible for the slice."
+    },
+    "updated_at": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+      "description": "UTC ISO-8601 timestamp when this record was written (calendar-validated in tests)."
+    },
+    "notes": {
+      "type": "string",
+      "maxLength": 500,
+      "description": "Optional verification evidence or handoff notes."
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "cancelled": {
+            "const": true
+          }
+        },
+        "required": [
+          "cancelled"
+        ]
+      },
+      "then": {
+        "properties": {
+          "status": {
+            "const": "cancelled"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "cancelled"
+          }
+        },
+        "required": [
+          "status"
+        ]
+      },
+      "then": {
+        "properties": {
+          "cancelled": {
+            "const": true
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "approved"
+          }
+        },
+        "required": [
+          "status"
+        ]
+      },
+      "then": {
+        "properties": {
+          "approval_hash": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        }
+      }
+    }
+  ]
+}

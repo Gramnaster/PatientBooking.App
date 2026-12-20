@@ -8,7 +8,7 @@ description: >
 # Security Rules
 
 For audits, code reviews, and security-sensitive feature work, read and apply
-`../knowledge/security-vulnerability-review-catalog.md`. Its surface inventory and evidence states
+`docs/knowledge/security-vulnerability-review-catalog.md`. Its surface inventory and evidence states
 are the reusable review contract; the rules below are mandatory baselines, not complete scan coverage.
 
 ## Secrets Management

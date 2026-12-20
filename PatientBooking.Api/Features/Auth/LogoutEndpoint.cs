@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Mvc;
 using PatientBooking.Api.Application.Features.Auth.Common;
@@ -16,12 +17,17 @@ internal sealed class LogoutEndpoint : IEndpoint
             .MapPost("/api/Auth/logout", HandleAsync)
             .WithName("Logout")
             .WithSummary("Revokes the given refresh token.")
+            .WithDescription(
+                "Revokes the specified refresh token belonging to the authenticated caller. Returns 400 on validation errors and 401 when unauthenticated."
+            )
             .WithTags("Auth")
+            .ProducesValidationProblem()
+            .ProducesProblem(StatusCodes.Status401Unauthorized)
             .RequireAuthorization();
     }
 
     private static async Task<Results<NoContent, ProblemHttpResult>> HandleAsync(
-        [FromBody] RefreshTokenRequestDto requestDto,
+        [FromBody][Description("Refresh token to revoke for the current session.")] RefreshTokenRequestDto requestDto,
         LogoutHandler handler,
         CancellationToken ct
     ) => OutcomeResults.ToNoContent(await handler.HandleAsync(requestDto.RefreshToken, ct));

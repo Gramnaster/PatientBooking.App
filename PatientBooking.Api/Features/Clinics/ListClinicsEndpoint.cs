@@ -13,6 +13,7 @@ internal sealed class ListClinicsEndpoint : IEndpoint
             .MapGet("/api/Clinic", HandleAsync)
             .WithName("ListClinics")
             .WithSummary("Lists clinics.")
+            .WithDescription("Returns all active clinics available for browsing and booking.")
             .WithTags("Clinic")
             .AllowAnonymous();
     }

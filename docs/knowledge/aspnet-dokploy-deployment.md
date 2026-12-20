@@ -10,7 +10,7 @@ The user runs remote commands and deployments. Routine schema updates must remai
 manually triggered from the Dokploy **api container terminal**. Do not replace this
 with automatic migrations on every API startup without a new user request.
 
-Use [the deployment runbook](../../docs/deployment.md) for executable project instructions.
+Use [the deployment runbook](../deployment.md) for executable project instructions.
 This note records decisions and troubleshooting evidence; keep the runbook as the single
 source for the full procedure.
 
@@ -228,7 +228,7 @@ queue pair (`email-delivery` / `email-delivery.failed`) instead of two (`booking
 manual (no Shovel plugin) replay procedure both carry over unchanged, just pointed at the new
 queue names. See
 [RabbitMQ email delivery knowledge](rabbitmq-email-delivery.md) for the full pipeline and
-[the deployment runbook](../../docs/deployment.md#one-time-migration-cutover-from-the-old-per-domain-pipelines-this-deploy-only)
+[the deployment runbook](../deployment.md#one-time-migration-cutover-from-the-old-per-domain-pipelines-this-deploy-only)
 for the exact one-time cutover steps (drain both old outboxes/queues before deploying, apply the
 new policy, old tables retained as inert history). Not verified on the VPS - only locally.
 

@@ -85,7 +85,7 @@ See [../net11-modernization-handoff.md](../net11-modernization-handoff.md) for e
 5. **Hand-Written Compose Update (Approval Gate) & ADR `010`:**
    - Update `docker/dev.compose.yaml` and `.env.example` / `docker/.env.dev.example` with `valkey/valkey:9.2.2-alpine` (`--maxmemory 128mb --maxmemory-policy allkeys-lru`, `${VALKEY_PASSWORD}`).
    - Present the exact hand-written diff adding `valkey` to root `docker-compose.yml` (no public `6379`, `${VALKEY_PASSWORD}`, `api` depending on `valkey: service_started`) and **stop for JP's approval** before editing root `docker-compose.yml`.
-   - Write `.claude/knowledge/decisions/010-hybridcache-valkey-passkeys-and-zero-reflection-hotpaths.md` and update `AGENTS.md`, `aspnet-auth` skill (both copies), and `docs/deployment.md`.
+   - Write `docs/decisions/010-hybridcache-valkey-passkeys-and-zero-reflection-hotpaths.md` and update `AGENTS.md`, `aspnet-auth` skill (both copies), and `docs/deployment.md`.
 
 ## 4. Verification Gate (Phase 9)
 1. `dotnet build PatientBooking.App.slnx -c Release` -> **0 warnings / 0 errors**.

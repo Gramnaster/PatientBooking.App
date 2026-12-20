@@ -99,7 +99,7 @@ data. Nothing in the codebase reads or writes them after this migration. The mig
 copies every row from both old `Sent*Notifications` tables into the new
 `SentEmailNotifications` (matched by `Id`, idempotent) so a legacy notification ID that
 somehow gets replayed later is still recognized as already-sent. See
-[the deployment runbook](../../docs/deployment.md#one-time-migration-cutover-from-the-old-per-domain-pipelines-this-deploy-only)
+[the deployment runbook](../deployment.md#one-time-migration-cutover-from-the-old-per-domain-pipelines-this-deploy-only)
 for the exact step sequence: block new writes at the VPS's `DOCKER-USER` iptables/ip6tables
 chain (not a plain `ufw deny` - Docker's published-port traffic bypasses ufw's `INPUT`/`OUTPUT`
 chains entirely, confirmed against Docker's own firewall docs), not by disabling the API's
@@ -260,7 +260,7 @@ places together, deliberately, rather than re-pulling the floating tag.
 
 ## Deployment decisions
 
-Use the [deployment runbook](../../docs/deployment.md#rabbitmq) for exact commands.
+Use the [deployment runbook](../deployment.md#rabbitmq) for exact commands.
 Keep command maintenance there rather than copying a second runsheet into this file.
 
 - The queue is a durable quorum queue. Mutable retry/DLX settings are broker policy,
@@ -311,7 +311,7 @@ Keep command maintenance there rather than copying a second runsheet into this f
 
 Sources: [RabbitMQ access control](https://www.rabbitmq.com/docs/access-control),
 [management permissions](https://www.rabbitmq.com/docs/management#permissions).
-Commands: [existing-broker account setup](../../docs/deployment.md#existing-broker-account-setup).
+Commands: [existing-broker account setup](../deployment.md#existing-broker-account-setup).
 
 ## Verification lessons and remaining checks
 

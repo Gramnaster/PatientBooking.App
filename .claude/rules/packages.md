@@ -15,4 +15,4 @@ description: >
 - License traps: MediatR 13+ and AutoMapper 15+ are dual-licensed (RPL or commercial), FluentAssertions 8+ and MassTransit 9 are commercial. This repo uses none of them: services are called directly, mapping is Mapperly, tests use `Assert`, and messaging is raw `RabbitMQ.Client`.
 - With `TreatWarningsAsErrors`, NuGet audit warnings (NU1901 to NU1904) fail restore. After any package change, `dotnet list PatientBooking.App.slnx package --vulnerable --include-transitive` reports nothing, and the build stays at 0 warnings.
 - Tools are local: `.config/dotnet-tools.json` pins `dotnet-ef` 11.x. Run `dotnet tool restore` instead of relying on the global tool.
-- Record a new package choice in `.claude/knowledge/decisions/` (from `template.md`) in the same change.
+- Record a new package choice in `docs/decisions/` (from `template.md`) in the same change.

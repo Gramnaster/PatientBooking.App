@@ -38,4 +38,4 @@ rules apply it; where a generic kit default differs, this file and `AGENTS.md` w
 
 ## Choosing or changing architecture
 
-- Use the `architecture-advisor` skill and the `dotnet-architect` subagent for structural decisions, and record the decision in `.claude/knowledge/decisions/`.
+- Use the `architecture-advisor` skill and the `dotnet-architect` subagent for structural decisions, and record the decision in `docs/decisions/`.

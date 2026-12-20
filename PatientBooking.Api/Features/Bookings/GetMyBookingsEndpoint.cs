@@ -14,7 +14,12 @@ internal sealed class GetMyBookingsEndpoint : IEndpoint
             .MapGet("/api/Booking", HandleAsync)
             .WithName("GetMyBookings")
             .WithSummary("Lists the caller's own bookings, most recent appointment first.")
+            .WithDescription(
+                "Lists all bookings belonging to the authenticated Patient, ordered from most recent appointment first. Returns 401 when unauthenticated and 403 without a Patient profile (bookings.patient-profile-missing)."
+            )
             .WithTags("Booking")
+            .ProducesProblem(StatusCodes.Status401Unauthorized)
+            .ProducesProblem(StatusCodes.Status403Forbidden)
             .RequireAuthorization(new AuthorizeAttribute { Roles = "Patient" });
     }
 

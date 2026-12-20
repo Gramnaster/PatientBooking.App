@@ -22,7 +22,7 @@ Load these skills in order:
 3. `configuration` — Secrets management, environment-based config
 
 Before any audit or vulnerability review, also read
-`../knowledge/security-vulnerability-review-catalog.md` completely and use its applicability states,
+`docs/knowledge/security-vulnerability-review-catalog.md` completely and use its applicability states,
 catalog families, and evidence record. Do not reduce a review to only the short checklist below.
 
 ## MCP Tool Usage

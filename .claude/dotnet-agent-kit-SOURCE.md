@@ -20,7 +20,7 @@
 | `rules/architecture.md` | Previous PatientBooking | Controllers-vs-Minimal-API conflict removed: `IEndpoint` Minimal APIs since Phase 5 |
 | `rules/security.md`, `error-handling.md` | Previous PatientBooking | Repo specifics added (user-secrets, Data Protection key ring, Result codes) |
 | `rules/agents.md`, `git-workflow.md`, `hooks.md`, `performance.md`, `priorities.md` | Previous PatientBooking | Kept; hook paths fixed |
-| `knowledge/dotnet-whats-new.md` | New | Full .NET 11 / C# 15 / ASP.NET Core 11 / EF Core 11 coverage, checked against Microsoft Learn "What's new" pages on 2026-12-18 |
+| `docs/knowledge/dotnet-whats-new.md` | New | Full .NET 11 / C# 15 / ASP.NET Core 11 / EF Core 11 coverage, checked against Microsoft Learn "What's new" pages on 2026-12-18 (moved from `.claude/knowledge/` to provider-neutral `docs/knowledge/` in Phase 2) |
 | `agents/scout` (+ `.agents/`, `.gemini/`, `.codex/` copies) | IndustrialHinterlands | Project name |
 | Other `agents/*` and `.codex/agents/*.toml` | Previous PatientBooking | Codex pointers now read `AGENTS.md` and `.agents/skills/` |
 | `skills/checkpoint`, `verify`, `wrap-up`, `workflow-mastery` | IndustrialHinterlands | Examples, paths, solution name, and change-type extras rewritten for this repo |
