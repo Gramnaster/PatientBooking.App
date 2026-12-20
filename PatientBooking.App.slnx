@@ -21,5 +21,6 @@
   <Project Path="PatientBooking.Api/PatientBooking.Api.csproj" />
   <Project Path="PatientBooking.Api.Tests/PatientBooking.Api.Tests.csproj" />
   <Project Path="PatientBooking.AppHost/PatientBooking.AppHost.csproj" />
+  <Project Path="PatientBooking.Benchmarks/PatientBooking.Benchmarks.csproj" />
   <Project Path="PatientBooking.ServiceDefaults/PatientBooking.ServiceDefaults.csproj" />
 </Solution>

@@ -148,6 +148,11 @@ dotnet_diagnostic.MA0048.severity = none
 [PatientBooking.Api.Tests/**.cs]
 dotnet_diagnostic.CA1515.severity = none
 
+# BenchmarkDotNet requires public benchmark classes (CA1515) and instance [Benchmark] methods (CA1822).
+[PatientBooking.Benchmarks/*.cs]
+dotnet_diagnostic.CA1515.severity = none
+dotnet_diagnostic.CA1822.severity = none
+
 # EF Core migrations are tool-generated. Per project policy all analyzer diagnostics are
 # disabled for these files — we do not hand-edit generated migration code.
 [**/Migrations/*.cs]

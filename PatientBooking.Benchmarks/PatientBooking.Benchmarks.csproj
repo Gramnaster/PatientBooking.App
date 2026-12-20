@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsTestProject>false</IsTestProject>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- DataProtectionProvider.Create lives in the ASP.NET Core shared framework. -->
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="BenchmarkDotNet" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\PatientBooking.Api.Common\PatientBooking.Api.Common.csproj" />
+    <ProjectReference Include="..\PatientBooking.Api.Domain\PatientBooking.Api.Domain.csproj" />
+    <ProjectReference Include="..\PatientBooking.Api.Application\PatientBooking.Api.Application.csproj" />
+    <ProjectReference Include="..\PatientBooking.Api.Infrastructure\PatientBooking.Api.Infrastructure.csproj" />
+  </ItemGroup>
+
+</Project>
