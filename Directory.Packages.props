@@ -64,6 +64,9 @@
          10.25.0.139117 (Directory.Build.props) vs 10.29.0.143774 (per-project <Update>)
          drift that existed before Central Package Management. -->
     <PackageVersion Include="SonarAnalyzer.CSharp" Version="10.29.0.143774" />
+    <!-- Test-only: architecture rules and property-based tests -->
+    <PackageVersion Include="CsCheck" Version="5.0.2" />
+    <PackageVersion Include="TngTech.ArchUnitNET" Version="0.13.5" />
     <PackageVersion Include="Testcontainers" Version="4.17.0" />
     <PackageVersion Include="Testcontainers.PostgreSql" Version="4.17.0" />
     <PackageVersion Include="Testcontainers.RabbitMq" Version="4.17.0" />
