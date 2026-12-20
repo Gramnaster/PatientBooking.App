@@ -3,22 +3,25 @@
 # builds the Dockerfile directly from this repo and manages the deploy. `docker compose up --build`
 # still works unmodified for local dev.
 services:
-  sqlserver:
-    image: mcr.microsoft.com/mssql/server:2022-latest
+  postgres:
+    image: postgres:18.7-alpine
     restart: unless-stopped
     environment:
-      ACCEPT_EULA: "Y"
-      MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD}
+      POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      # Creates the database on the first start of an empty volume; the api and migrator connect to it.
+      POSTGRES_DB: PatientBookingDb
     volumes:
-      - sqlserver-data:/var/opt/mssql
+      # PostgreSQL 18+ images keep PGDATA at /var/lib/postgresql/18/docker, so the volume mounts the
+      # parent directory. Mounting /var/lib/postgresql/data makes the image refuse to start.
+      - postgres-data:/var/lib/postgresql
     # No host port mapping - the api service reaches this over the internal Compose network by
-    # service name regardless, and exposing 1433 on a public VPS puts the sa login in reach of the
-    # whole internet. For ad hoc SSMS/Azure Data Studio access, SSH-tunnel instead:
-    # ssh -L 1433:localhost:1433 <user>@<vps-host>
+    # service name regardless, and exposing 5432 on a public VPS puts the database login in reach of
+    # the whole internet. For ad hoc access, SSH to the VPS and open psql inside the container:
+    # docker exec -it <postgres-container> psql -U <POSTGRES_USER> -d PatientBookingDb
     healthcheck:
-      # mssql-tools18 (not mssql-tools) ships in this image as of SQL Server 2022 CU14 - the -C
-      # flag trusts the server cert since ODBC 18 defaults to encrypted connections.
-      test: /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "$$MSSQL_SA_PASSWORD" -C -Q "SELECT 1"
+      # -h 127.0.0.1: the image's first-start temporary server listens on the socket only.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$$POSTGRES_USER\" -d PatientBookingDb"]
       interval: 10s
       timeout: 5s
       retries: 10
@@ -58,10 +61,9 @@ services:
     restart: unless-stopped
     depends_on:
       # service_healthy (not the default service_started) waits for the healthcheck above to pass
-      # before starting the api container - SQL Server accepts the TCP connection well before it's
-      # actually ready to serve queries, and Program.cs's admin-seed block queries the database
+      # before starting the api container - Program.cs's admin-seed block queries the database
       # eagerly at startup.
-      sqlserver:
+      postgres:
         condition: service_healthy
       # Deliberately service_started, not service_healthy - the whole point of the outbox pattern
       # (BookingOutboxDispatcher) is that the api must start and keep serving requests even if the
@@ -70,7 +72,7 @@ services:
         condition: service_started
     environment:
       ASPNETCORE_ENVIRONMENT: Production
-      ConnectionStrings__PatientBookingDbConnectionString: "Server=sqlserver,1433;Database=PatientBookingDb;User Id=sa;Password=${MSSQL_SA_PASSWORD};TrustServerCertificate=True"
+      ConnectionStrings__PatientBookingDbConnectionString: "Host=postgres;Port=5432;Database=PatientBookingDb;Username=${POSTGRES_USER};Password=${POSTGRES_PASSWORD}"
       JwtSettings__Key: ${JWT_SETTINGS_KEY}
       LookupProtection__Key: ${LOOKUP_PROTECTION_KEY}
       # Public https URL of the API (no secret). Email links use it; the API refuses to start without it.
@@ -105,7 +107,7 @@ services:
       # UI (Domains tab), not here.
       - "8080:8080"
     networks:
-      # "default" keeps this on the same Compose network as sqlserver; dokploy-network is what
+      # "default" keeps this on the same Compose network as postgres; dokploy-network is what
       # lets Traefik actually reach this container to route api.industrialhinterlands.cloud to it.
       - default
       - dokploy-network
@@ -121,13 +123,13 @@ services:
       dockerfile: Dockerfile
     profiles: ["tools"]
     depends_on:
-      sqlserver:
+      postgres:
         condition: service_healthy
     environment:
       # Migration mode builds the application host and resolves the DbContext, so it needs the
       # same connection string, JWT key, and lookup-protection key as the API.
       ASPNETCORE_ENVIRONMENT: Production
-      ConnectionStrings__PatientBookingDbConnectionString: "Server=sqlserver,1433;Database=PatientBookingDb;User Id=sa;Password=${MSSQL_SA_PASSWORD};TrustServerCertificate=True"
+      ConnectionStrings__PatientBookingDbConnectionString: "Host=postgres;Port=5432;Database=PatientBookingDb;Username=${POSTGRES_USER};Password=${POSTGRES_PASSWORD}"
       JwtSettings__Key: ${JWT_SETTINGS_KEY}
       LookupProtection__Key: ${LOOKUP_PROTECTION_KEY}
     entrypoint:
@@ -136,7 +138,7 @@ services:
       - --migrate
 
 volumes:
-  sqlserver-data:
+  postgres-data:
   api-keys:
   rabbitmq-data:
 

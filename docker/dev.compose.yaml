@@ -1,50 +1,37 @@
 # Local dev infrastructure only - NOT the production deploy shape.
 # The API itself runs on the host via `dotnet run`/`dotnet watch`; this file just gives it
-# something to talk to. See ../docker-compose.yml for the VPS deploy compose (api + sqlserver,
+# something to talk to. See ../docker-compose.yml for the VPS deploy compose (api + postgres,
 # built from the root Dockerfile) - that one is unrelated to this one.
 #
 # Usage (from repo root):
 #   copy docker/.env.dev.example to docker/.env.dev and adjust if the defaults collide with
 #   something else already running, then:
 #
-#   docker compose -f docker/dev.compose.yaml --env-file docker/.env.dev --profile sqlserver up -d
+#   docker compose -f docker/dev.compose.yaml --env-file docker/.env.dev --profile postgres up -d
 #
-# Swap/add profiles for whatever this project needs:
-#   --profile postgres   instead of/alongside sqlserver, if the project targets Postgres
+# Add profiles for whatever else this project needs:
 #   --profile rabbitmq   adds RabbitMQ + its management UI
 # Seq and smtp4dev have no profile - they're cheap enough to always run.
 name: patientbooking-app-dev
 
 services:
-  sqlserver:
-    image: mcr.microsoft.com/mssql/server:2022-latest
-    profiles: ["sqlserver"]
-    restart: unless-stopped
-    environment:
-      ACCEPT_EULA: "Y"
-      MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:-YourStrong@Passw0rd}
-    ports:
-      - "${SQLSERVER_PORT:-1433}:1433"
-    volumes:
-      - sqlserver-data:/var/opt/mssql
-    healthcheck:
-      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P \"$$MSSQL_SA_PASSWORD\" -C -Q 'SELECT 1' || exit 1"]
-      interval: 10s
-      timeout: 5s
-      retries: 10
-
   postgres:
-    image: postgres:17-alpine
+    image: postgres:18.7-alpine
     profiles: ["postgres"]
     restart: unless-stopped
     environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
     ports:
-      - "${POSTGRES_PORT:-5432}:5432"
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     volumes:
-      - postgres-data:/var/lib/postgresql/data
+      # PostgreSQL 18+ images keep PGDATA at /var/lib/postgresql/18/docker, so the volume mounts the
+      # parent directory. A /var/lib/postgresql/data mount makes the 18 image refuse to start.
+      # postgres18-data, not postgres-data: an older PG17 volume holds an incompatible cluster.
+      - postgres18-data:/var/lib/postgresql
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      # -h 127.0.0.1: the image's first-start temporary server listens on the socket only.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$$POSTGRES_USER\""]
       interval: 5s
       timeout: 5s
       retries: 5
@@ -89,7 +76,6 @@ services:
       start_period: 20s
 
 volumes:
-  sqlserver-data:
-  postgres-data:
+  postgres18-data:
   seq-data:
   rabbitmq-data:
