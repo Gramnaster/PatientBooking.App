@@ -33,11 +33,11 @@ An empty admin email disables bootstrap. Existing volumes and account records ar
 
 ## Apply migrations
 
-Deploy the latest code through Dokploy, open the **api** container terminal (working
-directory `/app`), and run:
+Deploy the latest code through Dokploy, open the **api** container terminal (Dokploy opens
+in `/`, not `/app`), and run:
 
 ```sh
-dotnet PatientBooking.Api.dll --migrate
+cd /app && dotnet PatientBooking.Api.dll --migrate
 ```
 
 No VPS SSH session, Compose project name, or `.env` path is needed in that terminal.
@@ -63,7 +63,7 @@ old data stays where it is.
    (`openssl rand -hex 24`): `;`, `=`, `$`, quotes, and leading or trailing spaces break the plain
    connection string or Compose interpolation. Never commit the values.
 2. Deploy so `postgres` becomes healthy, but do not send traffic to the API yet.
-3. Run the migrator once before the API handles requests: `dotnet PatientBooking.Api.dll --migrate` in the
+3. Run the migrator once before the API handles requests: `cd /app && dotnet PatientBooking.Api.dll --migrate` in the
    `api` terminal, or the `migrator` service from the `tools` profile. It applies the single `InitialPostgres`
    migration. The migration runs `CREATE COLLATION`, which needs `CREATE` on schema `public`, so the migrator
    login must own the database. `POSTGRES_USER` does, because the image creates `POSTGRES_DB` for it.
@@ -249,9 +249,9 @@ HTTP 200), so Dokploy needs no `docker login` on the VPS. If you ever switch the
    `rabbitmqctl set_policy email-delivery-retry-limit ...` command in "Retry/dead-letter policy" below, then confirm
    it with `rabbitmqctl list_policies`.
 4. The staging service is named `api-staging`, not `api`, because the service name is its DNS alias on the shared
-   external `dokploy-network` (inferred). Two services called `api` would let Traefik load-balance production
-   traffic onto staging. In the staging application's **Domains** tab, target the service `api-staging` on port
-   8080, and confirm each domain reaches the right stack.
+   external `dokploy-network` (verified live on staging). Two services called `api` would let Traefik load-balance
+   production traffic onto staging. In the staging application's **Domains** tab, target the service `api-staging` on
+   port 8080, and confirm each domain reaches the right stack.
 5. Turn off **Auto Deploy** and any deploy webhooks on both compose applications, so the script is the only thing
    that starts a deploy. The script reads the environment, edits one line, and writes it back, which is not atomic,
    so keep a single operator or workflow touching a stack's environment at a time.
