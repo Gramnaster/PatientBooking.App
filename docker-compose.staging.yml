@@ -1,0 +1,120 @@
+# Staging deploy shape - the same stack as docker-compose.yml, deployed as its own Dokploy Compose
+# application with its own environment, named volumes, and database. Two deliberate differences:
+#   1. The migrator is not behind the "tools" profile. It runs on every deploy and the api waits for
+#      it to exit 0, so staging always applies pending migrations before serving traffic. Production
+#      keeps migrations manual (see docs/deployment.md); never copy this behavior there.
+#   2. Loopback host ports default to 8081 and 15673, so staging can share a VPS with production.
+# The api and migrator run the same digest-pinned GHCR image (API_IMAGE) that production receives.
+services:
+  postgres:
+    image: postgres:18.7-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      POSTGRES_DB: PatientBookingDb
+    volumes:
+      # PostgreSQL 18+ images keep PGDATA at /var/lib/postgresql/18/docker, so the volume mounts the
+      # parent directory.
+      - postgres-data:/var/lib/postgresql
+    # No host port mapping: the api and migrator reach this over the internal Compose network.
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$$POSTGRES_USER\" -d PatientBookingDb"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+  rabbitmq:
+    # Same pin as docker-compose.yml, PatientBooking.Api.Tests, and docker/dev.compose.yaml.
+    image: rabbitmq:4.3.4-management-alpine
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:?set RABBITMQ_USER}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?set RABBITMQ_PASSWORD}
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+    ports:
+      # Loopback-only, never the public interface. AMQP (5672) stays unpublished.
+      - "127.0.0.1:${RABBITMQ_MGMT_HOST_PORT:-15673}:15672"
+    healthcheck:
+      test: rabbitmq-diagnostics check_port_connectivity
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+  # Named api-staging, not api: both stacks join the external dokploy-network, where the service name
+  # is a DNS alias, so two services called api would load-balance production traffic onto staging.
+  api-staging:
+    image: ${API_IMAGE:?set API_IMAGE}
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      # The api starts only after this deploy's migrator exited 0, so a failed migration stops the
+      # deploy instead of serving requests against an old schema.
+      migrator:
+        condition: service_completed_successfully
+      # service_started, not service_healthy: the email outbox keeps confirmations until the broker
+      # is reachable, so the api must serve requests without it.
+      rabbitmq:
+        condition: service_started
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ConnectionStrings__PatientBookingDbConnectionString: "Host=postgres;Port=5432;Database=PatientBookingDb;Username=${POSTGRES_USER};Password=${POSTGRES_PASSWORD}"
+      JwtSettings__Key: ${JWT_SETTINGS_KEY}
+      LookupProtection__Key: ${LOOKUP_PROTECTION_KEY}
+      # Public https URL of the staging API (no secret). Email links use it; the API refuses to start without it.
+      App__PublicBaseUrl: ${PUBLIC_BASE_URL}
+      EmailSettings__SmtpHost: ${EMAIL_SETTINGS_SMTP_HOST}
+      EmailSettings__SmtpPort: ${EMAIL_SETTINGS_SMTP_PORT}
+      EmailSettings__Username: ${EMAIL_SETTINGS_USERNAME}
+      EmailSettings__Password: ${EMAIL_SETTINGS_PASSWORD}
+      Authentication__Google__ClientId: ${GOOGLE_CLIENT_ID}
+      RabbitMq__HostName: rabbitmq
+      RabbitMq__Port: 5672
+      RabbitMq__UserName: ${RABBITMQ_USER}
+      RabbitMq__Password: ${RABBITMQ_PASSWORD}
+      RabbitMq__VirtualHost: /
+      AdminSeed__Email: ${ADMIN_SEED_EMAIL:-}
+      AdminSeed__Password: ${ADMIN_SEED_PASSWORD:-}
+      AdminSeed__FirstName: ${ADMIN_SEED_FIRST_NAME:-}
+      AdminSeed__LastName: ${ADMIN_SEED_LAST_NAME:-}
+    volumes:
+      - ./Logs:/app/Logs
+      # Staging has its own Data Protection key ring, separate from production's.
+      - api-keys:/app/keys
+    ports:
+      # Traefik reaches the api over dokploy-network; this loopback mapping is for SSH-side checks.
+      - "127.0.0.1:${API_HOST_PORT:-8081}:8080"
+    networks:
+      - default
+      - dokploy-network
+
+  # Runs dotnet PatientBooking.Api.dll --migrate on every staging deploy (no profile, no restart).
+  migrator:
+    image: ${API_IMAGE:?set API_IMAGE}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      # Migration mode builds the application host and resolves the DbContext, so it needs the
+      # same connection string, JWT key, and lookup-protection key as the API.
+      ASPNETCORE_ENVIRONMENT: Production
+      ConnectionStrings__PatientBookingDbConnectionString: "Host=postgres;Port=5432;Database=PatientBookingDb;Username=${POSTGRES_USER};Password=${POSTGRES_PASSWORD}"
+      JwtSettings__Key: ${JWT_SETTINGS_KEY}
+      LookupProtection__Key: ${LOOKUP_PROTECTION_KEY}
+    entrypoint:
+      - dotnet
+      - PatientBooking.Api.dll
+      - --migrate
+
+volumes:
+  postgres-data:
+  api-keys:
+  rabbitmq-data:
+
+networks:
+  dokploy-network:
+    external: true

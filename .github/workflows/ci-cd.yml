@@ -12,6 +12,14 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    # packages: write is only used by the push-to-master login below. Fork pull requests get a
+    # read-only token regardless, and the login step is skipped for every pull request.
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      # Digest-pinned reference, set only when the image was pushed (push to master).
+      image_ref: ${{ github.event_name == 'push' && format('ghcr.io/gramnaster/patientbooking-api@{0}', steps.build.outputs.digest) || '' }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -43,11 +51,93 @@ jobs:
       # Testcontainers uses the runner's Docker; the fixtures generate their own keys, so no secrets.
       - run: dotnet test PatientBooking.App.slnx -c Release --no-build
 
-      # Dokploy builds this same Dockerfile directly from the repo on deploy - no GHCR push here
-      # anymore. Build it (unpushed) so a broken Dockerfile fails fast in CI instead of only
-      # surfacing when Dokploy tries to deploy it.
+      # Pull requests build the image without pushing, so a broken Dockerfile fails fast. A push to
+      # master publishes it to GHCR; Dokploy then pulls the immutable digest and never builds.
       - uses: docker/setup-buildx-action@v4
-      - uses: docker/build-push-action@v7
+
+      - name: Compute image tags
+        id: meta
+        if: github.event_name == 'push'
+        shell: bash
+        run: |
+          {
+            echo "tags<<EOF"
+            echo "ghcr.io/gramnaster/patientbooking-api:sha-${GITHUB_SHA::7}"
+            echo "ghcr.io/gramnaster/patientbooking-api:latest"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      - uses: docker/login-action@v4
+        if: github.event_name == 'push'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - id: build
+        uses: docker/build-push-action@v7
         with:
           context: .
-          push: false
+          push: ${{ github.event_name == 'push' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/Gramnaster/PatientBooking.App
+
+  deploy-staging:
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: staging
+      url: ${{ vars.DEPLOY_BASE_URL }}
+    concurrency:
+      group: deploy-staging
+      cancel-in-progress: false
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # Secrets reach the script only through env, never through shell interpolation.
+      - name: Deploy digest to staging and smoke-test it
+        shell: bash
+        env:
+          DOKPLOY_URL: ${{ secrets.DOKPLOY_URL }}
+          DOKPLOY_API_KEY: ${{ secrets.DOKPLOY_API_KEY }}
+          DOKPLOY_COMPOSE_ID: ${{ secrets.DOKPLOY_COMPOSE_ID }}
+          DEPLOY_BASE_URL: ${{ vars.DEPLOY_BASE_URL || secrets.DEPLOY_BASE_URL }}
+          API_IMAGE: ${{ needs.build.outputs.image_ref }}
+        run: python3 scripts/dokploy_deploy.py
+
+  # Skipped until the ENABLE_PROD_DEPLOY repository variable is "true" (Phase 3 Stage 3B). Add
+  # required reviewers to the production environment before enabling it.
+  deploy-production:
+    needs: [build, deploy-staging]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master' && vars.ENABLE_PROD_DEPLOY == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: production
+      url: ${{ vars.DEPLOY_BASE_URL }}
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Deploy the staging-verified digest to production and smoke-test it
+        shell: bash
+        env:
+          DOKPLOY_URL: ${{ secrets.DOKPLOY_URL }}
+          DOKPLOY_API_KEY: ${{ secrets.DOKPLOY_API_KEY }}
+          DOKPLOY_COMPOSE_ID: ${{ secrets.DOKPLOY_COMPOSE_ID }}
+          DEPLOY_BASE_URL: ${{ vars.DEPLOY_BASE_URL || secrets.DEPLOY_BASE_URL }}
+          API_IMAGE: ${{ needs.build.outputs.image_ref }}
+        run: python3 scripts/dokploy_deploy.py

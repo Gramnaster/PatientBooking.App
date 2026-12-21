@@ -1,7 +1,8 @@
 # VPS deploy shape - a single Docker host running both containers, no orchestrator, no Azure
-# dependency. Deployed via Dokploy (docs.dokploy.com) as a Docker Compose application - Dokploy
-# builds the Dockerfile directly from this repo and manages the deploy. `docker compose up --build`
-# still works unmodified for local dev.
+# dependency. Deployed via Dokploy (docs.dokploy.com) as a Docker Compose application. The api and
+# migrator run one immutable GHCR image pinned by digest (API_IMAGE, written into Dokploy's
+# environment by scripts/dokploy_deploy.py), so a deploy never rebuilds a moving branch tip.
+# API_IMAGE has no default on purpose: Compose refuses to start without it.
 services:
   postgres:
     image: postgres:18.7-alpine
@@ -45,7 +46,8 @@ services:
       # Compose network by service name. For ad hoc management-UI access, SSH-tunnel instead:
       # ssh -L 15672:localhost:15672 <user>@<vps-host>, then browse localhost:15672 - the tunnel
       # now has something to actually connect to on the VPS side. See docs/deployment.md.
-      - "127.0.0.1:15672:15672"
+      # RABBITMQ_MGMT_HOST_PORT only moves the host side when the default collides with another stack.
+      - "127.0.0.1:${RABBITMQ_MGMT_HOST_PORT:-15672}:15672"
     healthcheck:
       test: rabbitmq-diagnostics check_port_connectivity
       interval: 10s
@@ -54,10 +56,8 @@ services:
       start_period: 20s
 
   api:
-    # Dokploy builds this from the Dockerfile directly on deploy - no image to pull.
-    build:
-      context: .
-      dockerfile: Dockerfile
+    # Pulled by digest from GHCR (ghcr.io/gramnaster/patientbooking-api@sha256:...), built once by CI.
+    image: ${API_IMAGE:?set API_IMAGE}
     restart: unless-stopped
     depends_on:
       # service_healthy (not the default service_started) waits for the healthcheck above to pass
@@ -101,11 +101,10 @@ services:
       - api-keys:/app/keys
     ports:
       # Dokploy's Traefik reaches this over its internal Docker network by service name (api:8080),
-      # not through this mapping - it's here for local dev (`curl localhost:8080`). Safe in
-      # production only as long as the VPS firewall doesn't allow inbound 8080; opening that port
-      # would let traffic bypass Traefik's TLS entirely. Domain/HTTPS are configured in Dokploy's
-      # UI (Domains tab), not here.
-      - "8080:8080"
+      # not through this mapping. Loopback-only, so the VPS's public interface never exposes Kestrel
+      # and bypasses Traefik's TLS; the host side is parameterized so another stack on the same VPS
+      # can take a different port. Domain/HTTPS are configured in Dokploy's UI (Domains tab).
+      - "127.0.0.1:${API_HOST_PORT:-8080}:8080"
     networks:
       # "default" keeps this on the same Compose network as postgres; dokploy-network is what
       # lets Traefik actually reach this container to route api.industrialhinterlands.cloud to it.
@@ -116,11 +115,9 @@ services:
   # This optional service supports manual migrations when the API cannot start.
   # Never starts on a normal `docker compose up` (excluded by the "tools" profile).
   # Use the same Compose project name and .env as the running Dokploy deployment.
-  # docker compose -p patientbooking-api-qns9o0 --env-file .env -f ./docker-compose.yml run --build --rm migrator
+  # docker compose -p patientbooking-api-qns9o0 --env-file .env -f ./docker-compose.yml run --rm migrator
   migrator:
-    build:
-      context: .
-      dockerfile: Dockerfile
+    image: ${API_IMAGE:?set API_IMAGE}
     profiles: ["tools"]
     depends_on:
       postgres:

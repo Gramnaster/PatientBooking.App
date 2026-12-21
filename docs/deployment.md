@@ -198,13 +198,134 @@ The container also serves `/health/live` (no dependencies) and `/health/ready` (
 ## Local Aspire AppHost versus what Dokploy deploys
 
 `PatientBooking.AppHost` (Aspire 17) runs the stack on a developer machine only: `aspire start --apphost
-PatientBooking.AppHost/PatientBooking.AppHost.csproj`. Dokploy never sees it. Dokploy builds the root
-`Dockerfile` and runs the hand-written root `docker-compose.yml`, which is the single deploy source
+PatientBooking.AppHost/PatientBooking.AppHost.csproj`. Dokploy never sees it. Dokploy runs the hand-written
+root `docker-compose.yml`, which is the single deploy source
 ([ADR 008](decisions/008-aspire17-apphost-and-dokploy-compose.md) records why Aspire's
-Compose publisher was probed and not adopted). Nothing in the Dokploy Environment tab, the volumes, or the
-rollback steps in this runbook changed with Phase 7. The Dockerfile gained one `COPY` line for
-`PatientBooking.ServiceDefaults`, so a deploy built from an older commit and a newer one differ only by that
-project.
+Compose publisher was probed and not adopted). Since Phase 3 it pulls a digest-pinned GHCR image instead of
+building the root `Dockerfile` (see "Digest-pinned GHCR deploys and staging" below).
+
+## Digest-pinned GHCR deploys and staging
+
+[ADR 011](decisions/011-ghcr-digest-staging-and-prod-promotion.md) records the decisions. Claims below are
+labeled `measured` (checked in this repo) or `inferred` (not run against a live Dokploy or VPS).
+
+### How a deploy flows
+
+1. A push to `master` runs CI. The `build` job pushes `ghcr.io/gramnaster/patientbooking-api:sha-<shortsha>` and
+   `:latest`, then outputs the digest reference `ghcr.io/gramnaster/patientbooking-api@sha256:<digest>`.
+2. `deploy-staging` runs `scripts/dokploy_deploy.py` with that reference. The script sets `API_IMAGE` in the
+   staging compose application's Dokploy **Environment** (every other line is preserved), triggers the deploy, waits
+   for the new deployment to finish, then smoke-tests `/health/live`, `/health/ready`, `/api/clinic`, and
+   `/openapi/v1.json`. It prints the previous `API_IMAGE` first, which is the rollback value.
+3. `deploy-production` is skipped until the repository variable `ENABLE_PROD_DEPLOY` is `true` (Stage 3B). It
+   promotes the same digest staging just verified, behind the protected `production` environment.
+
+Dokploy no longer builds the image. `docker-compose.yml` and `docker-compose.staging.yml` take
+`image: ${API_IMAGE:?set API_IMAGE}` for `api` and `migrator`, so Compose fails fast if the variable is missing.
+Run the migrator by hand with `docker compose --profile tools -f <compose-file> run --rm migrator` (there is no
+`--build` any more).
+
+### GHCR package visibility (inferred)
+
+The first push creates the package as **private**. Either make it public in the GitHub package settings, or on the
+VPS host run `docker login ghcr.io -u <github-user>` once with a classic personal access token that has only
+`read:packages`. Without one of the two, Dokploy's pull fails with `unauthorized`. Never put that token in the repo.
+
+### Staging setup (one time)
+
+1. In Dokploy, create a second **Compose** application from this repo that deploys `docker-compose.staging.yml`.
+   Give it its own database credentials in its **Environment** editor (`POSTGRES_USER`, `POSTGRES_PASSWORD`,
+   `RABBITMQ_USER`, `RABBITMQ_PASSWORD`, JWT and lookup-protection keys, `PUBLIC_BASE_URL`, and the other values
+   production uses; never reuse production secrets). Set `API_HOST_PORT` and `RABBITMQ_MGMT_HOST_PORT` only if
+   8081 or 15673 collide on the VPS. `API_IMAGE` is written by the deploy script.
+2. Staging runs its migrator automatically: `migrator` has no profile and `api` waits for it with
+   `service_completed_successfully`. Production keeps the manual `--migrate` step above, so promoting a digest that
+   carries a migration to production needs that step too. Run it from the production `api` terminal right after the
+   production deploy, or before it with the `tools`-profile migrator.
+3. Apply the RabbitMQ policy once on the new broker, from the staging `rabbitmq` container terminal, because
+   policies live in the broker's own volume and the staging volume starts empty. Use the exact
+   `rabbitmqctl set_policy email-delivery-retry-limit ...` command in "Retry/dead-letter policy" below, then confirm
+   it with `rabbitmqctl list_policies`.
+4. The staging service is named `api-staging`, not `api`, because the service name is its DNS alias on the shared
+   external `dokploy-network` (inferred). Two services called `api` would let Traefik load-balance production
+   traffic onto staging. In the staging application's **Domains** tab, target the service `api-staging` on port
+   8080, and confirm each domain reaches the right stack.
+5. Turn off **Auto Deploy** and any deploy webhooks on both compose applications, so the script is the only thing
+   that starts a deploy. The script reads the environment, edits one line, and writes it back, which is not atomic,
+   so keep a single operator or workflow touching a stack's environment at a time.
+
+### Rollback and what the smoke checks prove
+
+- A retry after a failed run prints the failed digest as "previous API_IMAGE". Keep the last good digest from the
+  earlier successful run's log, and set `API_IMAGE` back to that value to roll back.
+- The smoke checks hit public URLs and cannot show which container answered, because the API has no version
+  endpoint. A pass during a slow container swap can come from the old container. Confirm the running digest with
+  `docker ps --format '{{.Image}}'` on the VPS when it matters.
+- Known residuals (inferred, not fixed in Stage 3A): the workflow pins actions by tag instead of commit SHA, and the
+  `build` job holds `packages: write` for pull-request runs too (the registry login is skipped on them).
+
+### GitHub and Dokploy configuration
+
+- Create a Dokploy user with the **Member** role and grant it only the staging compose service (add production in
+  Stage 3B). Generate the API key from that user. An admin key must never be stored in GitHub.
+- Store these as **environment secrets** on each GitHub environment (`staging`, later `production`):
+  `DOKPLOY_URL` (`https://` origin), `DOKPLOY_API_KEY`, `DOKPLOY_COMPOSE_ID`. Set `DEPLOY_BASE_URL` (the public
+  `https` origin of that stack) as an environment variable, or as a secret if you prefer.
+- Add required reviewers to the `production` environment before setting `ENABLE_PROD_DEPLOY=true`.
+- The key can read the compose environment through `compose.one`, which holds the application's secrets. Treat it
+  like a secret store credential and rotate it if a workflow log or fork ever looks suspicious.
+
+### Backup and restore rehearsal (PostgreSQL 18)
+
+Take a backup before every production promotion that carries a migration, and rehearse the restore at least once
+before relying on it. Run these on the VPS host over SSH. `<postgres-container>` comes from
+`docker ps --filter "name=postgres"`. The commands read `POSTGRES_USER` from inside the container, so no password
+appears in them.
+
+```sh
+# 1. Custom-format dump (compressed, restorable with pg_restore)
+docker exec <postgres-container> sh -c 'pg_dump -U "$POSTGRES_USER" -d PatientBookingDb -Fc' > patientbooking-$(date -u +%Y%m%dT%H%M%SZ).dump
+
+# 2. Prove the file is a readable archive and not empty
+pg_restore --list patientbooking-<timestamp>.dump | head -20
+```
+
+If `pg_restore` is not installed on the host, pipe the same file into the container instead
+(`docker exec -i <postgres-container> pg_restore --list < file.dump`).
+
+```sh
+# 3. Restore into a scratch database (never into PatientBookingDb)
+docker exec <postgres-container> sh -c 'createdb -U "$POSTGRES_USER" PatientBookingScratch'
+docker exec -i <postgres-container> sh -c 'pg_restore -U "$POSTGRES_USER" -d PatientBookingScratch --no-owner --exit-on-error' < patientbooking-<timestamp>.dump
+```
+
+Verify the tables and exact row counts match the source. `\gexec` runs one generated `count(*)` per table:
+
+```sh
+for db in PatientBookingDb PatientBookingScratch; do
+  echo "== $db"
+  docker exec -i <postgres-container> sh -c "psql -U \"\$POSTGRES_USER\" -d $db -At" <<'SQL'
+SELECT format('SELECT %L AS table_name, count(*) FROM %I.%I', tablename, schemaname, tablename)
+FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename \gexec
+SQL
+done
+```
+
+The two listings must be identical, apart from rows written to the live database after the dump started. Then drop
+the scratch database:
+
+```sh
+docker exec <postgres-container> sh -c 'dropdb -U "$POSTGRES_USER" PatientBookingScratch'
+```
+
+Two traps:
+
+- **Back up the Data Protection key ring too.** Personal columns are encrypted with keys in the `api-keys` volume.
+  A database dump restored without it is unreadable. Copy the volume with
+  `docker run --rm -v <project>_api-keys:/keys:ro -v "$PWD":/backup alpine tar czf /backup/api-keys-<timestamp>.tgz -C /keys .`
+  (`docker volume ls` shows the real volume name).
+- **Dumps hold encrypted PII and the key ring unlocks it.** Store them off the VPS with restricted access and never
+  commit them. The Compose `postgres` volume `postgres-data` is not a backup.
 
 ## RabbitMQ
 
@@ -337,6 +458,11 @@ queue) with full `x-death` history for diagnosis - see
 > database that never held the legacy `BookingOutboxMessages`/`RegistrationOutboxMessages` tables or the old queues'
 > in-flight work, so the drain and migration-content steps apply only to a deployment still on the SQL Server
 > schema. The commands below use PostgreSQL syntax and service names so they match the current Compose file.
+>
+> **Phase 3 note.** This cutover predates GHCR digest pinning. Dokploy no longer builds `api` or `migrator` from
+> source, so wherever a step below says the image is built (step 7's "builds from whatever commit is checked
+> out", and `run --build --rm migrator`), read it as: set `API_IMAGE` to the target digest first and drop
+> `--build`. The procedure is historical and was not re-run.
 
 This deploy replaces the previous two separate pipelines (`booking-confirmed` /
 `registration-confirmation`, each with their own outbox and dedup table) with the single
