@@ -26,10 +26,13 @@ speculative abstractions that do not buy correctness, security, or measured spee
   scoped edits, `scout` for lookups, higher reasoning for multi-file/design work.
   Antigravity (`Gemini Neon XHigh`, ~10%) owns upfront planning, `/grill-me`, and hard root-cause diagnosis; **Claude Code** on Claude Pro (~80%: Sonnet workhorse, Opus hard slices, Haiku lookups/reporting) executes directly from the approved plan.
   **Codex** (`gpt-6.3-astra xhigh`, ~10%) runs backup architecture checks and independent diff reviews; spill over to Antigravity Claude 5.5 or Gemini Helium only when Claude Pro hits quota limits.
-- **Context discipline.** Query `cwm-roslyn-navigator` before reading files (`find_symbol`,
-  `find_references`, `get_symbol_source`, `get_endpoint_map`, `get_diagnostics`,
-  `get_project_graph`). Read in full only files you plan to edit. Give a subagent one
-  question and ask for a 2 to 3 KB table with `path:line` entries.
+- **Context discipline.** Call `spannercg_explore` first for cross-file flows, architecture
+  surveys, and blast radius; use `cwm-roslyn-navigator` for live compiler-exact C# queries
+  (`find_symbol`, `find_references`, `get_symbol_source`, `get_endpoint_map`,
+  `get_di_registrations`, `get_project_graph`). Treat returned line-numbered source as already
+  read (do not re-open those files or re-verify with grep unless flagged stale). Read in full
+  only files you plan to edit. Give a subagent one question and ask for a 2 to 3 KB table with
+  `path:line` entries.
 - **Plan first.** Before a non-trivial edit, write a plan with 3 to 6 checkable success
   criteria. **Stop after 3 failed tries** at one problem: report what failed and ask JP.
 - **Label claims** `measured` (command, test, or file), `inferred`, or `guessed`.

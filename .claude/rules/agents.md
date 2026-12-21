@@ -9,8 +9,11 @@ description: >
 
 ## MCP Tools Before File Reading
 
-- **DO** use Roslyn MCP tools (`find_symbol`, `find_references`, `get_public_api`, `get_type_hierarchy`) before reading source files.
-  Rationale: MCP tools return focused, token-efficient results. Reading full files wastes context window.
+- **DO** use `spannercg_explore` first for cross-file flows, architecture surveys, and blast-radius analysis.
+  Rationale: One call returns verbatim line-numbered source, call paths, and dependents instead of multi-turn search/read loops.
+
+- **DO** use Roslyn MCP tools (`find_symbol`, `find_references`, `get_symbol_source`, `get_endpoint_map`, `get_di_registrations`, `get_type_hierarchy`) for live compiler-exact C# lookups and uncommitted edits.
+  Rationale: Roslyn reflects live compiler bindings and ASP.NET Core wiring without waiting for an index sync.
 
 - **DO** use `get_project_graph` before making any structural changes (new projects, moved references).
   Rationale: Understanding the dependency tree prevents circular references and misplaced code.
@@ -18,8 +21,8 @@ description: >
 - **DO** use `get_diagnostics` after modifications instead of running `dotnet build` when possible, except for C# 15 `union`/`closed` code, which navigator 0.15.0 cannot parse (see `workflow.md`).
   Rationale: Roslyn diagnostics are faster and return structured data without build artifacts.
 
-- **DON'T** read entire files to find a single method or type. Use `find_symbol` first.
-  Rationale: A 500-line file costs tokens. A symbol lookup costs almost nothing.
+- **DON'T** read entire files to find a single method or type, and **DON'T** re-open files or re-verify with grep after `spannercg_explore` or `get_symbol_source` already returned their verbatim lines (unless flagged stale or editing outside those lines).
+  Rationale: Re-reading already-returned code doubles cached input tokens across the rest of the session.
 
 ## Subagent Routing
 

@@ -1,5 +1,7 @@
 ---
-alwaysApply: true
+paths:
+  - "**/*.cs"
+  - "PatientBooking.Benchmarks/**"
 description: >
   Enforces performance best practices for .NET applications including async
   patterns, caching, resource management, and hot-path optimizations.

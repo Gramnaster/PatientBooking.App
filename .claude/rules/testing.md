@@ -1,5 +1,6 @@
 ---
-alwaysApply: true
+paths:
+  - "PatientBooking.Api.Tests/**"
 description: >
   Test conventions: xUnit v3 on Microsoft.Testing.Platform, WebApplicationFactory
   hosting, Testcontainers PostgreSQL/RabbitMQ/smtp4dev, fixtures, naming, and structure.

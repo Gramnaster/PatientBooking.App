@@ -1,5 +1,6 @@
 ---
-alwaysApply: true
+paths:
+  - "**/*.cs"
 description: >
   Enforces Outcome results for expected failures, ProblemDetails for HTTP errors,
   and boundary-only exception handling in .NET projects.

@@ -1,5 +1,10 @@
 ---
-alwaysApply: true
+paths:
+  - "PatientBooking.Api/**"
+  - "PatientBooking.Api.Application/**"
+  - "PatientBooking.Api.Infrastructure/**"
+  - "docker-compose*.yml"
+  - "Dockerfile"
 description: >
   Enforces security best practices for .NET applications including secrets
   management, input validation, auth patterns, and OWASP compliance.

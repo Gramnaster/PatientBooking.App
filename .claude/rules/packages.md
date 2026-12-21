@@ -1,5 +1,10 @@
 ---
-alwaysApply: true
+paths:
+  - "**/*.csproj"
+  - "Directory.Packages.props"
+  - "Directory.Build.props"
+  - ".config/dotnet-tools.json"
+  - "global.json"
 description: >
   NuGet rules: resolving versions, the .NET 11 line, central package management,
   commercial license traps, and the vulnerability scan.

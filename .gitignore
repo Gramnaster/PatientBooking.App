@@ -375,3 +375,6 @@ MigrationBackup/
 FodyWeavers.xsd
 /.tmp-v3-plan-revision-20260905
 /.tmp-v3-final-corrections-20260905
+
+# SpannerCG local SQLite code graph
+.spannercg/

@@ -9,7 +9,10 @@ description: >
 
 ## Navigation and subagents
 
-- Query `cwm-roslyn-navigator` before opening source: `find_symbol`, `find_references`, `get_file_outline`, `get_symbol_detail`, `get_diagnostics`. Run `get_endpoint_map` before adding or reviewing a route (it reports each endpoint's auth posture) and `get_project_graph` before adding a project or reference. If answers come back empty, check `get_workspace_status`. Navigator 0.15.0 cannot parse C# 15 `union`/`closed` (the `Outcome`/`AppError` types), so its `get_diagnostics` reports false CS errors and finds no symbol for them; use `dotnet build` as the diagnostics authority.
+- Query code intelligence before opening source files:
+  - Use `spannercg_explore` first for cross-file flows, architecture surveys, and blast-radius questions (1 call returns line-numbered source, call paths, and dependents).
+  - Use `cwm-roslyn-navigator` for live compiler-exact C# checks: `find_symbol`, `find_references`, `get_symbol_source`, `get_file_outline`, `get_di_registrations`, `get_endpoint_map` (before adding or reviewing a route), and `get_project_graph` (before adding a project or reference). If answers come back empty, check `get_workspace_status`. Navigator 0.15.0 cannot parse C# 15 `union`/`closed` (the `Outcome`/`AppError` types), so its `get_diagnostics` reports false CS errors and finds no symbol for them; use `dotnet build` as the diagnostics authority.
+  - Treat line-numbered code returned by `spannercg_explore` or `get_symbol_source` as already read. Do not re-open those files or re-verify graph results with grep unless flagged stale or you need lines outside the returned slice.
 - When the MCP server is unavailable, hand read-only lookups to the fast subagent: `scout` on Haiku (Claude Code), `scout` (Codex), `scout` or `research` on `flash` or `flash_lite` (Antigravity), `scout` (Gemini CLI).
 - Route specialist work: `build-error-resolver` for a red build, `code-reviewer` for reviews, `refactor-cleaner` for cleanup, `security-auditor` for auth, input, secrets, and hosting, `ef-core-specialist` for schema, queries, and migrations. One focused task per subagent. Do one-liners inline.
 - Name models by alias (`haiku`, `sonnet`, `opus`, `fable`), never by pinned ID.

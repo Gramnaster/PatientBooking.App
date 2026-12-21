@@ -1,0 +1,12 @@
+{
+  "exclude": [
+    ".agents/",
+    ".claude/",
+    ".codex/",
+    ".gemini/",
+    "PatientBooking.Api.Tests/Infrastructure/",
+    "PatientBooking.Api.Tests/Snapshots/",
+    "PatientBooking.Api.Tests/*Requests.cs",
+    "docs/openapi/"
+  ]
+}

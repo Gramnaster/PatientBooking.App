@@ -1,3 +1,13 @@
+---
+paths:
+  - "**/*.cs"
+  - "**/*.csproj"
+  - "PatientBooking.App.slnx"
+description: >
+  Layer boundaries, vertical slices, and project layout rules that apply
+  AGENTS.md (Architecture) when moving code between projects.
+---
+
 # Architecture Rules
 
 `AGENTS.md` (Architecture) is the source of truth for this project's layout and phase plan. These

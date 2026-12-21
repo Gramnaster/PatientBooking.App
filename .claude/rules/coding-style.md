@@ -1,5 +1,6 @@
 ---
-alwaysApply: true
+paths:
+  - "**/*.cs"
 description: >
   C# 15 (net11.0) style for this repository, comment conventions, and the analyzer
   traps its warnings-as-errors, AnalysisMode=All build hits most often.
