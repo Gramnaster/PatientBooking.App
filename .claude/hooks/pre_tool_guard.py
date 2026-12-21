@@ -771,7 +771,7 @@ def _extract_shell_path_candidates(command: str) -> list[str]:
     return candidates
 
 
-def _token_looks_like_test_target(tok_norm_lower: str) -> bool:
+def _token_looks_like_test_target(tok_norm_lower: str, abs_path: Path | None = None) -> bool:
     if "patientbooking.api.tests" in tok_norm_lower:
         return True
     name = _strip_windows_segment_tricks(tok_norm_lower.rsplit("/", 1)[-1])
@@ -782,7 +782,17 @@ def _token_looks_like_test_target(tok_norm_lower: str) -> bool:
     if name.endswith((".test.ts", ".spec.ts", ".test.js", ".spec.js")):
         return True
     segments = [s for s in tok_norm_lower.split("/") if s]
-    return any(seg in TEST_DIR_SEGMENTS or seg.endswith(".tests") for seg in segments)
+    if any(seg.endswith(".tests") for seg in segments):
+        return True
+    if any(seg in TEST_DIR_SEGMENTS for seg in segments):
+        if len(segments) > 1:
+            return True
+        if abs_path is not None:
+            try:
+                return abs_path.is_dir()
+            except OSError:
+                return False
+    return False
 
 
 def check_shell_command(
@@ -830,7 +840,7 @@ def check_shell_command(
             )
 
         norm_tok = (rel_lower or tok.replace("\\", "/")).lower()
-        if _token_looks_like_test_target(norm_tok):
+        if _token_looks_like_test_target(norm_tok, abs_p):
             return (
                 "Blocked shell command attempting to overwrite, truncate, or delete "
                 f"test files or assertions ('{tok}')."

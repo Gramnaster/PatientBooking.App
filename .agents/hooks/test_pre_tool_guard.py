@@ -597,6 +597,40 @@ class ShellGuardTests(unittest.TestCase):
                     assert_denied(self, "claude", code, out)
 
 
+    def test_benign_redirect_with_bare_test_word_allowed(self) -> None:
+        benign_commands = [
+            r"dotnet test PatientBooking.App.slnx *> $env:TEMP\phase4-test-out.txt",
+            "printf '{\"notes\":\"62 tests passed\"}\\n' >> tasks.jsonl",
+        ]
+        for cmd in benign_commands:
+            with self.subTest(cmd=cmd):
+                payload = {
+                    "cwd": str(REPO_ROOT),
+                    "tool_name": "PowerShell",
+                    "tool_input": {"command": cmd},
+                }
+                code, out = run_guard_subprocess(
+                    CLAUDE_GUARD, "claude", json.dumps(payload).encode("utf-8")
+                )
+                assert_not_denied(self, "claude", code, out)
+
+    def test_shell_mutation_targeting_test_path_or_existing_tests_dir_still_blocked(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            (td_path / "tests").mkdir()
+            for cmd in ("echo x > tests/foo.cs", "rm -rf tests"):
+                with self.subTest(cmd=cmd):
+                    payload = {
+                        "cwd": str(td_path),
+                        "tool_name": "Bash",
+                        "tool_input": {"command": cmd},
+                    }
+                    code, out = run_guard_subprocess(
+                        CLAUDE_GUARD, "claude", json.dumps(payload).encode("utf-8"), repo_root=td_path
+                    )
+                    assert_denied(self, "claude", code, out)
+
+
 class ConfigAndLedgerValidationTests(unittest.TestCase):
     def test_hook_configs_use_python_never_bare_sh_for_pretooluse(self) -> None:
         if AGENTS_HOOKS_JSON.exists():

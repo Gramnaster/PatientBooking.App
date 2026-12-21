@@ -434,6 +434,52 @@ class EndToEndTests(ServerCase):
         self.assertIn("HTTP 401", err)
         self.assertNotIn(other_key, out + err)
         self.assertEqual(self.posts("/api/compose.saveEnvironment"), [])
+        compose_one_calls = [
+            p for m, p, _, _ in self.state.requests if m == "GET" and p.startswith("/api/compose.one")
+        ]
+        self.assertEqual(len(compose_one_calls), 1)
+
+    def test_transient_transport_error_on_compose_one_retries_and_succeeds(self) -> None:
+        real_http = dd._http
+        failures_remaining = [2]
+
+        def flaky_http(method: str, url: str, **kwargs: object) -> tuple[int, bytes]:
+            if method == "GET" and "/api/compose.one" in url and failures_remaining[0] > 0:
+                failures_remaining[0] -= 1
+                raise dd.TransportError("request failed (TimeoutError)")
+            return real_http(method, url, **kwargs)
+
+        dd._http = flaky_http
+        try:
+            code, out, err = self.run_main()
+        finally:
+            dd._http = real_http
+
+        self.assertEqual(code, 0, msg=err)
+        self.assertEqual(failures_remaining[0], 0)
+        self.assertIn("deploy and smoke checks passed", out)
+        self.assert_no_leak(out, err)
+
+    def test_transport_error_on_post_deploy_never_retries(self) -> None:
+        real_http = dd._http
+        deploy_attempts = [0]
+
+        def failing_deploy(method: str, url: str, **kwargs: object) -> tuple[int, bytes]:
+            if method == "POST" and "/api/compose.deploy" in url:
+                deploy_attempts[0] += 1
+                raise dd.TransportError("request failed (TimeoutError)")
+            return real_http(method, url, **kwargs)
+
+        dd._http = failing_deploy
+        try:
+            code, out, err = self.run_main()
+        finally:
+            dd._http = real_http
+
+        self.assertEqual(code, 1)
+        self.assertEqual(deploy_attempts[0], 1)
+        self.assertIn("TimeoutError", err)
+        self.assert_no_leak(out, err)
 
 
 class PollingTests(ServerCase):

@@ -43,6 +43,8 @@ API_KEY_PATTERN = re.compile(r"[\x21-\x7e]+")
 DEFAULT_TIMEOUT_SECONDS = 300
 DEFAULT_SMOKE_TIMEOUT_SECONDS = 180
 REQUEST_TIMEOUT_SECONDS = 30
+GET_MAX_ATTEMPTS = 3
+GET_RETRY_BACKOFF_SECONDS = 2.0
 MAX_RESPONSE_BYTES = 16 * 1024 * 1024
 SMOKE_BACKOFF_START_SECONDS = 2.0
 SMOKE_BACKOFF_MAX_SECONDS = 15.0
@@ -58,6 +60,10 @@ class ConfigError(Exception):
 
 class DeployError(Exception):
     """Deploy or smoke failure with a message that is safe to print; exit code 1."""
+
+
+class TransportError(DeployError):
+    """Transient transport failure (timeout, reset, DNS) safe to retry on read-only GETs."""
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -184,14 +190,21 @@ def _http(
     except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError) as error:
         # Class name only: ValueError text can echo a header value, which includes the API key.
         reason = error.reason if isinstance(error, urllib.error.URLError) else error
-        raise DeployError(f"request failed ({type(reason).__name__})") from None
+        raise TransportError(f"request failed ({type(reason).__name__})") from None
 
 
 class DokployClient:
-    def __init__(self, base_url: str, api_key: str, timeout: float = REQUEST_TIMEOUT_SECONDS):
+    def __init__(
+        self,
+        base_url: str,
+        api_key: str,
+        timeout: float = REQUEST_TIMEOUT_SECONDS,
+        sleep: Callable[[float], None] = time.sleep,
+    ):
         self._base_url = base_url
         self._headers = {"x-api-key": api_key}
         self._timeout = timeout
+        self._sleep = sleep
 
     def _call(
         self,
@@ -200,15 +213,26 @@ class DokployClient:
         *,
         params: Mapping[str, str] | None = None,
         body: object | None = None,
+        retry_transport: bool = False,
     ) -> Any:
         query = f"?{urllib.parse.urlencode(params)}" if params else ""
-        status, payload = _http(
-            method,
-            f"{self._base_url}/api/{path}{query}",
-            headers=self._headers,
-            body=body,
-            timeout=self._timeout,
-        )
+        max_attempts = GET_MAX_ATTEMPTS if (retry_transport and method == "GET") else 1
+        delay = GET_RETRY_BACKOFF_SECONDS
+        for attempt in range(1, max_attempts + 1):
+            try:
+                status, payload = _http(
+                    method,
+                    f"{self._base_url}/api/{path}{query}",
+                    headers=self._headers,
+                    body=body,
+                    timeout=self._timeout,
+                )
+                break
+            except TransportError:
+                if attempt >= max_attempts:
+                    raise
+                self._sleep(delay)
+                delay *= 2
         if not 200 <= status < 300:
             raise DeployError(f"Dokploy {method} {path} returned HTTP {status}")
         if not payload.strip():
@@ -219,7 +243,9 @@ class DokployClient:
             raise DeployError(f"Dokploy {method} {path} returned invalid JSON") from None
 
     def get_compose_env(self, compose_id: str) -> object:
-        compose = self._call("GET", "compose.one", params={"composeId": compose_id})
+        compose = self._call(
+            "GET", "compose.one", params={"composeId": compose_id}, retry_transport=True
+        )
         if not isinstance(compose, dict):
             raise DeployError("Dokploy compose.one returned an unexpected shape")
         return compose.get("env")
@@ -227,8 +253,13 @@ class DokployClient:
     def update_env(self, compose_id: str, env: str) -> None:
         self._call("POST", "compose.saveEnvironment", body={"composeId": compose_id, "env": env})
 
-    def deployments(self, compose_id: str) -> list[dict[str, Any]]:
-        result = self._call("GET", "deployment.allByCompose", params={"composeId": compose_id})
+    def deployments(self, compose_id: str, *, retry_transport: bool = False) -> list[dict[str, Any]]:
+        result = self._call(
+            "GET",
+            "deployment.allByCompose",
+            params={"composeId": compose_id},
+            retry_transport=retry_transport,
+        )
         if not isinstance(result, list):
             raise DeployError("Dokploy deployment.allByCompose returned an unexpected shape")
         return [item for item in result if isinstance(item, dict)]
@@ -359,7 +390,7 @@ def deploy(
     sleep: Callable[[float], None] = time.sleep,
     clock: Callable[[], float] = time.monotonic,
 ) -> None:
-    client = DokployClient(dokploy_url, api_key)
+    client = DokployClient(dokploy_url, api_key, sleep=sleep)
 
     original_env = client.get_compose_env(compose_id)
     updated_env = build_updated_env(original_env, image_ref)
@@ -374,7 +405,7 @@ def deploy(
         _verify_env_write(client, compose_id, original_env, image_ref)
     print(f"API_IMAGE set to {image_ref}", flush=True)
 
-    known_ids = _deployment_ids(client.deployments(compose_id))
+    known_ids = _deployment_ids(client.deployments(compose_id, retry_transport=True))
     client.deploy(compose_id)
     print("deploy triggered, waiting for Dokploy", flush=True)
     wait_for_deployment(
