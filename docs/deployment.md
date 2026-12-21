@@ -214,9 +214,10 @@ labeled `measured` (checked in this repo) or `inferred` (not run against a live 
 1. A push to `master` runs CI. The `build` job pushes `ghcr.io/gramnaster/patientbooking-api:sha-<shortsha>` and
    `:latest`, then outputs the digest reference `ghcr.io/gramnaster/patientbooking-api@sha256:<digest>`.
 2. `deploy-staging` runs `scripts/dokploy_deploy.py` with that reference. The script sets `API_IMAGE` in the
-   staging compose application's Dokploy **Environment** (every other line is preserved), triggers the deploy, waits
-   for the new deployment to finish, then smoke-tests `/health/live`, `/health/ready`, `/api/clinic`, and
-   `/openapi/v1.json`. It prints the previous `API_IMAGE` first, which is the rollback value.
+   staging compose application's Dokploy **Environment** via `POST /api/compose.saveEnvironment` (every other line is
+   preserved, and the Member key needs no `canCreateServices` privilege), triggers the deploy, waits for the new
+   deployment to finish, then smoke-tests `/health/live`, `/health/ready`, `/api/clinic`, and `/openapi/v1.json`. It
+   prints the previous `API_IMAGE` first, which is the rollback value.
 3. `deploy-production` is skipped until the repository variable `ENABLE_PROD_DEPLOY` is `true` (Stage 3B). It
    promotes the same digest staging just verified, behind the protected `production` environment.
 
@@ -225,11 +226,12 @@ Dokploy no longer builds the image. `docker-compose.yml` and `docker-compose.sta
 Run the migrator by hand with `docker compose --profile tools -f <compose-file> run --rm migrator` (there is no
 `--build` any more).
 
-### GHCR package visibility (inferred)
+### GHCR package visibility (measured)
 
-The first push creates the package as **private**. Either make it public in the GitHub package settings, or on the
-VPS host run `docker login ghcr.io -u <github-user>` once with a classic personal access token that has only
-`read:packages`. Without one of the two, Dokploy's pull fails with `unauthorized`. Never put that token in the repo.
+`ghcr.io/gramnaster/patientbooking-api` is publicly pullable (anonymous `tags/list` and digest manifest pull return
+HTTP 200), so Dokploy needs no `docker login` on the VPS. If you ever switch the package to **private**, run
+`docker login ghcr.io -u <github-user>` once on the VPS host with a classic personal access token scoped only to
+`read:packages` (never commit that token to the repo).
 
 ### Staging setup (one time)
 

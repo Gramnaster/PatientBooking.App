@@ -140,10 +140,10 @@ def _make_handler(state: MockDokploy) -> type[BaseHTTPRequestHandler]:
             if headers.get("x-api-key") != API_KEY:
                 self._send(401)
                 return
-            if parts.path == "/api/compose.update" and isinstance(body, dict):
+            if parts.path == "/api/compose.saveEnvironment" and isinstance(body, dict):
                 if body.get("composeId") == COMPOSE_ID and not state.ignore_update:
                     state.env = body.get("env")
-                self._send(200, {"ok": True})
+                self._send(200, True)
             elif parts.path == "/api/compose.deploy":
                 state.deployed = True
                 self._send(200, {"ok": True})
@@ -346,11 +346,11 @@ class EndToEndTests(ServerCase):
         code, out, err = self.run_main()
 
         self.assertEqual(code, 0, msg=err)
-        self.assertEqual(self.posts("/api/compose.update"), [
+        self.assertEqual(self.posts("/api/compose.saveEnvironment"), [
             {"composeId": COMPOSE_ID, "env": SECRET_ENV + f"API_IMAGE={DIGEST}\n"}
         ])
         paths = self.state.paths()
-        update_index = paths.index("POST /api/compose.update")
+        update_index = paths.index("POST /api/compose.saveEnvironment")
         deploy_index = paths.index("POST /api/compose.deploy")
         self.assertLess(update_index, deploy_index)
         self.assertEqual(len(self.posts("/api/compose.deploy")), 1)
@@ -387,7 +387,7 @@ class EndToEndTests(ServerCase):
         code, _, _ = self.run_main()
 
         self.assertEqual(code, 0)
-        self.assertEqual(self.posts("/api/compose.update"), [])
+        self.assertEqual(self.posts("/api/compose.saveEnvironment"), [])
         self.assertEqual(len(self.posts("/api/compose.deploy")), 1)
 
     def test_empty_env_aborts_before_any_write(self) -> None:
@@ -399,7 +399,7 @@ class EndToEndTests(ServerCase):
                 code, out, err = self.run_main()
 
                 self.assertEqual(code, 1)
-                self.assertEqual(self.posts("/api/compose.update"), [])
+                self.assertEqual(self.posts("/api/compose.saveEnvironment"), [])
                 self.assertEqual(self.posts("/api/compose.deploy"), [])
                 self.assertIn("empty environment", err)
                 self.assert_no_leak(out, err)
@@ -410,7 +410,7 @@ class EndToEndTests(ServerCase):
         code, out, err = self.run_main()
 
         self.assertEqual(code, 1)
-        self.assertEqual(self.posts("/api/compose.update"), [])
+        self.assertEqual(self.posts("/api/compose.saveEnvironment"), [])
         self.assertEqual(self.posts("/api/compose.deploy"), [])
         self.assert_no_leak(out, err)
 
@@ -421,7 +421,7 @@ class EndToEndTests(ServerCase):
 
         self.assertEqual(code, 1)
         self.assertEqual(self.posts("/api/compose.deploy"), [])
-        updates = self.posts("/api/compose.update")
+        updates = self.posts("/api/compose.saveEnvironment")
         self.assertEqual(updates[-1], {"composeId": COMPOSE_ID, "env": SECRET_ENV})
         self.assertIn("did not match", err)
         self.assert_no_leak(out, err)
@@ -433,7 +433,7 @@ class EndToEndTests(ServerCase):
         self.assertEqual(code, 1)
         self.assertIn("HTTP 401", err)
         self.assertNotIn(other_key, out + err)
-        self.assertEqual(self.posts("/api/compose.update"), [])
+        self.assertEqual(self.posts("/api/compose.saveEnvironment"), [])
 
 
 class PollingTests(ServerCase):

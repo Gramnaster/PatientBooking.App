@@ -225,7 +225,7 @@ class DokployClient:
         return compose.get("env")
 
     def update_env(self, compose_id: str, env: str) -> None:
-        self._call("POST", "compose.update", body={"composeId": compose_id, "env": env})
+        self._call("POST", "compose.saveEnvironment", body={"composeId": compose_id, "env": env})
 
     def deployments(self, compose_id: str) -> list[dict[str, Any]]:
         result = self._call("GET", "deployment.allByCompose", params={"composeId": compose_id})
