@@ -9,6 +9,12 @@ using PatientBooking.Api.Application.Features.Auth.ForgotPassword;
 using PatientBooking.Api.Application.Features.Auth.ListSessions;
 using PatientBooking.Api.Application.Features.Auth.Login;
 using PatientBooking.Api.Application.Features.Auth.Logout;
+using PatientBooking.Api.Application.Features.Auth.Passkeys.DeletePasskey;
+using PatientBooking.Api.Application.Features.Auth.Passkeys.ListPasskeys;
+using PatientBooking.Api.Application.Features.Auth.Passkeys.PasskeyLogin;
+using PatientBooking.Api.Application.Features.Auth.Passkeys.PasskeyLoginOptions;
+using PatientBooking.Api.Application.Features.Auth.Passkeys.PasskeyRegisterOptions;
+using PatientBooking.Api.Application.Features.Auth.Passkeys.RegisterPasskey;
 using PatientBooking.Api.Application.Features.Auth.RefreshSession;
 using PatientBooking.Api.Application.Features.Auth.Register;
 using PatientBooking.Api.Application.Features.Auth.ResendConfirmation;
@@ -83,6 +89,13 @@ public static class ApplicationModule
         services.AddScoped<ExternalLoginHandler>();
         services.AddScoped<DeleteAccountHandler>();
         services.AddScoped<DeleteUserHandler>();
+
+        services.AddScoped<PasskeyRegisterOptionsHandler>();
+        services.AddScoped<RegisterPasskeyHandler>();
+        services.AddScoped<ListPasskeysHandler>();
+        services.AddScoped<DeletePasskeyHandler>();
+        services.AddScoped<PasskeyLoginOptionsHandler>();
+        services.AddScoped<PasskeyLoginHandler>();
     }
 
     private static void AddBookings(IServiceCollection services)

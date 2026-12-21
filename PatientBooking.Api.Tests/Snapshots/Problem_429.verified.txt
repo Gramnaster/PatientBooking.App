@@ -1,0 +1,7 @@
+429 TooManyRequests
+application/problem+json
+{
+  "title": "Too many requests",
+  "status": 429,
+  "detail": "Rate limit exceeded. Try again shortly."
+}

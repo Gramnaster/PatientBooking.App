@@ -4,12 +4,15 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Cors.Infrastructure;
 using Microsoft.AspNetCore.ResponseCompression;
 using Microsoft.Extensions.Options;
+using PatientBooking.Api.Application.Abstractions.Caching;
 using PatientBooking.Api.Authorization;
+using PatientBooking.Api.Caching;
 using PatientBooking.Api.Common.Models.Config;
 using PatientBooking.Api.Endpoints;
 using PatientBooking.Api.Errors;
 using PatientBooking.Api.Filters;
 using PatientBooking.Api.Health;
+using PatientBooking.Api.Json;
 using PatientBooking.Api.OpenApi;
 
 namespace PatientBooking.Api;
@@ -19,14 +22,21 @@ internal static class ApiModule
 {
     public const string CorsPolicyName = "ApiCors";
 
+    private const long OutputCacheMaximumBodyBytes = 512 * 1024;
+    private const long OutputCacheSizeLimitBytes = 16 * 1024 * 1024;
+
     public static bool IsBuildTimeOpenApiGeneration() =>
         string.Equals(Assembly.GetEntryAssembly()?.GetName().Name, "GetDocument.Insider", StringComparison.Ordinal);
 
     public static IServiceCollection AddApi(this IServiceCollection services, bool isBuildTimeTooling = false)
     {
-        services.ConfigureHttpJsonOptions(
-            options => options.SerializerOptions.Converters.Add(new JsonStringEnumConverter())
-        );
+        services.ConfigureHttpJsonOptions(options =>
+        {
+            options.SerializerOptions.Converters.Add(new JsonStringEnumConverter());
+
+            // Generated metadata first; the reflection resolver already in the chain serves unlisted types (Identity API, OpenAPI).
+            options.SerializerOptions.TypeInfoResolverChain.Insert(0, ApiJsonSerializerContext.Default);
+        });
 
         // Development defaults to throwing on bad requests; BindingFailureFilterFactory shapes the 400 instead.
         services.Configure<RouteHandlerOptions>(options => options.ThrowOnBadRequest = false);
@@ -43,6 +53,15 @@ internal static class ApiModule
             // The defaults already cover application/json; ProblemDetails is the only addition.
             options.MimeTypes = [.. ResponseCompressionDefaults.MimeTypes, "application/problem+json"];
         });
+
+        // In-process response cache for the anonymous clinic GETs; the invalidator evicts it (and HybridCache) after a clinic write.
+        services.AddOutputCache(options =>
+        {
+            options.MaximumBodySize = OutputCacheMaximumBodyBytes;
+            options.SizeLimit = OutputCacheSizeLimitBytes;
+            options.AddPolicy(ClinicCatalogOutputCachePolicy.Name, ClinicCatalogOutputCachePolicy.Instance);
+        });
+        services.AddSingleton<IClinicCacheInvalidator, ClinicCacheInvalidator>();
 
         ConfigureCors(services, isBuildTimeTooling);
         ConfigurePublicBaseUrl(services, isBuildTimeTooling);

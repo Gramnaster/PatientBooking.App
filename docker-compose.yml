@@ -55,6 +55,34 @@ services:
       retries: 10
       start_period: 20s
 
+  valkey:
+    # L2 for HybridCache. Internal-only: no published port, reached by service name on the default
+    # network. The api fails open to its in-process L1 cache when this is down, so it is service_started.
+    image: valkey/valkey:9.2.2-alpine
+    restart: unless-stopped
+    command:
+      - valkey-server
+      - --requirepass
+      - ${VALKEY_PASSWORD:?set VALKEY_PASSWORD}
+      - --maxmemory
+      - 128mb
+      - --maxmemory-policy
+      - allkeys-lru
+      # No persistence: a restart must not resurrect a consumed single-use passkey challenge.
+      - --save
+      - ""
+      - --appendonly
+      - "no"
+    environment:
+      # Read by valkey-cli, so the healthcheck keeps the password off its own command line.
+      REDISCLI_AUTH: ${VALKEY_PASSWORD:?set VALKEY_PASSWORD}
+    healthcheck:
+      test: ["CMD-SHELL", "valkey-cli ping | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
+
   api:
     # Pulled by digest from GHCR (ghcr.io/gramnaster/patientbooking-api@sha256:...), built once by CI.
     image: ${API_IMAGE:?set API_IMAGE}
@@ -69,6 +97,9 @@ services:
       # (BookingOutboxDispatcher) is that the api must start and keep serving requests even if the
       # broker isn't up yet. A booking still saves; its confirmation just waits in the outbox.
       rabbitmq:
+        condition: service_started
+      # service_started: a cache outage must not block startup (HybridCache falls back to L1).
+      valkey:
         condition: service_started
     environment:
       ASPNETCORE_ENVIRONMENT: Production
@@ -87,6 +118,9 @@ services:
       RabbitMq__UserName: ${RABBITMQ_USER}
       RabbitMq__Password: ${RABBITMQ_PASSWORD}
       RabbitMq__VirtualHost: /
+      ConnectionStrings__cache: "valkey:6379,password=${VALKEY_PASSWORD:?set VALKEY_PASSWORD}"
+      # CIDR of Dokploy's Traefik network; only these peers may supply X-Forwarded-* headers.
+      ForwardedHeaders__TrustedProxies__0: ${TRUSTED_PROXY_CIDR:?set TRUSTED_PROXY_CIDR}
       # Optional: bootstrap one new admin account. Values come from Dokploy's .env.
       AdminSeed__Email: ${ADMIN_SEED_EMAIL:-}
       AdminSeed__Password: ${ADMIN_SEED_PASSWORD:-}

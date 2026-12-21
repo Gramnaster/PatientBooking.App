@@ -14,9 +14,9 @@ public sealed class InfrastructureCompatibilityTests
     public void Unprotect_CiphertextFromPrePhase2Purpose_ReturnsPlaintext()
     {
         var provider = new EphemeralDataProtectionProvider();
-        string legacyCiphertext = provider
-            .CreateProtector("PatientBooking.Api.Domain.Security.PersonalDataProtector")
-            .Protect("Dela Cruz");
+        string legacyCiphertext = provider.CreateProtector(
+            "PatientBooking.Api.Domain.Security.PersonalDataProtector"
+        ).Protect("Dela Cruz");
 
         string? plaintext = new PersonalDataProtector(provider).Unprotect(legacyCiphertext);
 

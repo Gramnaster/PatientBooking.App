@@ -15,18 +15,19 @@ public sealed class ClinicMaterializationTests(BookingEndpointTestFixture fixtur
     {
         await using PatientBookingDbContext db = fixture.CreateRawDbContext();
 
-        Clinic clinic = await db.Clinics
+        Clinic clinic = await db
+            .Clinics
             .Include(c => c.OperatingHours)
             .SingleAsync(c => c.Id == fixture.ClinicId, TestContext.Current.CancellationToken);
 
         Assert.Equal(("Endpoint Test Clinic", "1 Test Way"), (clinic.Name, clinic.Address));
-        Assert.Equal(
-            Enum.GetValues<DayOfWeek>().Order(),
-            clinic.OperatingHours.Select(h => h.DayOfWeek).Order()
-        );
+        Assert.Equal(Enum.GetValues<DayOfWeek>().Order(), clinic.OperatingHours.Select(h => h.DayOfWeek).Order());
         Assert.All(
             clinic.OperatingHours,
-            h => Assert.Equal((TimeOnly.MinValue, BookingEndpointTestFixture.EndOfDay), (h.OpenTime!.Value, h.CloseTime!.Value))
+            h => Assert.Equal(
+                (TimeOnly.MinValue, BookingEndpointTestFixture.EndOfDay),
+                (h.OpenTime!.Value, h.CloseTime!.Value)
+            )
         );
     }
 }

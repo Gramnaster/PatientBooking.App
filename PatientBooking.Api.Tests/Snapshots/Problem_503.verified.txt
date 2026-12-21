@@ -1,0 +1,9 @@
+503 ServiceUnavailable
+application/problem+json
+{
+  "type": "https://tools.ietf.org/html/rfc9110#section-15.6.4",
+  "title": "Service Unavailable",
+  "status": 503,
+  "detail": "Passkeys are temporarily unavailable. Try again later.",
+  "code": "auth.passkeys-unavailable"
+}

@@ -11,6 +11,7 @@
 #
 # Add profiles for whatever else this project needs:
 #   --profile rabbitmq   adds RabbitMQ + its management UI
+#   --profile valkey     adds the Valkey L2 cache for HybridCache
 # Seq and smtp4dev have no profile - they're cheap enough to always run.
 name: patientbooking-app-dev
 
@@ -74,6 +75,24 @@ services:
       timeout: 5s
       retries: 10
       start_period: 20s
+
+  valkey:
+    # Optional L2 for HybridCache; the API falls back to L1 when it is down. Set the host API's
+    # ConnectionStrings:cache to localhost:${VALKEY_PORT},password=${VALKEY_PASSWORD} (user-secrets).
+    image: valkey/valkey:9.2.2-alpine
+    profiles: ["valkey"]
+    restart: unless-stopped
+    command: ["valkey-server", "--requirepass", "${VALKEY_PASSWORD:-valkey}", "--maxmemory", "128mb", "--maxmemory-policy", "allkeys-lru", "--save", "", "--appendonly", "no"]
+    environment:
+      # Read by valkey-cli, so the healthcheck needs no password on its command line.
+      REDISCLI_AUTH: ${VALKEY_PASSWORD:-valkey}
+    ports:
+      - "127.0.0.1:${VALKEY_PORT:-6379}:6379"
+    healthcheck:
+      test: ["CMD-SHELL", "valkey-cli ping | grep -q PONG"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
 
 volumes:
   postgres18-data:

@@ -47,9 +47,7 @@ internal sealed class AdminOrEmployeeAuthorizationHandler(
             return;
         }
 
-        string? userId = user.FindFirst(JwtRegisteredClaimNames.Sub)?.Value ?? user.FindFirst(
-            ClaimTypes.NameIdentifier
-        )?.Value;
+        string? userId = user.FindFirst(JwtRegisteredClaimNames.Sub)?.Value;
 
         if (string.IsNullOrEmpty(userId))
         {

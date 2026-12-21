@@ -25,7 +25,11 @@ public sealed class AuthPipelineEndpointTests(BookingEndpointTestFixture fixture
         using HttpClient client = fixture.CreateClient();
         using StringContent content = new("{ \"email\": ", Encoding.UTF8, "application/json");
 
-        using HttpResponseMessage response = await client.PostAsync(new Uri("/api/Auth/login", UriKind.Relative), content, ct);
+        using HttpResponseMessage response = await client.PostAsync(
+            new Uri("/api/Auth/login", UriKind.Relative),
+            content,
+            ct
+        );
 
         JsonElement problem = await ProblemDetailsAssertions.ReadProblemAsync(response, HttpStatusCode.BadRequest, ct);
         Assert.Equal("validation-failed", problem.GetProperty("code").GetString());
@@ -38,7 +42,11 @@ public sealed class AuthPipelineEndpointTests(BookingEndpointTestFixture fixture
         using HttpClient client = fixture.CreateClient();
         using StringContent content = new("{}", Encoding.UTF8, "application/json");
 
-        using HttpResponseMessage response = await client.PostAsync(new Uri("/api/Auth/login", UriKind.Relative), content, ct);
+        using HttpResponseMessage response = await client.PostAsync(
+            new Uri("/api/Auth/login", UriKind.Relative),
+            content,
+            ct
+        );
 
         JsonElement problem = await ProblemDetailsAssertions.ReadProblemAsync(response, HttpStatusCode.BadRequest, ct);
         Assert.Equal("validation-failed", problem.GetProperty("code").GetString());
@@ -55,15 +63,13 @@ public sealed class AuthPipelineEndpointTests(BookingEndpointTestFixture fixture
         string email = $"{Guid.NewGuid():N}@patientbooking.test";
         using HttpRequestMessage request = new(HttpMethod.Post, new Uri("/api/Auth/register", UriKind.Relative))
         {
-            Content = JsonContent.Create(
-                new RegisterUserDto
-                {
-                    Email = email,
-                    Password = "P@ssw0rd1234!",
-                    FirstName = "Link",
-                    LastName = "Origin",
-                }
-            ),
+            Content = JsonContent.Create(new RegisterUserDto
+            {
+                Email = email,
+                Password = "calm river lantern meadow",
+                FirstName = "Link",
+                LastName = "Origin",
+            }),
         };
         request.Headers.Host = "evil.test";
 
@@ -92,7 +98,10 @@ public sealed class AuthPipelineEndpointTests(BookingEndpointTestFixture fixture
         using HttpResponseMessage response = await client.SendAsync(request, ct);
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        Assert.Equal(BookingEndpointTestFixture.AllowedCorsOrigin, Assert.Single(response.Headers.GetValues("Access-Control-Allow-Origin")));
+        Assert.Equal(
+            BookingEndpointTestFixture.AllowedCorsOrigin,
+            Assert.Single(response.Headers.GetValues("Access-Control-Allow-Origin"))
+        );
     }
 
     [Fact]
@@ -122,9 +131,20 @@ public sealed class AuthPipelineEndpointTests(BookingEndpointTestFixture fixture
         using HttpResponseMessage response = await client.SendAsync(request, ct);
 
         Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
-        Assert.Equal(BookingEndpointTestFixture.AllowedCorsOrigin, Assert.Single(response.Headers.GetValues("Access-Control-Allow-Origin")));
-        Assert.Contains("POST", string.Join(',', response.Headers.GetValues("Access-Control-Allow-Methods")), StringComparison.Ordinal);
-        Assert.Contains("authorization", string.Join(',', response.Headers.GetValues("Access-Control-Allow-Headers")), StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(
+            BookingEndpointTestFixture.AllowedCorsOrigin,
+            Assert.Single(response.Headers.GetValues("Access-Control-Allow-Origin"))
+        );
+        Assert.Contains(
+            "POST",
+            string.Join(',', response.Headers.GetValues("Access-Control-Allow-Methods")),
+            StringComparison.Ordinal
+        );
+        Assert.Contains(
+            "authorization",
+            string.Join(',', response.Headers.GetValues("Access-Control-Allow-Headers")),
+            StringComparison.OrdinalIgnoreCase
+        );
     }
 
     [Fact]

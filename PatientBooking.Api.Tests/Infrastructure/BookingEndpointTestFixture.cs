@@ -12,6 +12,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Npgsql;
+using PatientBooking.Api.Application.Abstractions.Email;
 using PatientBooking.Api.Application.Abstractions.Identity;
 using PatientBooking.Api.Application.Features.Auth.Common;
 using PatientBooking.Api.Application.Features.Auth.Login;
@@ -40,7 +41,7 @@ public sealed class BookingEndpointTestFixture : WebApplicationFactory<Program>,
     public const string AllowedCorsOrigin = "https://allowed.test";
     public const string PublicBaseUrl = "https://public.test";
 
-    public const string PatientPassword = "P@ssw0rd1234!";
+    public const string PatientPassword = "calm river lantern meadow";
 
     // TimeOnly.MaxValue ends in 0.9999999 s but PostgreSQL time keeps microseconds, so the seed stops at the last whole microsecond.
     public static readonly TimeOnly EndOfDay = new(TimeOnly.MaxValue.Ticks - (TimeOnly.MaxValue.Ticks % 10));
@@ -96,7 +97,10 @@ public sealed class BookingEndpointTestFixture : WebApplicationFactory<Program>,
         builder.UseEnvironment(Environments.Development);
 
         // Host settings, so CI needs no user secrets: Program.cs reads these eagerly, before ConfigureAppConfiguration applies.
-        builder.UseSetting("ConnectionStrings:PatientBookingDbConnectionString", databaseContainer.GetConnectionString());
+        builder.UseSetting(
+            "ConnectionStrings:PatientBookingDbConnectionString",
+            databaseContainer.GetConnectionString()
+        );
         builder.UseSetting("JwtSettings:Key", jwtKey);
         builder.UseSetting("LookupProtection:Key", lookupKey);
         builder.UseSetting("Cors:AllowedOrigins:0", AllowedCorsOrigin);
@@ -106,7 +110,6 @@ public sealed class BookingEndpointTestFixture : WebApplicationFactory<Program>,
             config.AddInMemoryCollection(new Dictionary<string, string?>
             {
                 ["DataProtection:KeyPath"] = dataProtectionKeyPath,
-
                 // A fresh container has no admin yet, and AdminBootstrapper throws if AdminSeed:Email
                 // is set without a bootstrap password. Admin seeding is unrelated to this flow.
                 ["AdminSeed:Email"] = string.Empty,
@@ -131,9 +134,13 @@ public sealed class BookingEndpointTestFixture : WebApplicationFactory<Program>,
             );
         });
 
-        builder.ConfigureTestServices(
-            services => services.AddSingleton<IBreachedPasswordChecker>(new KnownBreachedPasswordChecker(BreachedPassword))
-        );
+        // Password login now issues a refresh token and a login email, so SMTP is faked here as HIBP is.
+        builder.ConfigureTestServices(services =>
+        {
+            services.AddSingleton<IBreachedPasswordChecker>(new KnownBreachedPasswordChecker(BreachedPassword));
+            services.RemoveAll<ILoginNotificationSender>();
+            services.AddSingleton<ILoginNotificationSender>(new NoOpLoginNotificationSender());
+        });
     }
 
     // Registers via the real endpoint, confirms the email directly (bypassing the "click the link"
@@ -170,15 +177,19 @@ public sealed class BookingEndpointTestFixture : WebApplicationFactory<Program>,
             FirstName = firstName,
             LastName = lastName,
         };
-        using HttpResponseMessage registerResponse = await client.PostAsJsonAsync("/api/Auth/register", registerDto, ct);
+        using HttpResponseMessage registerResponse = await client.PostAsJsonAsync(
+            "/api/Auth/register",
+            registerDto,
+            ct
+        );
         registerResponse.EnsureSuccessStatusCode();
         RegisteredUserDto registered = (await registerResponse.Content.ReadFromJsonAsync<RegisteredUserDto>(ct))!;
 
         await using (AsyncServiceScope scope = Services.CreateAsyncScope())
         {
             UserManager<ApplicationUser> userManager = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
-            ApplicationUser user = await userManager.FindByIdAsync(registered.Id)
-                ?? throw new InvalidOperationException("Registered user not found.");
+            ApplicationUser user = await userManager.FindByIdAsync(registered.Id) ??
+                throw new InvalidOperationException("Registered user not found.");
             user.EmailConfirmed = true;
             await userManager.UpdateAsync(user);
         }
@@ -277,8 +288,13 @@ public sealed class BookingEndpointTestFixture : WebApplicationFactory<Program>,
     {
         DbContextOptions<PatientBookingDbContext> options = new DbContextOptionsBuilder<PatientBookingDbContext>()
             .UseNpgsql(dataSource)
+            .UseApplicationServiceProvider(IdentityStoreSchema.ApplicationServices)
             .Options;
-        return new PatientBookingDbContext(options, new PassthroughPersonalDataProtector(), new PassthroughLookupProtector());
+        return new PatientBookingDbContext(
+            options,
+            new PassthroughPersonalDataProtector(),
+            new PassthroughLookupProtector()
+        );
     }
 
     private async Task MigrateDatabaseAsync()

@@ -14,10 +14,7 @@ internal sealed class HttpContextCurrentUser(
     IHostEnvironment environment
 ) : ICurrentUser
 {
-    public string UserId =>
-        Principal?.FindFirst(JwtRegisteredClaimNames.Sub)?.Value ?? Principal?.FindFirst(
-            ClaimTypes.NameIdentifier
-        )?.Value ?? string.Empty;
+    public string UserId => Principal?.FindFirst(JwtRegisteredClaimNames.Sub)?.Value ?? string.Empty;
 
     public string? IpAddress => httpContextAccessor.HttpContext?.Connection.RemoteIpAddress?.ToString();
 

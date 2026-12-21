@@ -21,11 +21,15 @@ public sealed class EmailTestFixture : IAsyncLifetime
     private readonly IContainer smtpContainer = new ContainerBuilder("rnwood/smtp4dev")
         .WithPortBinding(SmtpPort, true)
         .WithPortBinding(SmtpWebPort, true)
-        .WithWaitStrategy(Wait.ForUnixContainer().UntilHttpRequestIsSucceeded(r => r.ForPort(SmtpWebPort).ForPath("/api/messages")))
+        .WithWaitStrategy(
+            Wait.ForUnixContainer().UntilHttpRequestIsSucceeded(r => r.ForPort(SmtpWebPort).ForPath("/api/messages"))
+        )
         .Build();
 
     private readonly HttpClient smtpApi = new();
-    private readonly ILoggerFactory loggerFactory = LoggerFactory.Create(b => b.AddSimpleConsole(o => o.SingleLine = true));
+    private readonly ILoggerFactory loggerFactory = LoggerFactory.Create(
+        b => b.AddSimpleConsole(o => o.SingleLine = true)
+    );
 
     public SmtpIdentityEmailSender Sender { get; private set; } = null!;
 
@@ -41,7 +45,9 @@ public sealed class EmailTestFixture : IAsyncLifetime
             SenderEmail = "noreply@patientbooking.test",
         };
 
-        smtpApi.BaseAddress = new Uri($"http://{smtpContainer.Hostname}:{smtpContainer.GetMappedPublicPort(SmtpWebPort)}");
+        smtpApi.BaseAddress = new Uri(
+            $"http://{smtpContainer.Hostname}:{smtpContainer.GetMappedPublicPort(SmtpWebPort)}"
+        );
 
         Sender = new SmtpIdentityEmailSender(
             Options.Create(settings),
@@ -65,7 +71,10 @@ public sealed class EmailTestFixture : IAsyncLifetime
         while (DateTimeOffset.UtcNow - start < deadline)
         {
             using HttpResponseMessage listResponse = await smtpApi.GetAsync(
-                new Uri($"/api/messages?deliveredTo={Uri.EscapeDataString(recipientEmail)}&pageSize=50", UriKind.Relative),
+                new Uri(
+                    $"/api/messages?deliveredTo={Uri.EscapeDataString(recipientEmail)}&pageSize=50",
+                    UriKind.Relative
+                ),
                 ct
             );
             listResponse.EnsureSuccessStatusCode();
@@ -73,13 +82,22 @@ public sealed class EmailTestFixture : IAsyncLifetime
 
             foreach (JsonElement message in document.RootElement.GetProperty("results").EnumerateArray())
             {
-                if (!string.Equals(message.GetProperty("deliveredTo").GetString(), recipientEmail, StringComparison.OrdinalIgnoreCase))
+                if (
+                    !string.Equals(
+                        message.GetProperty("deliveredTo").GetString(),
+                        recipientEmail,
+                        StringComparison.OrdinalIgnoreCase
+                    )
+                )
                 {
                     continue;
                 }
 
                 string id = message.GetProperty("id").GetString()!;
-                using HttpResponseMessage htmlResponse = await smtpApi.GetAsync(new Uri($"/api/messages/{id}/html", UriKind.Relative), ct);
+                using HttpResponseMessage htmlResponse = await smtpApi.GetAsync(
+                    new Uri($"/api/messages/{id}/html", UriKind.Relative),
+                    ct
+                );
                 htmlResponse.EnsureSuccessStatusCode();
                 return await htmlResponse.Content.ReadAsStringAsync(ct);
             }

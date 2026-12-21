@@ -85,7 +85,11 @@ public sealed class RefreshTokenSessionCapEndpointTests(BookingEndpointTestFixtu
         RefreshToken replacement = await ReadReplacementAsync(response, ct);
         DateTimeOffset expectedSessionEnd = now.AddDays(jwt.AbsoluteRefreshSessionDurationInDays);
         Assert.NotNull(replacement.SessionExpiresAtUtc);
-        Assert.InRange(replacement.SessionExpiresAtUtc.Value, expectedSessionEnd - Tolerance, expectedSessionEnd + Tolerance);
+        Assert.InRange(
+            replacement.SessionExpiresAtUtc.Value,
+            expectedSessionEnd - Tolerance,
+            expectedSessionEnd + Tolerance
+        );
         DateTimeOffset expectedSlidingEnd = now.AddDays(jwt.RefreshTokenDurationInDays);
         Assert.InRange(replacement.ExpiresAtUtc, expectedSlidingEnd - Tolerance, expectedSlidingEnd + Tolerance);
     }

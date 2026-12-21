@@ -16,15 +16,16 @@ public sealed class AppErrorMappingTests
             { new ForbiddenError("tests.forbidden", "Forbidden."), StatusCodes.Status403Forbidden },
             { new NotFoundError("tests.not-found", "Not found."), StatusCodes.Status404NotFound },
             { new ConflictError("tests.conflict", "Conflict."), StatusCodes.Status409Conflict },
+            {
+                new ServiceUnavailableError("tests.service-unavailable", "Unavailable."),
+                StatusCodes.Status503ServiceUnavailable
+            },
         };
 
     [Fact]
     public void EveryErrorCase_CoversEveryAppErrorSubtype()
     {
-        IEnumerable<Type> subtypes = typeof(AppError)
-            .Assembly
-            .GetTypes()
-            .Where(t => t.IsSubclassOf(typeof(AppError)));
+        IEnumerable<Type> subtypes = typeof(AppError).Assembly.GetTypes().Where(t => t.IsSubclassOf(typeof(AppError)));
 
         IEnumerable<Type> covered = EveryErrorCase.Select(row => row.Data.Item1.GetType());
 

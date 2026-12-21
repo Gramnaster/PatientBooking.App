@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using Microsoft.AspNetCore.Http.HttpResults;
 using PatientBooking.Api.Application.Features.Clinics.GetOperatingHours;
+using PatientBooking.Api.Caching;
 using PatientBooking.Api.Endpoints;
 
 namespace PatientBooking.Api.Features.Clinics;
@@ -19,7 +20,9 @@ internal sealed class GetOperatingHoursEndpoint : IEndpoint
             .WithTags("Clinic")
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status404NotFound)
-            .AllowAnonymous();
+            .AllowAnonymous()
+            .AddEndpointFilter<StrongEtagEndpointFilter>()
+            .CacheOutput(ClinicCatalogOutputCachePolicy.Name);
     }
 
     private static async Task<Results<Ok<IReadOnlyList<GetClinicOperatingHoursDto>>, ProblemHttpResult>> HandleAsync(

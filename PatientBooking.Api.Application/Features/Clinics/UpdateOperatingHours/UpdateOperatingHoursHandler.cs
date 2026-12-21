@@ -1,11 +1,15 @@
 using Microsoft.EntityFrameworkCore;
+using PatientBooking.Api.Application.Abstractions.Caching;
 using PatientBooking.Api.Application.Abstractions.Persistence;
 using PatientBooking.Api.Common.Results;
 using PatientBooking.Api.Domain;
 
 namespace PatientBooking.Api.Application.Features.Clinics.UpdateOperatingHours;
 
-public sealed class UpdateOperatingHoursHandler(IPatientBookingDbContext patientBookingDbContext)
+public sealed class UpdateOperatingHoursHandler(
+    IPatientBookingDbContext patientBookingDbContext,
+    IClinicCacheInvalidator cacheInvalidator
+)
 {
     public async Task<Outcome> HandleAsync(
         int clinicId,
@@ -33,6 +37,9 @@ public sealed class UpdateOperatingHoursHandler(IPatientBookingDbContext patient
         }
 
         await patientBookingDbContext.SaveChangesAsync(ct);
+
+        // Evict cached catalog reads (after the commit, never before)
+        await cacheInvalidator.InvalidateAsync(clinicId);
 
         return Success.Instance;
     }

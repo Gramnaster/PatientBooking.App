@@ -1,6 +1,3 @@
-using System;
-using System.Collections.Generic;
-using System.Text;
 using FluentValidation;
 using PatientBooking.Api.Application.Abstractions.Identity;
 
@@ -13,18 +10,15 @@ public sealed class ResetPasswordDtoValidator : AbstractValidator<ResetPasswordD
         RuleFor(x => x.UserId).NotEmpty();
         RuleFor(x => x.Token).NotEmpty();
 
+        // Stop at the first failure so a too-short or empty password never costs a breach lookup.
         RuleFor(x => x.NewPassword)
+            .Cascade(CascadeMode.Stop)
             .NotEmpty()
-            .MinimumLength(8)
-            .Matches("[A-Z]")
-            .WithMessage("Password must contain at least one uppercase letter.")
-            .Matches("[a-z]")
-            .WithMessage("Password must contain at least one lowercase letter.")
-            .Matches("[0-9]")
-            .WithMessage("Password must contain at least one digit.")
-            .Matches("[^a-zA-Z0-9]")
-            .WithMessage("Password must contain at least one non-alphanumeric character.")
+            .Must(PasswordPolicy.IsAtLeastMinimumLength)
+            .WithMessage(PasswordPolicy.TooShortMessage)
+            .Must(PasswordPolicy.IsWithinMaximumLength)
+            .WithMessage(PasswordPolicy.TooLongMessage)
             .MustAsync(async (password, ct) => !await breachedPasswordChecker.IsBreachedAsync(password, ct))
-            .WithMessage("This password has appeared in a known data breach. Please choose a different password.");
+            .WithMessage(PasswordPolicy.BreachedMessage);
     }
 }

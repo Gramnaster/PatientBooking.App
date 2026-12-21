@@ -195,6 +195,45 @@ HSTS (`Strict-Transport-Security`, 30-day default) is sent outside Development. 
 The container also serves `/health/live` (no dependencies) and `/health/ready` (checks PostgreSQL,
 503 when it cannot connect). Both are anonymous, skip rate limiting, and are not in OpenAPI.
 
+## Valkey cache, trusted proxies, and passkeys (Phase 9)
+
+Phase 9 adds two required variables to each Dokploy Compose **Environment** (Staging and Production):
+
+```dotenv
+TRUSTED_PROXY_CIDR=10.0.1.0/24
+VALKEY_PASSWORD=
+```
+
+- `TRUSTED_PROXY_CIDR` is the network of Dokploy's Traefik proxy. Compose maps it to
+  `ForwardedHeaders__TrustedProxies__0`, and only peers in that network may supply `X-Forwarded-*`
+  headers. It is already saved in both Dokploy environments. The API refuses to start outside Development
+  without at least one valid CIDR, and Compose fails with `set TRUSTED_PROXY_CIDR` when it is missing.
+- `VALKEY_PASSWORD` must be set in both environments **before** deploying the commit that contains the
+  Valkey service. Generate a random alphanumeric or hex value on your machine (for example
+  `openssl rand -hex 24`) and paste it into Dokploy without printing it anywhere else; avoid commas, `;`,
+  `$`, `=`, and spaces, because the value is embedded in the cache connection string. Compose fails with
+  `set VALKEY_PASSWORD` when it is missing. Use a different value per environment.
+
+The `valkey` service (`valkey/valkey:9.2.2-alpine`) is internal-only: it publishes no port and the API
+reaches it by service name (`ConnectionStrings__cache`). It holds clinic catalog cache entries and
+single-use passkey challenges, never PII or credentials. If it is down, cached reads fall back to the
+in-process cache and PostgreSQL, but the passkey routes return `503` with `auth.passkeys-unavailable`.
+The compose changes (Valkey service, `ConnectionStrings__cache`, `ForwardedHeaders__TrustedProxies__0`) must be
+in `docker-compose.yml` and `docker-compose.staging.yml`, and both variables set in Dokploy, before the first
+deploy that carries this phase: the API refuses to start without a trusted-proxy CIDR.
+
+The `AddIdentityPasskeys` migration adds the `AspNetUserPasskeys` table, so the first production deploy that carries
+it needs the manual step from "Apply migrations" above:
+
+```sh
+cd /app && dotnet PatientBooking.Api.dll --migrate
+```
+
+Prefer running it before traffic switches to the new image, with the `tools`-profile migrator on the target
+digest. Running it from the `api` terminal after the deploy also works, but the passkey routes fail until it
+has run, and `/health/ready` checks database connectivity only, so it will not warn you. Staging applies it
+automatically.
+
 ## Local Aspire AppHost versus what Dokploy deploys
 
 `PatientBooking.AppHost` (Aspire 17) runs the stack on a developer machine only: `aspire start --apphost

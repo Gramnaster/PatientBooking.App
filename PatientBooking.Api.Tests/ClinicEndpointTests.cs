@@ -42,7 +42,10 @@ public sealed class ClinicEndpointTests(BookingEndpointTestFixture fixture)
         CancellationToken ct = TestContext.Current.CancellationToken;
         using HttpClient client = fixture.CreateClient();
 
-        using HttpResponseMessage response = await client.GetAsync(new Uri($"/api/Clinic/{fixture.ClinicId}", UriKind.Relative), ct);
+        using HttpResponseMessage response = await client.GetAsync(
+            new Uri($"/api/Clinic/{fixture.ClinicId}", UriKind.Relative),
+            ct
+        );
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         GetClinicDto clinic = (await response.Content.ReadFromJsonAsync<GetClinicDto>(ct))!;
@@ -56,7 +59,10 @@ public sealed class ClinicEndpointTests(BookingEndpointTestFixture fixture)
         CancellationToken ct = TestContext.Current.CancellationToken;
         using HttpClient client = fixture.CreateClient();
 
-        using HttpResponseMessage response = await client.GetAsync(new Uri($"/api/Clinic/{int.MaxValue}", UriKind.Relative), ct);
+        using HttpResponseMessage response = await client.GetAsync(
+            new Uri($"/api/Clinic/{int.MaxValue}", UriKind.Relative),
+            ct
+        );
 
         await ProblemDetailsAssertions.AssertProblemAsync(response, HttpStatusCode.NotFound, "clinics.not-found", ct);
     }
@@ -157,11 +163,22 @@ public sealed class ClinicEndpointTests(BookingEndpointTestFixture fixture)
         using HttpClient admin = await fixture.CreateAdminClientAsync(ct);
         int clinicId = await fixture.CreateClinicAsync(ct);
 
-        using HttpResponseMessage response = await admin.DeleteAsync(new Uri($"/api/Clinic/{clinicId}", UriKind.Relative), ct);
+        using HttpResponseMessage response = await admin.DeleteAsync(
+            new Uri($"/api/Clinic/{clinicId}", UriKind.Relative),
+            ct
+        );
 
         Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
-        using HttpResponseMessage afterDelete = await admin.GetAsync(new Uri($"/api/Clinic/{clinicId}", UriKind.Relative), ct);
-        await ProblemDetailsAssertions.AssertProblemAsync(afterDelete, HttpStatusCode.NotFound, "clinics.not-found", ct);
+        using HttpResponseMessage afterDelete = await admin.GetAsync(
+            new Uri($"/api/Clinic/{clinicId}", UriKind.Relative),
+            ct
+        );
+        await ProblemDetailsAssertions.AssertProblemAsync(
+            afterDelete,
+            HttpStatusCode.NotFound,
+            "clinics.not-found",
+            ct
+        );
     }
 
     [Fact]
@@ -170,16 +187,24 @@ public sealed class ClinicEndpointTests(BookingEndpointTestFixture fixture)
         CancellationToken ct = TestContext.Current.CancellationToken;
         using HttpClient admin = await fixture.CreateAdminClientAsync(ct);
         int clinicId = await fixture.CreateClinicAsync(ct);
-        var week = Enum.GetValues<DayOfWeek>()
-            .Select(day => new
-            {
-                DayOfWeek = day.ToString(),
-                OpenTime = day == DayOfWeek.Sunday ? null : "09:00:00",
-                CloseTime = day == DayOfWeek.Sunday ? null : "17:00:00",
-            })
+        var week = Enum
+            .GetValues<DayOfWeek>()
+            .Select(
+                day =>
+                    new
+                    {
+                        DayOfWeek = day.ToString(),
+                        OpenTime = day == DayOfWeek.Sunday ? null : "09:00:00",
+                        CloseTime = day == DayOfWeek.Sunday ? null : "17:00:00",
+                    }
+            )
             .ToList();
 
-        using HttpResponseMessage response = await admin.PutAsJsonAsync($"/api/Clinic/{clinicId}/operating-hours", week, ct);
+        using HttpResponseMessage response = await admin.PutAsJsonAsync(
+            $"/api/Clinic/{clinicId}/operating-hours",
+            week,
+            ct
+        );
 
         Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
         JsonElement stored = await admin.GetFromJsonAsync<JsonElement>($"/api/Clinic/{clinicId}/operating-hours", ct);
@@ -194,7 +219,11 @@ public sealed class ClinicEndpointTests(BookingEndpointTestFixture fixture)
         int clinicId = await fixture.CreateClinicAsync(ct);
         var oneDay = new[] { new { DayOfWeek = "Monday", OpenTime = "09:00:00", CloseTime = "17:00:00" } };
 
-        using HttpResponseMessage response = await admin.PutAsJsonAsync($"/api/Clinic/{clinicId}/operating-hours", oneDay, ct);
+        using HttpResponseMessage response = await admin.PutAsJsonAsync(
+            $"/api/Clinic/{clinicId}/operating-hours",
+            oneDay,
+            ct
+        );
 
         await ProblemDetailsAssertions.AssertProblemAsync(
             response,
@@ -253,7 +282,11 @@ public sealed class ClinicEndpointTests(BookingEndpointTestFixture fixture)
     )
     {
         int target = clinicId ?? await fixture.CreateClinicAsync(ct);
-        string resolved = path.Replace("{clinicId}", target.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        string resolved = path.Replace(
+            "{clinicId}",
+            target.ToString(CultureInfo.InvariantCulture),
+            StringComparison.Ordinal
+        );
         using HttpRequestMessage request = new(new HttpMethod(method), new Uri(resolved, UriKind.Relative));
         return await client.SendAsync(request, ct);
     }

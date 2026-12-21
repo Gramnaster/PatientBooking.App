@@ -32,6 +32,13 @@ var rabbitmq = builder
     .WithImageTag("4.3.4-management-alpine")
     .WithDataVolume("rabbitmq-data");
 
+// Valkey L2 for HybridCache: bounded memory, evicts least-recently-used keys instead of failing writes.
+var valkeyPassword = SecretParameter("valkey-password");
+var cache = builder
+    .AddValkey("cache", password: valkeyPassword)
+    .WithImageTag("9.2.2-alpine")
+    .WithArgs("--maxmemory", "128mb", "--maxmemory-policy", "allkeys-lru", "--save", "", "--appendonly", "no");
+
 // Local unauthenticated sink: empty credentials override user-secrets to skip AUTH; its tag floats on purpose.
 var smtp4dev = builder
     .AddContainer("smtp4dev", "rnwood/smtp4dev")
@@ -55,7 +62,9 @@ WithDatabase(builder.AddDotnetProject("migrator", ApiProjectPath, options =>
 })).WithArgs("--migrate").WithExplicitStart();
 
 // No WaitFor(rabbitmq): bookings must still save while the broker is down, because the outbox retries.
+// No WaitFor(cache) either: the cache fails open to L1, and the migrator never references it.
 api
+    .WithReference(cache)
     .WithEnvironment("RabbitMq__HostName", rabbitmq.GetEndpoint("tcp").Property(EndpointProperty.Host))
     .WithEnvironment("RabbitMq__Port", rabbitmq.GetEndpoint("tcp").Property(EndpointProperty.Port))
     .WithEnvironment("RabbitMq__UserName", rabbitUser)

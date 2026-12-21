@@ -44,13 +44,11 @@ public sealed class BookingConfirmationEmailEndpointTests(BookingEndpointTestFix
 
         using HttpRequestMessage request = new(HttpMethod.Post, "/api/Booking")
         {
-            Content = JsonContent.Create(
-                new CreateBookingDto
-                {
-                    ClinicId = fixture.ClinicId,
-                    AppointmentStartUtc = RoundDownToHalfHour(DateTimeOffset.UtcNow.AddDays(40)),
-                }
-            ),
+            Content = JsonContent.Create(new CreateBookingDto
+            {
+                ClinicId = fixture.ClinicId,
+                AppointmentStartUtc = RoundDownToHalfHour(DateTimeOffset.UtcNow.AddDays(40)),
+            }),
         };
         request.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
 
@@ -66,9 +64,10 @@ public sealed class BookingConfirmationEmailEndpointTests(BookingEndpointTestFix
         Console.WriteLine($"POST /api/Booking completed in {stopwatch.ElapsedMilliseconds}ms.");
 
         await using PatientBookingDbContext db = fixture.CreateRawDbContext();
-        EmailOutboxMessage? outboxRow = await db
-            .EmailOutboxMessages
-            .SingleOrDefaultAsync(m => m.Recipient == patientEmail && m.Kind == "BookingConfirmation", ct);
+        EmailOutboxMessage? outboxRow = await db.EmailOutboxMessages.SingleOrDefaultAsync(
+            m => m.Recipient == patientEmail && m.Kind == "BookingConfirmation",
+            ct
+        );
 
         Assert.NotNull(outboxRow);
         // Not yet picked up by the dispatcher (which polls every 5s) - proves the row was written by

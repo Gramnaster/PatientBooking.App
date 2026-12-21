@@ -3,7 +3,9 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Options;
 using Npgsql;
 using PatientBooking.Api.Application.Abstractions.Email;
 using PatientBooking.Api.Application.Abstractions.Identity;
@@ -55,6 +57,9 @@ public static class InfrastructureModule
 
             // The container owns the data source and disposes it on shutdown.
             services.AddSingleton(sp => CreateDataSource(sp.GetRequiredService<IConfiguration>()));
+            services.AddSingleton<IClinicReadStore>(
+                sp => new ClinicReadStore(sp.GetRequiredService<NpgsqlDataSource>())
+            );
             services.AddDbContext<PatientBookingDbContext>(
                 (sp, options) => options.UseNpgsql(
                     sp.GetRequiredService<NpgsqlDataSource>(),
@@ -189,6 +194,12 @@ public static class InfrastructureModule
     {
         services.AddScoped<IPasswordSignInChecker, PasswordSignInChecker>();
         services.AddSingleton<IGoogleTokenValidator, GoogleTokenValidator>();
+
+        // Passkeys use the stateless handler; ceremony state lives in Valkey and fails closed (503) when it is unreachable.
+        services.AddSingleton<IPostConfigureOptions<IdentityPasskeyOptions>, PasskeyOptionsSetup>();
+        services.TryAddScoped<IPasskeyHandler<ApplicationUser>, PasskeyHandler<ApplicationUser>>();
+        services.AddScoped<IPasskeyCeremony, PasskeyCeremony>();
+        services.AddSingleton<IPasskeyChallengeStore, PasskeyChallengeStore>();
 
         services.AddHttpClient<IBreachedPasswordChecker, HaveIBeenPwnedPasswordChecker>(client =>
         {

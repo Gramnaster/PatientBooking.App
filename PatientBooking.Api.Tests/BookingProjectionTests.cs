@@ -43,7 +43,8 @@ public sealed class BookingProjectionTests(MessagingTestFixture fixture)
         };
         db.Bookings.Add(booking);
         await db.SaveChangesAsync(TestContext.Current.CancellationToken);
-        string storedName = await db.Database
+        string storedName = await db
+            .Database
             .SqlQuery<string>($"""SELECT "FirstName" AS "Value" FROM "AspNetUsers" WHERE "Id" = {user.Id}""")
             .SingleAsync(TestContext.Current.CancellationToken);
         Assert.NotEqual(user.FirstName, storedName);

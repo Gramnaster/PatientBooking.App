@@ -8,15 +8,23 @@ using PatientBooking.Api.Domain;
 
 namespace PatientBooking.Api.Application.Features.Auth.Login;
 
-// Password sign-in. Without 2FA it returns an access token only (no refresh token, no login email).
+// Password sign-in. Without 2FA it issues an access token and a rotating refresh token, like 2FA, Google, and refresh logins.
 public sealed class LoginHandler(
     UserManager<ApplicationUser> userManager,
     IPasswordSignInChecker passwordSignInChecker,
+    IPasswordHasher<ApplicationUser> passwordHasher,
     ICurrentUser currentUser,
     TokenIssuer tokenIssuer,
     ILogger<LoginHandler> logger
 )
 {
+    // Hashed once per process so an unknown email costs one hash verification, like a known account.
+    private static readonly ApplicationUser DummyUser = new();
+    private static readonly string DummyPasswordHash = new PasswordHasher<ApplicationUser>().HashPassword(
+        DummyUser,
+        Guid.NewGuid().ToString("N")
+    );
+
     public async Task<Outcome<LoginResponseDto>> HandleAsync(LoginUserDto loginUserDto, CancellationToken ct)
     {
         var ipAddress = currentUser.IpAddress ?? "unknown";
@@ -24,6 +32,7 @@ public sealed class LoginHandler(
         var user = await userManager.FindByEmailAsync(loginUserDto.Email);
         if (user is null)
         {
+            _ = passwordHasher.VerifyHashedPassword(DummyUser, DummyPasswordHash, loginUserDto.Password);
             return AuthErrors.InvalidCredentials;
         }
 
@@ -40,14 +49,7 @@ public sealed class LoginHandler(
 
         if (signInResult.IsNotAllowed)
         {
-            bool hasCorrectPassword = await userManager.CheckPasswordAsync(user, loginUserDto.Password);
-
-            if (hasCorrectPassword && !await userManager.IsEmailConfirmedAsync(user))
-            {
-                return FailEmailNotConfirmed(loginUserDto.Email, ipAddress);
-            }
-
-            return FailWrongPassword(loginUserDto.Email, ipAddress);
+            return await HandleNotAllowedAsync(user, loginUserDto, ipAddress);
         }
 
         if (!signInResult.Succeeded)
@@ -65,8 +67,33 @@ public sealed class LoginHandler(
             return new Success<LoginResponseDto>(loginResponseDto);
         }
 
-        var token = await tokenIssuer.CreateAccessTokenAsync(user, ct);
-        return new Success<LoginResponseDto>(new LoginResponseDto { Token = token });
+        return new Success<LoginResponseDto>(await tokenIssuer.IssueTokenPairAsync(user, ipAddress, ct));
+    }
+
+    // Identity skips the password check for an unconfirmed account, so lockout accounting happens here.
+    private async Task<Outcome<LoginResponseDto>> HandleNotAllowedAsync(
+        ApplicationUser user,
+        LoginUserDto loginUserDto,
+        string ipAddress
+    )
+    {
+        if (await userManager.IsLockedOutAsync(user))
+        {
+            return FailLockedOut(loginUserDto.Email, ipAddress);
+        }
+
+        if (!await userManager.CheckPasswordAsync(user, loginUserDto.Password))
+        {
+            await userManager.AccessFailedAsync(user);
+            return await userManager.IsLockedOutAsync(user)
+                ? FailLockedOut(loginUserDto.Email, ipAddress)
+                : FailWrongPassword(loginUserDto.Email, ipAddress);
+        }
+
+        await userManager.ResetAccessFailedCountAsync(user);
+        return await userManager.IsEmailConfirmedAsync(user)
+            ? FailWrongPassword(loginUserDto.Email, ipAddress)
+            : FailEmailNotConfirmed(loginUserDto.Email, ipAddress);
     }
 
     private UnauthorizedError FailLockedOut(string email, string ipAddress)

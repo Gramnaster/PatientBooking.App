@@ -50,9 +50,9 @@ Compressing over TLS invites BREACH, which needs three things together: a secret
 compressed body, attacker-controlled input in the same body, and ambient credentials (cookies) so a
 cross-site page can make the victim's browser repeat the request. This API authenticates with Bearer
 tokens in the `Authorization` header only, and it has no antiforgery tokens. The Identity API group
-(`/api/defaultauth/login?useCookies=true`) can still issue an Identity application cookie, but
+(`/api/defaultauth/login?useCookies=true`) could issue an Identity application cookie, but
 `Program.cs` sets `DefaultAuthenticateScheme` to JWT Bearer and no endpoint names the cookie scheme, so
-that cookie authenticates nothing. A cross-site page therefore cannot make the browser send an
+that cookie authenticated nothing (Phase 9 removed the group, [ADR 012](012-hybridcache-valkey-passkeys-and-zero-reflection-hotpaths.md)). A cross-site page therefore cannot make the browser send an
 authenticated request (`inferred` from the auth setup, not a pen test). TLS terminates at Traefik.
 
 Residual risk: responses that carry secrets (login and refresh tokens, 2FA setup keys) are compressed

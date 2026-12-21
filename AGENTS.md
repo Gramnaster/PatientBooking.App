@@ -6,7 +6,7 @@ coding agent in this repository: `CLAUDE.md` and `GEMINI.md` only import it, and
 it natively. Edit policy here, never in those pointers.
 
 The repo is mid-way through a 13-phase modernization into a .NET 11 reference architecture
-(Phases 1 to 8 done, Phases 9 to 13 planned). Read
+(Phases 1 to 9 done, Phases 10 to 13 planned). Read
 [docs/net11-modernization-handoff.md](docs/net11-modernization-handoff.md) and only the
 `phase-N.md` (and `phase-N-tasks.md`, when present) you were assigned before working on that
 initiative.
@@ -53,12 +53,12 @@ PatientBooking.Api.Application     → feature slices (Features/<Area>/<UseCase>
 PatientBooking.Api.Infrastructure  → PatientBookingDbContext, configurations, migrations, Security, Identity, RabbitMQ, MailKit, Google; references Application, Domain
 PatientBooking.Api                 → presentation: Minimal API endpoints (Features/), background services, Program.cs; references Application, Infrastructure, ServiceDefaults
 PatientBooking.ServiceDefaults     → OpenTelemetry, service discovery, /health/live + /health/ready mapping; shared by hosts, references no layer
-PatientBooking.AppHost             → Aspire 17 local orchestration only (PostgreSQL 18, RabbitMQ, smtp4dev, Api, manual migrator); builds the Api, never deployed
-PatientBooking.Benchmarks          → BenchmarkDotNet console project (Phase 8 baseline); not run by `dotnet test`, never deployed
+PatientBooking.AppHost             → Aspire 17 local orchestration only (PostgreSQL 18, RabbitMQ, Valkey 9.2.2, smtp4dev, Api, manual migrator); builds the Api, never deployed
+PatientBooking.Benchmarks          → BenchmarkDotNet console project (Phase 8 baseline + Phase 9 JSON/HybridCache benchmarks); not run by `dotnet test`, never deployed
 ```
 
 - **Local orchestration (Phase 7, done).** `aspire start --apphost PatientBooking.AppHost/PatientBooking.AppHost.csproj`
-  (or `aspire run`) boots PostgreSQL 18, RabbitMQ, smtp4dev, and the Api with the live OTel dashboard. `aspire` is
+  (or `aspire run`) boots PostgreSQL 18, RabbitMQ, Valkey 9.2.2, smtp4dev, and the Api with the live OTel dashboard. `aspire` is
   not always on `PATH`; the WinGet link is `%LOCALAPPDATA%\Microsoft\WinGet\Links\aspire.exe`. The AppHost
   does not migrate: run `aspire resource migrator start` once. `docker/dev.compose.yaml` stays as the
   `dotnet watch` + Seq fallback. The AppHost never generates Dokploy's file; the hand-written root
@@ -102,7 +102,7 @@ PatientBooking.Benchmarks          → BenchmarkDotNet console project (Phase 8 
   synchronous Identity email. Read
   [docs/knowledge/rabbitmq-email-delivery.md](docs/knowledge/rabbitmq-email-delivery.md)
   before touching RabbitMQ, the outbox, consumer retries, or email.
-- **PostgreSQL rules (Phase 8, ADR 009).** Never add `EnableRetryOnFailure()` (it breaks the 5 explicit
+- **PostgreSQL rules (Phase 8, ADR 009).** Never add `EnableRetryOnFailure()` (it breaks explicit
   `BeginTransactionAsync` sites). `Clinic.Name` uses a nondeterministic ICU collation, so never apply `EF.Functions.ILike`,
   `LIKE`, or regex to it: equality and ordering only. Concurrent writes to `RefreshToken` surface as
   `database.concurrency-conflict` (409). The migrator login must own the database (`CREATE COLLATION`).
@@ -114,13 +114,19 @@ PatientBooking.Benchmarks          → BenchmarkDotNet console project (Phase 8 
 - **Links and origins come from config.** `App:PublicBaseUrl` (required `https` origin outside
   Development) builds email links; `Cors:AllowedOrigins` is empty by default, which denies every
   cross-origin request. See ADR 007 for the Bearer-only assumption behind `EnableForHttps` compression.
+- **Cache fails open, passkeys fail closed (Phase 9, ADR 012).** Valkey holds only clinic catalog caches
+  and ephemeral single-use passkey challenges (never decrypted PII, credentials, or auth decisions). On
+  Valkey outage, `HybridCache` falls back to L1 and PostgreSQL while passkey routes return `503`
+  (`auth.passkeys-unavailable`). Outside Development, `ForwardedHeaders:TrustedProxies` must carry at
+  least one valid CIDR or startup refuses to boot.
 
 ## Tech stack
 
 | Concern | Choice |
 |---|---|
 | Database | PostgreSQL 18 (`postgres:18.7-alpine`) via EF Core 11 (`Npgsql.EntityFrameworkCore.PostgreSQL` 11.0.0); one `NpgsqlDataSource` singleton, shadow `xmin` concurrency token, ICU collation on `Clinic.Name`, ADR 009 |
-| Auth | JWT Bearer + ASP.NET Core Identity (EF store) + Google sign-in (`Google.Apis.Auth`); table-derived roles (Admin/Employee/Patient) |
+| Caching | `HybridCache` (L1 + optional Valkey `9.2.2-alpine` L2 via `ConnectionStrings:cache`) + `OutputCache` for clinic catalog reads (ADR 004, ADR 012) |
+| Auth | JWT Bearer + ASP.NET Core Identity (EF store, passkeys/WebAuthn via Valkey challenge store) + Google sign-in (`Google.Apis.Auth`); NIST SP 800-63-4 length-only passwords; table-derived roles (Admin/Employee/Patient) |
 | Messaging | `RabbitMQ.Client` 7.x (raw), transactional outbox |
 | Email | MailKit / MimeKit |
 | Mapping | Riok.Mapperly (source generator) |
@@ -129,7 +135,7 @@ PatientBooking.Benchmarks          → BenchmarkDotNet console project (Phase 8 
 | Observability | Serilog (console, file, Seq) for structured logs; OpenTelemetry (traces + metrics, OTLP) via `ServiceDefaults`, including RabbitMQ publish/consume spans |
 | Orchestration | Aspire 17 `AppHost` for local runs (`Aspire.Hosting.*` 17.0.2); Dokploy deploys the root `docker-compose.yml` |
 | API docs | `Microsoft.AspNetCore.OpenApi` + `Microsoft.Extensions.ApiDescription.Server` (build-time `docs/openapi/v1.json`) + Scalar (not Swashbuckle); verified by `scripts/check_openapi.py` (ADR 010) |
-| Tests | xUnit v3 on Microsoft.Testing.Platform, Testcontainers (PostgreSQL, RabbitMQ, smtp4dev), ArchUnitNET + CsCheck guardrails (zero Docker), BenchmarkDotNet in `PatientBooking.Benchmarks` |
+| Tests | xUnit v3 on Microsoft.Testing.Platform, Testcontainers (PostgreSQL, RabbitMQ, Valkey, smtp4dev), plain-xUnit golden-file snapshots (`GoldenFile.cs`), ArchUnitNET + CsCheck guardrails (zero Docker), BenchmarkDotNet in `PatientBooking.Benchmarks` |
 
 ## Build conventions
 

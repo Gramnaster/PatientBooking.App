@@ -1,0 +1,9 @@
+404 NotFound
+application/problem+json
+{
+  "type": "https://tools.ietf.org/html/rfc9110#section-15.5.5",
+  "title": "Not Found",
+  "status": 404,
+  "detail": "Clinic 2147483647 not found.",
+  "code": "clinics.not-found"
+}

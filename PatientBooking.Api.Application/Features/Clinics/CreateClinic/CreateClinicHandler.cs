@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using PatientBooking.Api.Application.Abstractions.Caching;
 using PatientBooking.Api.Application.Abstractions.Persistence;
 using PatientBooking.Api.Application.Features.Clinics.Common;
 using PatientBooking.Api.Common.Results;
@@ -6,7 +7,11 @@ using PatientBooking.Api.Domain;
 
 namespace PatientBooking.Api.Application.Features.Clinics.CreateClinic;
 
-public sealed class CreateClinicHandler(IPatientBookingDbContext patientBookingDbContext, TimeProvider clock)
+public sealed class CreateClinicHandler(
+    IPatientBookingDbContext patientBookingDbContext,
+    TimeProvider clock,
+    IClinicCacheInvalidator cacheInvalidator
+)
 {
     public async Task<Outcome<GetClinicDto>> HandleAsync(CreateClinicDto createDto, CancellationToken ct)
     {
@@ -32,7 +37,10 @@ public sealed class CreateClinicHandler(IPatientBookingDbContext patientBookingD
             return ClinicErrors.NameTaken(createDto.Name);
         }
 
-        // 5. Map back to response DTO
+        // 5. Evict cached catalog reads (after the commit, never before)
+        await cacheInvalidator.InvalidateAsync(clinic.Id);
+
+        // 6. Map back to response DTO
         return new Success<GetClinicDto>(ClinicMapper.ToGetClinicDto(clinic));
     }
 }

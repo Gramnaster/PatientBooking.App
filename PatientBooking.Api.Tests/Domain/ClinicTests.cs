@@ -99,10 +99,13 @@ public sealed class ClinicTests
 
     // Monday to Thursday and the weekend are valid 09:00-17:00; Friday is the window under test.
     private static List<OperatingWindow> WeekWith(OperatingWindow friday) =>
-    [
-        .. Enum.GetValues<DayOfWeek>().Where(d => d != DayOfWeek.Friday).Select(d => new OperatingWindow(d, Nine, Five)),
-        friday,
-    ];
+        [
+            .. Enum
+                .GetValues<DayOfWeek>()
+                .Where(d => d != DayOfWeek.Friday)
+                .Select(d => new OperatingWindow(d, Nine, Five)),
+            friday,
+        ];
 
     private static void AssertDefaultWeek(Clinic clinic) =>
         Assert.All(

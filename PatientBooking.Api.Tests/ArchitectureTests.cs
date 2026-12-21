@@ -31,10 +31,14 @@ public sealed class ArchitectureTests
     private static readonly ClrAssembly ApiAssembly = typeof(Program).Assembly;
 
     // Lazy so a load failure surfaces per test instead of as a type-initializer error for the whole class.
-    private static readonly Lazy<ArchArchitecture> Production = new(() =>
-        new ArchLoader()
-            .LoadAssemblies(CommonAssembly, DomainAssembly, ApplicationAssembly, InfrastructureAssembly, ApiAssembly)
-            .Build()
+    private static readonly Lazy<ArchArchitecture> Production = new(
+        () => new ArchLoader().LoadAssemblies(
+            CommonAssembly,
+            DomainAssembly,
+            ApplicationAssembly,
+            InfrastructureAssembly,
+            ApiAssembly
+        ).Build()
     );
 
     private static readonly string[] NonProductionProjects = ["PatientBooking.Api.Tests", "PatientBooking.Benchmarks"];
@@ -107,7 +111,8 @@ public sealed class ArchitectureTests
             "Infrastructure assembly" => from.NotDependOnAnyTypesThat().ResideInAssembly(InfrastructureAssembly),
             "EF Core namespace" => from.NotDependOnAnyTypesThat().ResideInNamespaceMatching(EfCoreNamespace),
             "Npgsql namespace" => from.NotDependOnAnyTypesThat().ResideInNamespaceMatching(NpgsqlNamespace),
-            "ASP.NET Core web namespace" => from.NotDependOnAnyTypesThat().ResideInNamespaceMatching(AspNetCoreWebNamespace),
+            "ASP.NET Core web namespace" =>
+                from.NotDependOnAnyTypesThat().ResideInNamespaceMatching(AspNetCoreWebNamespace),
             _ => from.NotDependOnAnyTypesThat().ResideInNamespaceMatching(@"^Microsoft\.AspNetCore\.Identity(\.|$)"),
         };
 
@@ -223,7 +228,9 @@ public sealed class ArchitectureTests
         {
             foreach (string sql in StaticSqlScanner.ExtractSqlLiterals(File.ReadAllText(file)))
             {
-                violations.AddRange(StaticSqlScanner.Scan(sql).Select(v => $"{Path.GetRelativePath(root, file)}: {v} in [{sql}]"));
+                violations.AddRange(
+                    StaticSqlScanner.Scan(sql).Select(v => $"{Path.GetRelativePath(root, file)}: {v} in [{sql}]")
+                );
             }
         }
 
@@ -307,7 +314,8 @@ public sealed class ArchitectureTests
     public void ExtractSqlLiterals_FilterRawAndInterpolatedCalls_ReturnsUnescapedSql()
     {
         // Four-quote delimiter → the sample's own `"""` runs cannot close the literal.
-        const string source = """"
+        const string source =
+            """"
             builder.HasIndex(a => a.X).HasFilter("\"DeletedAtUtc\" IS NULL");
             db.Database.ExecuteSqlAsync($"UPDATE \"Bookings\" SET \"Id\" = {id}", ct);
             db.Database.SqlQuery<int>(@"SELECT ""Id"" FROM ""Bookings""");
@@ -331,7 +339,8 @@ public sealed class ArchitectureTests
     [Fact]
     public void ExtractSqlLiterals_RawLiteralEndingInQuotedNameAndNamedArgument_KeepsClosingQuote()
     {
-        const string source = """""
+        const string source =
+            """""
             db.Database.ExecuteSqlRaw("""
                 SELECT "Id" FROM "Bookings"
                 """);
@@ -349,7 +358,9 @@ public sealed class ArchitectureTests
     [Fact]
     public void ExtractSqlLiterals_SingleLineRawLiteral_StripsOnlyTheDelimiters()
     {
-        IReadOnlyList<string> literals = StaticSqlScanner.ExtractSqlLiterals("""""x.HasFilter(""""\"A\" = '"""' """");""""");
+        IReadOnlyList<string> literals = StaticSqlScanner.ExtractSqlLiterals(
+            """""x.HasFilter(""""\"A\" = '"""' """");"""""
+        );
 
         Assert.Equal("\\\"A\\\" = '\"\"\"' ", Assert.Single(literals));
     }
@@ -374,7 +385,8 @@ public sealed class ArchitectureTests
             directory = directory.Parent;
         }
 
-        return directory?.FullName ?? throw new InvalidOperationException($"{SolutionFileName} not found above {AppContext.BaseDirectory}.");
+        return directory?.FullName ??
+            throw new InvalidOperationException($"{SolutionFileName} not found above {AppContext.BaseDirectory}.");
     }
 
     private static IEnumerable<string> ProductionSourceFiles(string root) =>
@@ -382,10 +394,12 @@ public sealed class ArchitectureTests
             .EnumerateDirectories(root)
             .Where(project => !NonProductionProjects.Contains(Path.GetFileName(project), StringComparer.Ordinal))
             .SelectMany(project => Directory.EnumerateFiles(project, "*.cs", SearchOption.AllDirectories))
-            .Where(file =>
-                !Path.GetRelativePath(root, file)
-                    .Split(Path.DirectorySeparatorChar)
-                    .Any(segment => ExcludedSourceDirectories.Contains(segment, StringComparer.Ordinal))
+            .Where(
+                file =>
+                    !Path
+                        .GetRelativePath(root, file)
+                        .Split(Path.DirectorySeparatorChar)
+                        .Any(segment => ExcludedSourceDirectories.Contains(segment, StringComparer.Ordinal))
             );
 
     // Production projects listed in the solution file; reading the list there means a missing .csproj fails loudly instead of vanishing.
@@ -394,7 +408,11 @@ public sealed class ArchitectureTests
             .. XDocument
                 .Load(Path.Combine(root, SolutionFileName))
                 .Descendants("Project")
-                .Select(project => Path.GetFileNameWithoutExtension(((string?)project.Attribute("Path") ?? string.Empty).Replace('\\', '/').Split('/')[^1]))
+                .Select(
+                    project => Path.GetFileNameWithoutExtension(
+                        ((string?)project.Attribute("Path") ?? string.Empty).Replace('\\', '/').Split('/')[^1]
+                    )
+                )
                 .Where(name => name.Length > 0 && !NonProductionProjects.Contains(name, StringComparer.Ordinal)),
         ];
 
@@ -413,8 +431,19 @@ public sealed class ArchitectureTests
                 .. XDocument
                     .Load(projectFile)
                     .Descendants("ProjectReference")
-                    .Where(reference => !string.Equals((string?)reference.Attribute("ReferenceOutputAssembly"), "false", StringComparison.OrdinalIgnoreCase))
-                    .Select(reference => Path.GetFileNameWithoutExtension(((string?)reference.Attribute("Include") ?? string.Empty).Replace('\\', '/').Split('/')[^1])),
+                    .Where(
+                        reference =>
+                            !string.Equals(
+                                (string?)reference.Attribute("ReferenceOutputAssembly"),
+                                "false",
+                                StringComparison.OrdinalIgnoreCase
+                            )
+                    )
+                    .Select(
+                        reference => Path.GetFileNameWithoutExtension(
+                            ((string?)reference.Attribute("Include") ?? string.Empty).Replace('\\', '/').Split('/')[^1]
+                        )
+                    ),
             ];
         }
 

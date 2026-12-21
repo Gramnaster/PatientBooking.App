@@ -43,7 +43,10 @@ public sealed class ClinicBookingEndpointTests(BookingEndpointTestFixture fixtur
         GetBookingDto second = await CreateBookingAsync(employee, clinicA, FutureMonday().AddMinutes(30), ct);
         GetBookingDto otherClinic = await CreateBookingAsync(admin, clinicB, FutureMonday(), ct);
 
-        using HttpResponseMessage response = await employee.GetAsync(new Uri($"/api/clinic/{clinicA}/booking", UriKind.Relative), ct);
+        using HttpResponseMessage response = await employee.GetAsync(
+            new Uri($"/api/clinic/{clinicA}/booking", UriKind.Relative),
+            ct
+        );
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         List<GetBookingDto> listed = (await response.Content.ReadFromJsonAsync<List<GetBookingDto>>(JsonOptions, ct))!;
@@ -61,8 +64,14 @@ public sealed class ClinicBookingEndpointTests(BookingEndpointTestFixture fixtur
         GetBookingDto inA = await CreateBookingAsync(admin, clinicA, FutureMonday(), ct);
         GetBookingDto inB = await CreateBookingAsync(admin, clinicB, FutureMonday(), ct);
 
-        using HttpResponseMessage listA = await admin.GetAsync(new Uri($"/api/clinic/{clinicA}/booking", UriKind.Relative), ct);
-        using HttpResponseMessage listB = await admin.GetAsync(new Uri($"/api/clinic/{clinicB}/booking", UriKind.Relative), ct);
+        using HttpResponseMessage listA = await admin.GetAsync(
+            new Uri($"/api/clinic/{clinicA}/booking", UriKind.Relative),
+            ct
+        );
+        using HttpResponseMessage listB = await admin.GetAsync(
+            new Uri($"/api/clinic/{clinicB}/booking", UriKind.Relative),
+            ct
+        );
 
         List<GetBookingDto> bookingsA = (await listA.Content.ReadFromJsonAsync<List<GetBookingDto>>(JsonOptions, ct))!;
         List<GetBookingDto> bookingsB = (await listB.Content.ReadFromJsonAsync<List<GetBookingDto>>(JsonOptions, ct))!;
@@ -96,13 +105,16 @@ public sealed class ClinicBookingEndpointTests(BookingEndpointTestFixture fixtur
         // Only the profile is soft-deleted, so the JWT still validates and the authorization handler decides.
         await using (PatientBookingDbContext db = fixture.CreateRawDbContext())
         {
-            await db.Employees.Where(e => e.Id == employeeId).ExecuteUpdateAsync(
-                setters => setters.SetProperty(e => e.DeletedAtUtc, DateTimeOffset.UtcNow),
-                ct
-            );
+            await db
+                .Employees
+                .Where(e => e.Id == employeeId)
+                .ExecuteUpdateAsync(setters => setters.SetProperty(e => e.DeletedAtUtc, DateTimeOffset.UtcNow), ct);
         }
 
-        using HttpResponseMessage response = await employee.GetAsync(new Uri($"/api/clinic/{clinicId}/booking", UriKind.Relative), ct);
+        using HttpResponseMessage response = await employee.GetAsync(
+            new Uri($"/api/clinic/{clinicId}/booking", UriKind.Relative),
+            ct
+        );
 
         await ProblemDetailsAssertions.ReadProblemAsync(response, HttpStatusCode.Forbidden, ct);
     }
@@ -115,10 +127,16 @@ public sealed class ClinicBookingEndpointTests(BookingEndpointTestFixture fixtur
         (HttpClient client, int employeeId) = await fixture.CreateEmployeeClientAsync(clinicId, ct);
         using HttpClient employee = client;
         using HttpClient admin = await fixture.CreateAdminClientAsync(ct);
-        using HttpResponseMessage deleteResponse = await admin.DeleteAsync(new Uri($"/api/Employees/{employeeId}", UriKind.Relative), ct);
+        using HttpResponseMessage deleteResponse = await admin.DeleteAsync(
+            new Uri($"/api/Employees/{employeeId}", UriKind.Relative),
+            ct
+        );
         Assert.Equal(HttpStatusCode.NoContent, deleteResponse.StatusCode);
 
-        using HttpResponseMessage response = await employee.GetAsync(new Uri($"/api/clinic/{clinicId}/booking", UriKind.Relative), ct);
+        using HttpResponseMessage response = await employee.GetAsync(
+            new Uri($"/api/clinic/{clinicId}/booking", UriKind.Relative),
+            ct
+        );
 
         // The API delete also soft-deletes the account, so JwtBearer rejects the still-unexpired token first.
         await ProblemDetailsAssertions.ReadProblemAsync(response, HttpStatusCode.Unauthorized, ct);
@@ -132,7 +150,14 @@ public sealed class ClinicBookingEndpointTests(BookingEndpointTestFixture fixtur
         using HttpClient client = fixture.CreateClient();
         using HttpRequestMessage request = new(
             new HttpMethod(method),
-            new Uri(path.Replace("{clinicId}", fixture.ClinicId.ToString(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal), UriKind.Relative)
+            new Uri(
+                path.Replace(
+                    "{clinicId}",
+                    fixture.ClinicId.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                    StringComparison.Ordinal
+                ),
+                UriKind.Relative
+            )
         );
 
         using HttpResponseMessage response = await client.SendAsync(request, ct);
@@ -186,7 +211,13 @@ public sealed class ClinicBookingEndpointTests(BookingEndpointTestFixture fixtur
         using HttpClient employee = client;
         int patientId = await fixture.CreatePatientProfileAsync(ct);
 
-        using HttpResponseMessage response = await PostBookingAsync(employee, fixture.ClinicId, patientId, FutureMonday(), ct);
+        using HttpResponseMessage response = await PostBookingAsync(
+            employee,
+            fixture.ClinicId,
+            patientId,
+            FutureMonday(),
+            ct
+        );
 
         await ProblemDetailsAssertions.ReadProblemAsync(response, HttpStatusCode.Forbidden, ct);
     }
@@ -199,9 +230,20 @@ public sealed class ClinicBookingEndpointTests(BookingEndpointTestFixture fixtur
         (HttpClient client, _) = await fixture.CreateEmployeeClientAsync(clinicId, ct);
         using HttpClient employee = client;
 
-        using HttpResponseMessage response = await PostBookingAsync(employee, clinicId, int.MaxValue, FutureMonday(), ct);
+        using HttpResponseMessage response = await PostBookingAsync(
+            employee,
+            clinicId,
+            int.MaxValue,
+            FutureMonday(),
+            ct
+        );
 
-        await ProblemDetailsAssertions.AssertProblemAsync(response, HttpStatusCode.NotFound, "bookings.patient-not-found", ct);
+        await ProblemDetailsAssertions.AssertProblemAsync(
+            response,
+            HttpStatusCode.NotFound,
+            "bookings.patient-not-found",
+            ct
+        );
     }
 
     [Fact]
@@ -212,9 +254,16 @@ public sealed class ClinicBookingEndpointTests(BookingEndpointTestFixture fixtur
         (HttpClient client, _) = await fixture.CreateEmployeeClientAsync(clinicId, ct);
         using HttpClient employee = client;
         int patientId = await fixture.CreatePatientProfileAsync(ct);
-        using HttpRequestMessage request = new(HttpMethod.Post, new Uri($"/api/clinic/{clinicId}/booking", UriKind.Relative))
+        using HttpRequestMessage request = new(
+            HttpMethod.Post,
+            new Uri($"/api/clinic/{clinicId}/booking", UriKind.Relative)
+        )
         {
-            Content = JsonContent.Create(new CreateBookingForPatientDto { PatientId = patientId, AppointmentStartUtc = FutureMonday() }),
+            Content = JsonContent.Create(new CreateBookingForPatientDto
+            {
+                PatientId = patientId,
+                AppointmentStartUtc = FutureMonday()
+            }),
         };
 
         using HttpResponseMessage response = await employee.SendAsync(request, ct);
@@ -233,11 +282,19 @@ public sealed class ClinicBookingEndpointTests(BookingEndpointTestFixture fixtur
         using HttpClient employee = client;
         int patientId = await fixture.CreatePatientProfileAsync(ct);
 
-        using HttpResponseMessage response = await PostBookingAsync(employee, clinicId, patientId, FutureMonday().AddYears(-1), ct);
+        using HttpResponseMessage response = await PostBookingAsync(
+            employee,
+            clinicId,
+            patientId,
+            FutureMonday().AddYears(-1),
+            ct
+        );
 
         JsonElement problem = await ProblemDetailsAssertions.ReadProblemAsync(response, HttpStatusCode.BadRequest, ct);
         Assert.Equal("validation-failed", problem.GetProperty("code").GetString());
-        Assert.True(problem.GetProperty("errors").TryGetProperty(nameof(CreateBookingForPatientDto.AppointmentStartUtc), out _));
+        Assert.True(
+            problem.GetProperty("errors").TryGetProperty(nameof(CreateBookingForPatientDto.AppointmentStartUtc), out _)
+        );
     }
 
     [Fact]
@@ -259,7 +316,12 @@ public sealed class ClinicBookingEndpointTests(BookingEndpointTestFixture fixtur
             new Uri($"/api/clinic/{clinicId}/booking/{booking.Id}", UriKind.Relative),
             ct
         );
-        await ProblemDetailsAssertions.AssertProblemAsync(afterCancel, HttpStatusCode.NotFound, "bookings.not-found", ct);
+        await ProblemDetailsAssertions.AssertProblemAsync(
+            afterCancel,
+            HttpStatusCode.NotFound,
+            "bookings.not-found",
+            ct
+        );
     }
 
     [Fact]
@@ -360,11 +422,16 @@ public sealed class ClinicBookingEndpointTests(BookingEndpointTestFixture fixtur
         CancellationToken ct
     )
     {
-        using HttpRequestMessage request = new(HttpMethod.Post, new Uri($"/api/clinic/{clinicId}/booking", UriKind.Relative))
+        using HttpRequestMessage request = new(
+            HttpMethod.Post,
+            new Uri($"/api/clinic/{clinicId}/booking", UriKind.Relative)
+        )
         {
-            Content = JsonContent.Create(
-                new CreateBookingForPatientDto { PatientId = patientId, AppointmentStartUtc = appointmentStartUtc }
-            ),
+            Content = JsonContent.Create(new CreateBookingForPatientDto
+            {
+                PatientId = patientId,
+                AppointmentStartUtc = appointmentStartUtc
+            }),
         };
         request.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString("N"));
         return await client.SendAsync(request, ct);
@@ -378,7 +445,13 @@ public sealed class ClinicBookingEndpointTests(BookingEndpointTestFixture fixtur
     )
     {
         int patientId = await fixture.CreatePatientProfileAsync(ct);
-        using HttpResponseMessage response = await PostBookingAsync(staff, clinicId, patientId, appointmentStartUtc, ct);
+        using HttpResponseMessage response = await PostBookingAsync(
+            staff,
+            clinicId,
+            patientId,
+            appointmentStartUtc,
+            ct
+        );
         response.EnsureSuccessStatusCode();
         return (await response.Content.ReadFromJsonAsync<GetBookingDto>(JsonOptions, ct))!;
     }
@@ -387,6 +460,11 @@ public sealed class ClinicBookingEndpointTests(BookingEndpointTestFixture fixtur
     private async Task<DateTimeOffset?> CancelledAtAsync(int bookingId, CancellationToken ct)
     {
         await using PatientBookingDbContext db = fixture.CreateRawDbContext();
-        return await db.Bookings.AsNoTracking().Where(b => b.Id == bookingId).Select(b => b.DeletedAtUtc).SingleAsync(ct);
+        return await db
+            .Bookings
+            .AsNoTracking()
+            .Where(b => b.Id == bookingId)
+            .Select(b => b.DeletedAtUtc)
+            .SingleAsync(ct);
     }
 }

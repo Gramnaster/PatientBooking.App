@@ -2,6 +2,7 @@ using System.Data;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
+using PatientBooking.Api.Application.Abstractions.Identity;
 using PatientBooking.Api.Application.Identifiers;
 using PatientBooking.Api.Common.Models.Config;
 using PatientBooking.Api.Domain;
@@ -80,6 +81,13 @@ public static class AdminBootstrapper
         {
             throw new InvalidOperationException(
                 "Creating the initial admin requires AdminSeed:Password, FirstName and LastName."
+            );
+        }
+
+        if (settings.Password.Length > PasswordPolicy.MaximumLength)
+        {
+            throw new InvalidOperationException(
+                $"AdminSeed:Password must be at most {PasswordPolicy.MaximumLength} characters long."
             );
         }
 

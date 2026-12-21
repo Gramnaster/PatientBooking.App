@@ -18,7 +18,7 @@ public class ResetPasswordDto
     [Required]
     public string Token { get; set; } = string.Empty;
 
-    /// <summary>Replacement password (at least 8 characters with uppercase, lowercase, digit, non-alphanumeric character, and not found in known breaches).</summary>
+    /// <summary>Replacement password (15 to 128 characters, any character classes, and not found in known breaches).</summary>
     [Required]
     public string NewPassword { get; set; } = string.Empty;
 }

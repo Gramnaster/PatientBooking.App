@@ -2,6 +2,7 @@ using System.ComponentModel;
 using Microsoft.AspNetCore.Http.HttpResults;
 using PatientBooking.Api.Application.Features.Clinics.Common;
 using PatientBooking.Api.Application.Features.Clinics.GetClinic;
+using PatientBooking.Api.Caching;
 using PatientBooking.Api.Endpoints;
 
 namespace PatientBooking.Api.Features.Clinics;
@@ -20,7 +21,9 @@ internal sealed class GetClinicEndpoint : IEndpoint
             .WithTags("Clinic")
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status404NotFound)
-            .AllowAnonymous();
+            .AllowAnonymous()
+            .AddEndpointFilter<StrongEtagEndpointFilter>()
+            .CacheOutput(ClinicCatalogOutputCachePolicy.Name);
     }
 
     private static async Task<Results<Ok<GetClinicDto>, ProblemHttpResult>> HandleAsync(

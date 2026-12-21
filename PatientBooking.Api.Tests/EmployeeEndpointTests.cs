@@ -13,7 +13,7 @@ namespace PatientBooking.Api.Tests;
 [Collection(BookingEndpointCollection.Name)]
 public sealed class EmployeeEndpointTests(BookingEndpointTestFixture fixture)
 {
-    private const string Password = "P@ssw0rd1234!";
+    private const string Password = "calm river lantern meadow";
 
     public static TheoryData<string, string> EmployeeRoutes =>
         new()
@@ -47,9 +47,18 @@ public sealed class EmployeeEndpointTests(BookingEndpointTestFixture fixture)
         CancellationToken ct = TestContext.Current.CancellationToken;
         using HttpClient admin = await fixture.CreateAdminClientAsync(ct);
 
-        using HttpResponseMessage response = await admin.PostAsJsonAsync("/api/Employees", NewEmployee(int.MaxValue), ct);
+        using HttpResponseMessage response = await admin.PostAsJsonAsync(
+            "/api/Employees",
+            NewEmployee(int.MaxValue),
+            ct
+        );
 
-        await ProblemDetailsAssertions.AssertProblemAsync(response, HttpStatusCode.NotFound, "employees.clinic-not-found", ct);
+        await ProblemDetailsAssertions.AssertProblemAsync(
+            response,
+            HttpStatusCode.NotFound,
+            "employees.clinic-not-found",
+            ct
+        );
     }
 
     [Fact]
@@ -63,7 +72,12 @@ public sealed class EmployeeEndpointTests(BookingEndpointTestFixture fixture)
 
         using HttpResponseMessage second = await admin.PostAsJsonAsync("/api/Employees", body, ct);
 
-        await ProblemDetailsAssertions.AssertProblemAsync(second, HttpStatusCode.BadRequest, "employees.identity-rejected", ct);
+        await ProblemDetailsAssertions.AssertProblemAsync(
+            second,
+            HttpStatusCode.BadRequest,
+            "employees.identity-rejected",
+            ct
+        );
     }
 
     [Fact]
@@ -82,13 +96,31 @@ public sealed class EmployeeEndpointTests(BookingEndpointTestFixture fixture)
     }
 
     [Fact]
+    public async Task CreateEmployee_BreachedPassword_ReturnsValidationProblem()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        using HttpClient admin = await fixture.CreateAdminClientAsync(ct);
+        CreateEmployeeDto body = NewEmployee(fixture.ClinicId);
+        body.Password = BookingEndpointTestFixture.BreachedPassword;
+
+        using HttpResponseMessage response = await admin.PostAsJsonAsync("/api/Employees", body, ct);
+
+        JsonElement problem = await ProblemDetailsAssertions.ReadProblemAsync(response, HttpStatusCode.BadRequest, ct);
+        Assert.Equal("validation-failed", problem.GetProperty("code").GetString());
+        Assert.True(problem.GetProperty("errors").TryGetProperty(nameof(CreateEmployeeDto.Password), out _));
+    }
+
+    [Fact]
     public async Task GetEmployee_Admin_ReturnsEmployee()
     {
         CancellationToken ct = TestContext.Current.CancellationToken;
         using HttpClient admin = await fixture.CreateAdminClientAsync(ct);
         GetEmployeeDto created = await CreateEmployeeAsync(admin, fixture.ClinicId, ct);
 
-        using HttpResponseMessage response = await admin.GetAsync(new Uri($"/api/Employees/{created.Id}", UriKind.Relative), ct);
+        using HttpResponseMessage response = await admin.GetAsync(
+            new Uri($"/api/Employees/{created.Id}", UriKind.Relative),
+            ct
+        );
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         GetEmployeeDto fetched = (await response.Content.ReadFromJsonAsync<GetEmployeeDto>(ct))!;
@@ -102,7 +134,10 @@ public sealed class EmployeeEndpointTests(BookingEndpointTestFixture fixture)
         CancellationToken ct = TestContext.Current.CancellationToken;
         using HttpClient admin = await fixture.CreateAdminClientAsync(ct);
 
-        using HttpResponseMessage response = await admin.GetAsync(new Uri($"/api/Employees/{int.MaxValue}", UriKind.Relative), ct);
+        using HttpResponseMessage response = await admin.GetAsync(
+            new Uri($"/api/Employees/{int.MaxValue}", UriKind.Relative),
+            ct
+        );
 
         await ProblemDetailsAssertions.AssertProblemAsync(response, HttpStatusCode.NotFound, "employees.not-found", ct);
     }
@@ -147,11 +182,22 @@ public sealed class EmployeeEndpointTests(BookingEndpointTestFixture fixture)
         using HttpClient admin = await fixture.CreateAdminClientAsync(ct);
         GetEmployeeDto created = await CreateEmployeeAsync(admin, fixture.ClinicId, ct);
 
-        using HttpResponseMessage response = await admin.DeleteAsync(new Uri($"/api/Employees/{created.Id}", UriKind.Relative), ct);
+        using HttpResponseMessage response = await admin.DeleteAsync(
+            new Uri($"/api/Employees/{created.Id}", UriKind.Relative),
+            ct
+        );
 
         Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
-        using HttpResponseMessage afterDelete = await admin.GetAsync(new Uri($"/api/Employees/{created.Id}", UriKind.Relative), ct);
-        await ProblemDetailsAssertions.AssertProblemAsync(afterDelete, HttpStatusCode.NotFound, "employees.not-found", ct);
+        using HttpResponseMessage afterDelete = await admin.GetAsync(
+            new Uri($"/api/Employees/{created.Id}", UriKind.Relative),
+            ct
+        );
+        await ProblemDetailsAssertions.AssertProblemAsync(
+            afterDelete,
+            HttpStatusCode.NotFound,
+            "employees.not-found",
+            ct
+        );
     }
 
     [Theory]
@@ -196,14 +242,15 @@ public sealed class EmployeeEndpointTests(BookingEndpointTestFixture fixture)
         await ProblemDetailsAssertions.ReadProblemAsync(response, HttpStatusCode.Forbidden, ct);
     }
 
-    private static CreateEmployeeDto NewEmployee(int clinicId) => new()
-    {
-        Email = $"{Guid.NewGuid():N}@patientbooking.test",
-        Password = Password,
-        FirstName = "Staff",
-        LastName = "Member",
-        ClinicId = clinicId,
-    };
+    private static CreateEmployeeDto NewEmployee(int clinicId) =>
+        new()
+        {
+            Email = $"{Guid.NewGuid():N}@patientbooking.test",
+            Password = Password,
+            FirstName = "Staff",
+            LastName = "Member",
+            ClinicId = clinicId,
+        };
 
     private static async Task<GetEmployeeDto> CreateEmployeeAsync(HttpClient admin, int clinicId, CancellationToken ct)
     {

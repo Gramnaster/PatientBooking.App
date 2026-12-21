@@ -51,7 +51,7 @@ public sealed class HealthAndOpenApiEndpointTests(BookingEndpointTestFixture fix
     }
 
     [Fact]
-    public async Task GetOpenApiDocument_NoToken_DescribesThirtyNineOperations()
+    public async Task GetOpenApiDocument_NoToken_DescribesFortyFiveOperations()
     {
         CancellationToken ct = TestContext.Current.CancellationToken;
         using HttpClient client = fixture.CreateClient();
@@ -64,8 +64,13 @@ public sealed class HealthAndOpenApiEndpointTests(BookingEndpointTestFixture fix
         int operations = document
             .GetProperty("paths")
             .EnumerateObject()
-            .Sum(path => path.Value.EnumerateObject().Count(item => httpMethods.Contains(item.Name, StringComparer.Ordinal)));
-        Assert.Equal(39, operations);
+            .Sum(
+                path => path
+                    .Value
+                    .EnumerateObject()
+                    .Count(item => httpMethods.Contains(item.Name, StringComparer.Ordinal))
+            );
+        Assert.Equal(45, operations);
     }
 
     [Fact]

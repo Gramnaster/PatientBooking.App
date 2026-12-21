@@ -21,7 +21,7 @@ namespace PatientBooking.Api.Tests;
 [Collection(BookingEndpointCollection.Name)]
 public sealed class PatientRegistrationEndpointTests(BookingEndpointTestFixture fixture)
 {
-    private const string Password = "P@ssw0rd1234!";
+    private const string Password = "calm river lantern meadow";
 
     [Fact]
     public async Task RegisterAsync_NewPatient_SucceedsQuicklyAndQueuesConfirmationWithoutSendingIt()
@@ -54,9 +54,10 @@ public sealed class PatientRegistrationEndpointTests(BookingEndpointTestFixture 
         await using PatientBookingDbContext db = fixture.CreateRawDbContext();
         // EmailOutboxMessage carries no per-domain foreign key (shared across every email kind), so a
         // registration's own row is found by the recipient address instead of a UserId column.
-        EmailOutboxMessage? outboxRow = await db
-            .EmailOutboxMessages
-            .SingleOrDefaultAsync(m => m.Recipient == email, ct);
+        EmailOutboxMessage? outboxRow = await db.EmailOutboxMessages.SingleOrDefaultAsync(
+            m => m.Recipient == email,
+            ct
+        );
 
         Assert.NotNull(outboxRow);
         // Not yet picked up by the dispatcher (which polls every 5s) - proves the row was written by
@@ -106,7 +107,11 @@ public sealed class PatientRegistrationEndpointTests(BookingEndpointTestFixture 
             FirstName = "Impersonator",
             LastName = "Attempt",
         };
-        using HttpResponseMessage duplicateResponse = await client.PostAsJsonAsync("/api/Auth/register", duplicateAttempt, ct);
+        using HttpResponseMessage duplicateResponse = await client.PostAsJsonAsync(
+            "/api/Auth/register",
+            duplicateAttempt,
+            ct
+        );
 
         Assert.Equal(HttpStatusCode.BadRequest, duplicateResponse.StatusCode);
 
@@ -119,9 +124,7 @@ public sealed class PatientRegistrationEndpointTests(BookingEndpointTestFixture 
         int accountsWithThisId = await db.Users.CountAsync(u => u.Id == firstRegistered.Id, ct);
         Assert.Equal(1, accountsWithThisId);
 
-        int outboxRowsForThisRecipient = await db
-            .EmailOutboxMessages
-            .CountAsync(m => m.Recipient == email, ct);
+        int outboxRowsForThisRecipient = await db.EmailOutboxMessages.CountAsync(m => m.Recipient == email, ct);
         Assert.Equal(1, outboxRowsForThisRecipient);
     }
 

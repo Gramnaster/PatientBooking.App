@@ -27,6 +27,7 @@ public static class Problems
         ForbiddenError => StatusCodes.Status403Forbidden,
         NotFoundError => StatusCodes.Status404NotFound,
         ConflictError => StatusCodes.Status409Conflict,
+        ServiceUnavailableError => StatusCodes.Status503ServiceUnavailable,
     };
 
     public static ValidationProblem Validation(IDictionary<string, string[]> errors) =>

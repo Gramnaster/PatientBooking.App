@@ -44,6 +44,34 @@ services:
       retries: 10
       start_period: 20s
 
+  # Internal-only L2 for HybridCache: no published port, and not on dokploy-network, so the plain
+  # service name resolves only inside this stack and cannot collide with production's valkey.
+  valkey:
+    image: valkey/valkey:9.2.2-alpine
+    restart: unless-stopped
+    command:
+      - valkey-server
+      - --requirepass
+      - ${VALKEY_PASSWORD:?set VALKEY_PASSWORD}
+      - --maxmemory
+      - 128mb
+      - --maxmemory-policy
+      - allkeys-lru
+      # No persistence: a restart must not resurrect a consumed single-use passkey challenge.
+      - --save
+      - ""
+      - --appendonly
+      - "no"
+    environment:
+      # Read by valkey-cli, so the healthcheck keeps the password off its own command line.
+      REDISCLI_AUTH: ${VALKEY_PASSWORD:?set VALKEY_PASSWORD}
+    healthcheck:
+      test: ["CMD-SHELL", "valkey-cli ping | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
+
   # Named api-staging, not api: both stacks join the external dokploy-network, where the service name
   # is a DNS alias, so two services called api would load-balance production traffic onto staging.
   api-staging:
@@ -59,6 +87,9 @@ services:
       # service_started, not service_healthy: the email outbox keeps confirmations until the broker
       # is reachable, so the api must serve requests without it.
       rabbitmq:
+        condition: service_started
+      # service_started: a cache outage must not block startup (HybridCache falls back to L1).
+      valkey:
         condition: service_started
     environment:
       ASPNETCORE_ENVIRONMENT: Production
@@ -77,6 +108,9 @@ services:
       RabbitMq__UserName: ${RABBITMQ_USER}
       RabbitMq__Password: ${RABBITMQ_PASSWORD}
       RabbitMq__VirtualHost: /
+      ConnectionStrings__cache: "valkey:6379,password=${VALKEY_PASSWORD:?set VALKEY_PASSWORD}"
+      # CIDR of Dokploy's Traefik network; only these peers may supply X-Forwarded-* headers.
+      ForwardedHeaders__TrustedProxies__0: ${TRUSTED_PROXY_CIDR:?set TRUSTED_PROXY_CIDR}
       AdminSeed__Email: ${ADMIN_SEED_EMAIL:-}
       AdminSeed__Password: ${ADMIN_SEED_PASSWORD:-}
       AdminSeed__FirstName: ${ADMIN_SEED_FIRST_NAME:-}

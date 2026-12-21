@@ -38,15 +38,13 @@ public sealed class EmailDeliveryConsumerTests(MessagingTestFixture fixture)
 
         await using (PatientBookingDbContext db = fixture.CreateRawDbContext())
         {
-            db.EmailOutboxMessages.Add(
-                new EmailOutboxMessage
-                {
-                    Id = evt.NotificationId,
-                    Recipient = evt.Recipient,
-                    Payload = JsonSerializer.Serialize(evt),
-                    CreatedAtUtc = Clock.GetUtcNow(),
-                }
-            );
+            db.EmailOutboxMessages.Add(new EmailOutboxMessage
+            {
+                Id = evt.NotificationId,
+                Recipient = evt.Recipient,
+                Payload = JsonSerializer.Serialize(evt),
+                CreatedAtUtc = Clock.GetUtcNow(),
+            });
             await db.SaveChangesAsync(ct);
         }
 
@@ -107,7 +105,11 @@ public sealed class EmailDeliveryConsumerTests(MessagingTestFixture fixture)
             await fixture.PublishRawEmailAsync(evt, ct);
             await fixture.PublishRawEmailAsync(evt, ct);
 
-            bool sent = await WaitUntilAsync(async () => await fixture.GetEmailCountAsync(email, ct) >= 1, TimeSpan.FromSeconds(40), ct);
+            bool sent = await WaitUntilAsync(
+                async () => await fixture.GetEmailCountAsync(email, ct) >= 1,
+                TimeSpan.FromSeconds(40),
+                ct
+            );
             Assert.True(sent, "Expected at least one email to arrive.");
 
             // Grace period for a wrongly-duplicated send to show up before asserting the final count.
@@ -223,7 +225,10 @@ public sealed class EmailDeliveryConsumerTests(MessagingTestFixture fixture)
                 ct
             );
 
-            Assert.True(deadLettered, "A message with a missing required field should dead-letter immediately, without retry.");
+            Assert.True(
+                deadLettered,
+                "A message with a missing required field should dead-letter immediately, without retry."
+            );
         }
         finally
         {
@@ -265,7 +270,10 @@ public sealed class EmailDeliveryConsumerTests(MessagingTestFixture fixture)
                 ct
             );
 
-            Assert.True(deadLettered, "A message that always fails to send should dead-letter once the delivery limit is exhausted.");
+            Assert.True(
+                deadLettered,
+                "A message that always fails to send should dead-letter once the delivery limit is exhausted."
+            );
             Assert.Equal(0, await fixture.GetEmailCountAsync(email, ct));
         }
         finally
@@ -315,7 +323,10 @@ public sealed class EmailDeliveryConsumerTests(MessagingTestFixture fixture)
                 ct
             );
 
-            Assert.True(arrived, "Message should survive the destination outage and eventually reach email-delivery.failed once it recovers.");
+            Assert.True(
+                arrived,
+                "Message should survive the destination outage and eventually reach email-delivery.failed once it recovers."
+            );
         }
         finally
         {

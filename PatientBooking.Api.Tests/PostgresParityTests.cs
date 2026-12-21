@@ -42,10 +42,18 @@ public sealed class PostgresParityTests(BookingEndpointTestFixture fixture)
     private static string HashToken(string rawToken) =>
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(rawToken)));
 
-    private static async Task<HttpResponseMessage> CreateClinicViaApiAsync(HttpClient admin, string name, CancellationToken ct) =>
-        await admin.PostAsJsonAsync("/api/Clinic", new CreateClinicDto { Name = name, Address = "1 Parity Road" }, ct);
+    private static async Task<HttpResponseMessage> CreateClinicViaApiAsync(
+        HttpClient admin,
+        string name,
+        CancellationToken ct
+    ) => await admin.PostAsJsonAsync("/api/Clinic", new CreateClinicDto { Name = name, Address = "1 Parity Road" }, ct);
 
-    private static Booking NewBooking(int clinicId, int patientId, bool isFirstTime, DateTimeOffset appointmentStartUtc) =>
+    private static Booking NewBooking(
+        int clinicId,
+        int patientId,
+        bool isFirstTime,
+        DateTimeOffset appointmentStartUtc
+    ) =>
         Booking.Create(
             clinicId,
             patientId,
@@ -101,7 +109,9 @@ public sealed class PostgresParityTests(BookingEndpointTestFixture fixture)
         int written = await db2.SaveChangesAsync(ct);
 
         Assert.Equal(1, written);
-        Observe("Clinics.Name index accepted 'X' and 'X ' side by side (trailing space is significant under und-u-ks-level2).");
+        Observe(
+            "Clinics.Name index accepted 'X' and 'X ' side by side (trailing space is significant under und-u-ks-level2)."
+        );
     }
 
     [Fact]
@@ -131,7 +141,10 @@ public sealed class PostgresParityTests(BookingEndpointTestFixture fixture)
         using HttpResponseMessage created = await CreateClinicViaApiAsync(admin, name, ct);
         created.EnsureSuccessStatusCode();
         GetClinicDto clinic = (await created.Content.ReadFromJsonAsync<GetClinicDto>(ct))!;
-        using HttpResponseMessage deleted = await admin.DeleteAsync(new Uri($"/api/Clinic/{clinic.Id}", UriKind.Relative), ct);
+        using HttpResponseMessage deleted = await admin.DeleteAsync(
+            new Uri($"/api/Clinic/{clinic.Id}", UriKind.Relative),
+            ct
+        );
         Assert.Equal(HttpStatusCode.NoContent, deleted.StatusCode);
 
         using HttpResponseMessage recreated = await CreateClinicViaApiAsync(admin, name, ct);
@@ -159,8 +172,20 @@ public sealed class PostgresParityTests(BookingEndpointTestFixture fixture)
         Observe($"plain equality:{Environment.NewLine}{equalityPlan}");
 
         Assert.Contains("Execution Time", trimPlan, StringComparison.Ordinal);
-        Assert.Contains(PlanLines(trimPlan), line => line.StartsWith("Filter:", StringComparison.Ordinal) && line.Contains("btrim", StringComparison.Ordinal));
-        Assert.DoesNotContain(PlanLines(trimPlan), line => line.StartsWith("Index Cond:", StringComparison.Ordinal) && line.Contains("btrim", StringComparison.Ordinal));
+        Assert.Contains(
+            PlanLines(trimPlan),
+            line => line.StartsWith("Filter:", StringComparison.Ordinal) && line.Contains(
+                "btrim",
+                StringComparison.Ordinal
+            )
+        );
+        Assert.DoesNotContain(
+            PlanLines(trimPlan),
+            line => line.StartsWith("Index Cond:", StringComparison.Ordinal) && line.Contains(
+                "btrim",
+                StringComparison.Ordinal
+            )
+        );
         Assert.Contains("IX_Clinics_Name", equalityPlan, StringComparison.Ordinal);
         Assert.Contains("Index Cond", equalityPlan, StringComparison.Ordinal);
     }
@@ -175,7 +200,11 @@ public sealed class PostgresParityTests(BookingEndpointTestFixture fixture)
             await setup.ExecuteNonQueryAsync(ct);
         }
 
-        await using NpgsqlCommand explain = new(useTrim ? TrimPredicateExplain : EqualityPredicateExplain, connection, transaction);
+        await using NpgsqlCommand explain = new(
+            useTrim ? TrimPredicateExplain : EqualityPredicateExplain,
+            connection,
+            transaction
+        );
         explain.Parameters.AddWithValue(parameter);
         StringBuilder plan = new();
         await using DbDataReader reader = await explain.ExecuteReaderAsync(ct);
@@ -216,17 +245,23 @@ public sealed class PostgresParityTests(BookingEndpointTestFixture fixture)
         const int Attempts = 8;
         string rawToken = await SeedRefreshTokenAsync(ct);
         TaskCompletionSource gate = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        Task<HttpStatusCode>[] calls = [.. Enumerable.Range(0, Attempts).Select(_ => RefreshAfterGateAsync(rawToken, gate.Task, ct))];
+        Task<HttpStatusCode>[] calls =
+        [
+            .. Enumerable.Range(0, Attempts).Select(_ => RefreshAfterGateAsync(rawToken, gate.Task, ct))
+        ];
 
         gate.SetResult();
         HttpStatusCode[] statuses = await Task.WhenAll(calls);
 
         Observe($"Parallel refresh statuses: {string.Join(", ", statuses)}");
         Assert.Single(statuses, status => status == HttpStatusCode.OK);
-        Assert.All(statuses, status => Assert.True(
-            status is HttpStatusCode.OK or HttpStatusCode.Forbidden,
-            $"Unexpected status {status}."
-        ));
+        Assert.All(
+            statuses,
+            status => Assert.True(
+                status is HttpStatusCode.OK or HttpStatusCode.Forbidden,
+                $"Unexpected status {status}."
+            )
+        );
         await using PatientBookingDbContext db = fixture.CreateRawDbContext();
         string tokenHash = HashToken(rawToken);
         RefreshToken original = await db.RefreshTokens.AsNoTracking().SingleAsync(t => t.TokenHash == tokenHash, ct);
@@ -254,7 +289,9 @@ public sealed class PostgresParityTests(BookingEndpointTestFixture fixture)
         string rawToken = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
         await using PatientBookingDbContext db = fixture.CreateRawDbContext();
         DateTimeOffset now = DateTimeOffset.UtcNow;
-        db.RefreshTokens.Add(RefreshToken.Issue(userId, HashToken(rawToken), now, TimeSpan.FromDays(1), now.AddDays(7)));
+        db.RefreshTokens.Add(
+            RefreshToken.Issue(userId, HashToken(rawToken), now, TimeSpan.FromDays(1), now.AddDays(7))
+        );
         await db.SaveChangesAsync(ct);
         return rawToken;
     }
@@ -365,43 +402,59 @@ public sealed class PostgresParityTests(BookingEndpointTestFixture fixture)
         Assert.Equal(["POST"], response.Content.Headers.Allow);
     }
 
-    public static TheoryData<string> ConcurrencyFailureKinds => ["concurrency", "serialization", "deadlock", "wrapped-serialization"];
+    public static TheoryData<string> ConcurrencyFailureKinds =>
+        ["concurrency", "serialization", "deadlock", "wrapped-serialization"];
 
     [Theory]
     [MemberData(nameof(ConcurrencyFailureKinds))]
     public async Task Request_DatabaseConcurrencyFailure_Returns409ProblemDetailsWithStableCode(string kind)
     {
         CancellationToken ct = TestContext.Current.CancellationToken;
-        await using WebApplicationFactory<Program> factory = CreateFactoryThrowing(() => CreateConcurrencyFailure(kind));
+        await using WebApplicationFactory<Program> factory = CreateFactoryThrowing(
+            () => CreateConcurrencyFailure(kind)
+        );
         using HttpClient client = factory.CreateClient();
 
         using HttpResponseMessage response = await client.GetAsync(new Uri("/api/Clinic", UriKind.Relative), ct);
 
-        await ProblemDetailsAssertions.AssertProblemAsync(response, HttpStatusCode.Conflict, "database.concurrency-conflict", ct);
+        await ProblemDetailsAssertions.AssertProblemAsync(
+            response,
+            HttpStatusCode.Conflict,
+            "database.concurrency-conflict",
+            ct
+        );
     }
 
     [Fact]
     public async Task Request_UnrelatedDatabaseFailure_Returns500WithoutConflictCode()
     {
         CancellationToken ct = TestContext.Current.CancellationToken;
-        await using WebApplicationFactory<Program> factory = CreateFactoryThrowing(() => new PostgresException("boom", "ERROR", "ERROR", PostgresErrorCodes.UndefinedTable));
+        await using WebApplicationFactory<Program> factory = CreateFactoryThrowing(
+            () => new PostgresException("boom", "ERROR", "ERROR", PostgresErrorCodes.UndefinedTable)
+        );
         using HttpClient client = factory.CreateClient();
 
         using HttpResponseMessage response = await client.GetAsync(new Uri("/api/Clinic", UriKind.Relative), ct);
 
-        System.Text.Json.JsonElement problem = await ProblemDetailsAssertions.ReadProblemAsync(response, HttpStatusCode.InternalServerError, ct);
+        System.Text.Json.JsonElement problem = await ProblemDetailsAssertions.ReadProblemAsync(
+            response,
+            HttpStatusCode.InternalServerError,
+            ct
+        );
         Assert.False(problem.TryGetProperty("code", out _));
     }
 
     private static Exception CreateConcurrencyFailure(string kind) => kind switch
     {
         "concurrency" => new DbUpdateConcurrencyException("xmin mismatch"),
-        "serialization" => new PostgresException("could not serialize", "ERROR", "ERROR", PostgresErrorCodes.SerializationFailure),
+        "serialization" =>
+            new PostgresException("could not serialize", "ERROR", "ERROR", PostgresErrorCodes.SerializationFailure),
         "deadlock" => new PostgresException("deadlock detected", "ERROR", "ERROR", PostgresErrorCodes.DeadlockDetected),
-        "wrapped-serialization" => new DbUpdateException(
-            "save failed",
-            new PostgresException("could not serialize", "ERROR", "ERROR", PostgresErrorCodes.SerializationFailure)
-        ),
+        "wrapped-serialization" =>
+            new DbUpdateException(
+                "save failed",
+                new PostgresException("could not serialize", "ERROR", "ERROR", PostgresErrorCodes.SerializationFailure)
+            ),
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, null),
     };
 
@@ -410,10 +463,12 @@ public sealed class PostgresParityTests(BookingEndpointTestFixture fixture)
         fixture.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
         {
             services.RemoveAll<DbContextOptions<PatientBookingDbContext>>();
-            services.AddDbContext<PatientBookingDbContext>(options => options
-                .UseNpgsql(fixture.DataSource)
-                .AddInterceptors(new ThrowingCommandInterceptor(exceptionFactory))
-                .EnableServiceProviderCaching(false));
+            services.AddDbContext<PatientBookingDbContext>(
+                options => options
+                    .UseNpgsql(fixture.DataSource)
+                    .AddInterceptors(new ThrowingCommandInterceptor(exceptionFactory))
+                    .EnableServiceProviderCaching(false)
+            );
         }));
 
     private sealed class ThrowingCommandInterceptor(Func<Exception> exceptionFactory) : DbCommandInterceptor
@@ -438,7 +493,11 @@ public sealed class PostgresParityTests(BookingEndpointTestFixture fixture)
     public async Task SetLockoutEndDateAsync_MaxValue_RoundTripsAsFarFutureLockout()
     {
         CancellationToken ct = TestContext.Current.CancellationToken;
-        (HttpClient patientClient, string userId, string email) = await fixture.CreatePatientClientWithEmailAsync("Lock", "Out", ct);
+        (HttpClient patientClient, string userId, string email) = await fixture.CreatePatientClientWithEmailAsync(
+            "Lock",
+            "Out",
+            ct
+        );
         patientClient.Dispose();
         await using (AsyncServiceScope scope = fixture.Services.CreateAsyncScope())
         {
@@ -459,14 +518,23 @@ public sealed class PostgresParityTests(BookingEndpointTestFixture fixture)
             ct
         );
 
-        await using NpgsqlCommand rawCommand = fixture.DataSource.CreateCommand("""SELECT "LockoutEnd"::text FROM "AspNetUsers" WHERE "Id" = $1""");
+        await using NpgsqlCommand rawCommand = fixture.DataSource.CreateCommand(
+            """SELECT "LockoutEnd"::text FROM "AspNetUsers" WHERE "Id" = $1"""
+        );
         rawCommand.Parameters.AddWithValue(userId);
         Observe($"LockoutEnd column text: {await rawCommand.ExecuteScalarAsync(ct)}");
 
         Assert.NotNull(reloaded.LockoutEnd);
-        Observe($"LockoutEnd stored {DateTimeOffset.MaxValue.Ticks}, reloaded {reloaded.LockoutEnd.Value.Ticks} ({DateTimeOffset.MaxValue.Ticks - reloaded.LockoutEnd.Value.Ticks} ticks lost).");
+        Observe(
+            $"LockoutEnd stored {DateTimeOffset.MaxValue.Ticks}, reloaded {reloaded.LockoutEnd.Value.Ticks} ({DateTimeOffset.MaxValue.Ticks - reloaded.LockoutEnd.Value.Ticks} ticks lost)."
+        );
         Assert.True(reloaded.LockoutEnd.Value > DateTimeOffset.UtcNow.AddYears(1000));
         Assert.True(await reloadManager.IsLockedOutAsync(reloaded));
-        await ProblemDetailsAssertions.AssertProblemAsync(login, HttpStatusCode.Unauthorized, "auth.invalid-credentials", ct);
+        await ProblemDetailsAssertions.AssertProblemAsync(
+            login,
+            HttpStatusCode.Unauthorized,
+            "auth.invalid-credentials",
+            ct
+        );
     }
 }

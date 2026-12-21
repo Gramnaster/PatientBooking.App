@@ -37,7 +37,7 @@ public sealed class TokenIssuer(
         // (One profile table row per user), so there's no Select/Union over a role list
         // The way the IdentityRole version above needs
         var role = await ResolveRoleAsync(user.Id, ct);
-        claims.Add(new Claim(ClaimTypes.Role, role));
+        claims.Add(new Claim(AuthClaimTypes.Role, role));
 
         // Same key material Program.cs' JwtBearer setup validates against -
         // a mismatch here signs tokens that authenticate nowhere
@@ -84,40 +84,31 @@ public sealed class TokenIssuer(
     // Null when the pending token is forged, expired, or missing its subject.
     public async Task<string?> ValidatePendingTokenAsync(string pendingToken, CancellationToken ct)
     {
-        try
+        // Validates signature/issuer/audience/lifetime the same way JwtBearer would; a forged or expired token fails before any user lookup.
+        TokenValidationParameters validationParameters = new()
         {
-            // Try to validate pending token's signature/issuer/audience/lifetime the same way JwtBearer would
-            // Forged or expired token fails here before ever touching a user record
-            TokenValidationParameters validationParameters = new()
-            {
-                ValidateIssuer = true,
-                ValidateAudience = true,
-                ValidateLifetime = true,
-                ValidateIssuerSigningKey = true,
-                ValidIssuer = jwtOptions.Value.Issuer,
-                ValidAudience = PendingAudience,
-                IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtOptions.Value.Key)),
-                ClockSkew = TimeSpan.Zero,
-            };
+            ValidateIssuer = true,
+            ValidateAudience = true,
+            ValidateLifetime = true,
+            ValidateIssuerSigningKey = true,
+            RequireSignedTokens = true,
+            RequireExpirationTime = true,
+            ValidAlgorithms = [SecurityAlgorithms.HmacSha256],
+            ValidIssuer = jwtOptions.Value.Issuer,
+            ValidAudience = PendingAudience,
+            IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtOptions.Value.Key)),
+            ClockSkew = TimeSpan.Zero,
+        };
 
-            TokenValidationResult validationResult = await new JsonWebTokenHandler().ValidateTokenAsync(
-                pendingToken,
-                validationParameters
-            );
-            if (!validationResult.IsValid)
-            {
-                throw validationResult.Exception ?? new SecurityTokenException("Pending token failed validation.");
-            }
-
-            return validationResult.ClaimsIdentity.FindFirst(
-                JwtRegisteredClaimNames.Sub
-            )?.Value ?? validationResult.ClaimsIdentity.FindFirst(ClaimTypes.NameIdentifier)?.Value ??
-                throw new SecurityTokenException("Pending token is missing a subject claim.");
-        }
-        catch (Exception ex) when (ex is SecurityTokenException or ArgumentException)
+        // Raw claim names, matching the JwtBearer setup in Program.cs. Malformed input yields IsValid false, not an exception.
+        TokenValidationResult validationResult = await new JsonWebTokenHandler
         {
-            return null;
-        }
+            MapInboundClaims = false
+        }.ValidateTokenAsync(pendingToken, validationParameters);
+
+        return validationResult.IsValid
+            ? validationResult.ClaimsIdentity.FindFirst(JwtRegisteredClaimNames.Sub)?.Value
+            : null;
     }
 
     public RefreshToken IssueRefreshToken(string userId, string rawToken, DateTimeOffset sessionExpiresAtUtc) =>

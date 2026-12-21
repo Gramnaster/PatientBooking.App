@@ -94,6 +94,19 @@ internal static class AuthErrors
         "Cannot remove the last remaining admin account."
     );
 
+    public static NotFoundError PasskeyNotFound { get; } = new("auth.passkey-not-found", "Passkey not found.");
+
+    public static BadRequestError PasskeyRegistrationFailed { get; } = new(
+        "auth.passkey-registration-failed",
+        "The passkey registration could not be verified. Request new options and try again."
+    );
+
+    // Fail closed: the single-use challenge store is unreachable, so no passkey ceremony may start or finish.
+    public static ServiceUnavailableError PasskeysUnavailable { get; } = new(
+        "auth.passkeys-unavailable",
+        "Passkeys are temporarily unavailable. Try again later."
+    );
+
     public static BadRequestError IdentityRejected(IEnumerable<IdentityError> errors) =>
         new("auth.identity-rejected", errors.FirstDescription);
 }

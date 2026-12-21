@@ -11,6 +11,8 @@
 		<!-- AddApplication registers the validators, so the DI extensions live here, not in Api. -->
 		<PackageReference Include="FluentValidation.DependencyInjectionExtensions" />
 		<PackageReference Include="Microsoft.EntityFrameworkCore.Relational" />
+		<!-- HybridCache abstractions for the read-only clinic catalog; the L2 store is registered in Infrastructure. -->
+		<PackageReference Include="Microsoft.Extensions.Caching.Hybrid" />
 	</ItemGroup>
 
 	<ItemGroup>

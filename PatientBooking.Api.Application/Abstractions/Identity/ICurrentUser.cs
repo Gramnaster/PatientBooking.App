@@ -3,7 +3,7 @@ namespace PatientBooking.Api.Application.Abstractions.Identity;
 // The caller of the current request, supplied by the presentation layer.
 public interface ICurrentUser
 {
-    // The "sub" claim (or NameIdentifier), empty when unauthenticated.
+    // The "sub" claim, empty when unauthenticated.
     string UserId { get; }
 
     // Remote client address, null when the connection has none.

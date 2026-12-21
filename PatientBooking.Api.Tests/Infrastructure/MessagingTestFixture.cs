@@ -62,7 +62,9 @@ public sealed class MessagingTestFixture : IAsyncLifetime
     private readonly IContainer smtpContainer = new ContainerBuilder("rnwood/smtp4dev")
         .WithPortBinding(SmtpPort, true)
         .WithPortBinding(SmtpWebPort, true)
-        .WithWaitStrategy(Wait.ForUnixContainer().UntilHttpRequestIsSucceeded(r => r.ForPort(SmtpWebPort).ForPath("/api/messages")))
+        .WithWaitStrategy(
+            Wait.ForUnixContainer().UntilHttpRequestIsSucceeded(r => r.ForPort(SmtpWebPort).ForPath("/api/messages"))
+        )
         .Build();
 
     private readonly HttpClient smtpApi = new();
@@ -99,10 +101,13 @@ public sealed class MessagingTestFixture : IAsyncLifetime
             SenderEmail = "noreply@patientbooking.test",
         };
 
-        smtpApi.BaseAddress = new Uri($"http://{smtpContainer.Hostname}:{smtpContainer.GetMappedPublicPort(SmtpWebPort)}");
+        smtpApi.BaseAddress = new Uri(
+            $"http://{smtpContainer.Hostname}:{smtpContainer.GetMappedPublicPort(SmtpWebPort)}"
+        );
 
-        rabbitMqManagementApi.BaseAddress =
-            new Uri($"http://{rabbitContainer.Hostname}:{rabbitContainer.GetMappedPublicPort(RabbitMqManagementPort)}");
+        rabbitMqManagementApi.BaseAddress = new Uri(
+            $"http://{rabbitContainer.Hostname}:{rabbitContainer.GetMappedPublicPort(RabbitMqManagementPort)}"
+        );
         rabbitMqManagementApi.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
             "Basic",
             Convert.ToBase64String(Encoding.ASCII.GetBytes($"{RabbitMqUser}:{RabbitMqPassword}"))
@@ -123,7 +128,11 @@ public sealed class MessagingTestFixture : IAsyncLifetime
             await dataSource.DisposeAsync();
         }
 
-        await Task.WhenAll(databaseContainer.DisposeAsync().AsTask(), rabbitContainer.DisposeAsync().AsTask(), smtpContainer.DisposeAsync().AsTask());
+        await Task.WhenAll(
+            databaseContainer.DisposeAsync().AsTask(),
+            rabbitContainer.DisposeAsync().AsTask(),
+            smtpContainer.DisposeAsync().AsTask()
+        );
     }
 
     // Database container control for the outage/recovery regression test. Stop/Start on the SAME
@@ -179,9 +188,14 @@ public sealed class MessagingTestFixture : IAsyncLifetime
     {
         DbContextOptions<PatientBookingDbContext> options = new DbContextOptionsBuilder<PatientBookingDbContext>()
             .UseNpgsql(dataSource)
+            .UseApplicationServiceProvider(IdentityStoreSchema.ApplicationServices)
             .Options;
 
-        return new PatientBookingDbContext(options, new PassthroughPersonalDataProtector(), new PassthroughLookupProtector());
+        return new PatientBookingDbContext(
+            options,
+            new PassthroughPersonalDataProtector(),
+            new PassthroughLookupProtector()
+        );
     }
 
     // A fully wired ServiceProvider mirroring Program.cs's messaging-relevant registrations.
@@ -263,7 +277,13 @@ public sealed class MessagingTestFixture : IAsyncLifetime
         int count = 0;
         foreach (JsonElement message in document.RootElement.GetProperty("results").EnumerateArray())
         {
-            if (string.Equals(message.GetProperty("deliveredTo").GetString(), recipientEmail, StringComparison.OrdinalIgnoreCase))
+            if (
+                string.Equals(
+                    message.GetProperty("deliveredTo").GetString(),
+                    recipientEmail,
+                    StringComparison.OrdinalIgnoreCase
+                )
+            )
             {
                 count++;
             }
@@ -296,7 +316,10 @@ public sealed class MessagingTestFixture : IAsyncLifetime
     public async Task BlockFailedQueueAsync(CancellationToken ct)
     {
         using HttpResponseMessage response = await rabbitMqManagementApi.DeleteAsync(
-            new Uri($"/api/queues/%2f/{Uri.EscapeDataString(RabbitMqEmailPublisher.FailedQueueName)}", UriKind.Relative),
+            new Uri(
+                $"/api/queues/%2f/{Uri.EscapeDataString(RabbitMqEmailPublisher.FailedQueueName)}",
+                UriKind.Relative
+            ),
             ct
         );
         if (response.StatusCode != HttpStatusCode.NotFound)
@@ -319,7 +342,10 @@ public sealed class MessagingTestFixture : IAsyncLifetime
     public async Task<long> GetFailedQueueMessageCountAsync(CancellationToken ct)
     {
         using HttpResponseMessage response = await rabbitMqManagementApi.GetAsync(
-            new Uri($"/api/queues/%2f/{Uri.EscapeDataString(RabbitMqEmailPublisher.FailedQueueName)}", UriKind.Relative),
+            new Uri(
+                $"/api/queues/%2f/{Uri.EscapeDataString(RabbitMqEmailPublisher.FailedQueueName)}",
+                UriKind.Relative
+            ),
             ct
         );
         if (!response.IsSuccessStatusCode)

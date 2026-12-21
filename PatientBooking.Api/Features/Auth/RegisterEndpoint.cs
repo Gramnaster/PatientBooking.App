@@ -15,7 +15,7 @@ internal sealed class RegisterEndpoint : IEndpoint
             .WithName("Register")
             .WithSummary("Registers a patient account and queues its confirmation email.")
             .WithDescription(
-                "Creates a new Patient account and queues an email confirmation message. Passwords must be at least 8 characters with uppercase, lowercase, digit, and symbol characters and must not be breached. Returns 400 on validation, duplicate email/username, or identity policy rejection (auth.identity-rejected), and 409 on a concurrent registration database conflict (auth.registration-conflict)."
+                "Creates a new Patient account and queues an email confirmation message. Passwords must be 15 to 128 characters long, with no character-class rules, and must not be breached. Returns 400 on validation, duplicate email/username, or identity policy rejection (auth.identity-rejected), and 409 on a concurrent registration database conflict (auth.registration-conflict)."
             )
             .WithTags("Auth")
             .ProducesValidationProblem()

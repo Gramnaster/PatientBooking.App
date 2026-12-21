@@ -9,13 +9,69 @@ internal static partial class StaticSqlScanner
     // Always-reserved words, safe to accept anywhere. Words that double as column names (KEY, FIRST, SKIP, ...) are accepted only by ClauseWordAt.
     private static readonly FrozenSet<string> Keywords = FrozenSet.ToFrozenSet(
         [
-            "AND", "ANY", "AS", "ASC", "BETWEEN", "BY", "CASE", "CONFLICT", "CONSTRAINT", "CROSS", "CURRENT_DATE",
-            "CURRENT_TIMESTAMP", "DELETE", "DESC", "DISTINCT", "DO", "ELSE", "EXCLUDED", "EXISTS",
-            "FALSE", "FETCH", "FOR", "FROM", "FULL", "GROUP", "HAVING", "ILIKE", "IN", "INNER", "INSERT",
-            "INTERSECT", "INTO", "IS", "JOIN", "LATERAL", "LEFT", "LIKE", "LIMIT",
-            "NOT", "NOTHING", "NOWAIT", "NULL", "NULLS", "OF", "OFFSET", "ON", "OR", "ORDER", "OUTER",
-            "PARTITION", "RETURNING", "RIGHT", "SELECT", "SET", "THEN", "TRUE",
-            "UNION", "UPDATE", "USING", "VALUES", "WHEN", "WHERE", "WITH",
+            "AND",
+            "ANY",
+            "AS",
+            "ASC",
+            "BETWEEN",
+            "BY",
+            "CASE",
+            "CONFLICT",
+            "CONSTRAINT",
+            "CROSS",
+            "CURRENT_DATE",
+            "CURRENT_TIMESTAMP",
+            "DELETE",
+            "DESC",
+            "DISTINCT",
+            "DO",
+            "ELSE",
+            "EXCLUDED",
+            "EXISTS",
+            "FALSE",
+            "FETCH",
+            "FOR",
+            "FROM",
+            "FULL",
+            "GROUP",
+            "HAVING",
+            "ILIKE",
+            "IN",
+            "INNER",
+            "INSERT",
+            "INTERSECT",
+            "INTO",
+            "IS",
+            "JOIN",
+            "LATERAL",
+            "LEFT",
+            "LIKE",
+            "LIMIT",
+            "NOT",
+            "NOTHING",
+            "NOWAIT",
+            "NULL",
+            "NULLS",
+            "OF",
+            "OFFSET",
+            "ON",
+            "OR",
+            "ORDER",
+            "OUTER",
+            "PARTITION",
+            "RETURNING",
+            "RIGHT",
+            "SELECT",
+            "SET",
+            "THEN",
+            "TRUE",
+            "UNION",
+            "UPDATE",
+            "USING",
+            "VALUES",
+            "WHEN",
+            "WHERE",
+            "WITH",
         ],
         StringComparer.OrdinalIgnoreCase
     );
@@ -101,10 +157,12 @@ internal static partial class StaticSqlScanner
         if (FollowsTableIntroducer(tokens, index))
         {
             // FROM/JOIN may take a set-returning function (unnest, generate_series); INTO/UPDATE never do.
-            bool isTableFunction =
-                isFollowedByParen
-                && (string.Equals(tokens[index - 1].Text, "FROM", StringComparison.OrdinalIgnoreCase)
-                    || string.Equals(tokens[index - 1].Text, "JOIN", StringComparison.OrdinalIgnoreCase));
+            bool isTableFunction = isFollowedByParen &&
+                (string.Equals(tokens[index - 1].Text, "FROM", StringComparison.OrdinalIgnoreCase) || string.Equals(
+                    tokens[index - 1].Text,
+                    "JOIN",
+                    StringComparison.OrdinalIgnoreCase
+                ));
             if (!TableModifiers.Contains(word) && !isTableFunction)
             {
                 violations.Add($"Table reference '{word}' is not double-quoted.");
@@ -155,7 +213,8 @@ internal static partial class StaticSqlScanner
         };
     }
 
-    private static bool Is(string? text, string expected) => string.Equals(text, expected, StringComparison.OrdinalIgnoreCase);
+    private static bool Is(string? text, string expected) =>
+        string.Equals(text, expected, StringComparison.OrdinalIgnoreCase);
 
     private static int OpenCaseCount(List<Token> tokens, int index)
     {
@@ -174,7 +233,9 @@ internal static partial class StaticSqlScanner
     // True when the previous token starts a table reference, so this token is where the table name belongs.
     private static bool FollowsTableIntroducer(List<Token> tokens, int index)
     {
-        if (index == 0 || tokens[index - 1].Kind != TokenKind.Word || !TableIntroducers.Contains(tokens[index - 1].Text))
+        if (
+            index == 0 || tokens[index - 1].Kind != TokenKind.Word || !TableIntroducers.Contains(tokens[index - 1].Text)
+        )
         {
             return false;
         }
@@ -182,13 +243,13 @@ internal static partial class StaticSqlScanner
         string introducer = tokens[index - 1].Text;
         string? beforeIntroducer = index >= 2 ? tokens[index - 2].Text : null;
 
-        bool isUpdateClause =
-            string.Equals(introducer, "UPDATE", StringComparison.OrdinalIgnoreCase)
-            && beforeIntroducer is not null
-            && NonTableUpdatePrefixes.Contains(beforeIntroducer);
-        bool isDistinctFrom =
-            string.Equals(introducer, "FROM", StringComparison.OrdinalIgnoreCase)
-            && string.Equals(beforeIntroducer, "DISTINCT", StringComparison.OrdinalIgnoreCase);
+        bool isUpdateClause = string.Equals(introducer, "UPDATE", StringComparison.OrdinalIgnoreCase) &&
+            beforeIntroducer is not null && NonTableUpdatePrefixes.Contains(beforeIntroducer);
+        bool isDistinctFrom = string.Equals(introducer, "FROM", StringComparison.OrdinalIgnoreCase) && string.Equals(
+            beforeIntroducer,
+            "DISTINCT",
+            StringComparison.OrdinalIgnoreCase
+        );
         return !isUpdateClause && !isDistinctFrom;
     }
 
@@ -206,11 +267,8 @@ internal static partial class StaticSqlScanner
             return FollowsTableIntroducer(tokens, index - 1);
         }
 
-        return index >= 2
-            && previous.Kind == TokenKind.Word
-            && Is(previous.Text, "AS")
-            && tokens[index - 2].Kind == TokenKind.Quoted
-            && FollowsTableIntroducer(tokens, index - 2);
+        return index >= 2 && previous.Kind == TokenKind.Word && Is(previous.Text, "AS") && tokens[index -
+            2].Kind == TokenKind.Quoted && FollowsTableIntroducer(tokens, index - 2);
     }
 
     private static bool IsPascalCase(string identifier) =>
@@ -257,17 +315,13 @@ internal static partial class StaticSqlScanner
             : EscapePattern().Replace(body, EscapeToText);
     }
 
-    private static string EscapeToText(Match match) =>
-        match.Groups[1].Value switch
-        {
-            "n" or "r" or "t" => " ",
-            var other => other,
-        };
+    private static string EscapeToText(Match match) => match.Groups[1].Value switch
+    {
+        "n" or "r" or "t" => " ",
+        var other => other,
+    };
 
-    [GeneratedRegex(
-        """(?<ws>\s+)|(?<comment>--[^\n]*)|(?<string>'(?:[^']|'')*')|(?<quoted>"(?:[^"]|"")*")|(?<cast>::\s*\w+)|(?<param>[@:$]\w+|\{\w*\})|(?<word>[A-Za-z_]\w*)|(?<number>\d+(?:\.\d+)?)|(?<punct>.)""",
-        RegexOptions.CultureInvariant | RegexOptions.ExplicitCapture
-    )]
+    [GeneratedRegex("""(?<ws>\s+)|(?<comment>--[^\n]*)|(?<string>'(?:[^']|'')*')|(?<quoted>"(?:[^"]|"")*")|(?<cast>::\s*\w+)|(?<param>[@:$]\w+|\{\w*\})|(?<word>[A-Za-z_]\w*)|(?<number>\d+(?:\.\d+)?)|(?<punct>.)""", RegexOptions.CultureInvariant | RegexOptions.ExplicitCapture)]
     private static partial Regex TokenPattern();
 
     [GeneratedRegex("^_*[A-Z][A-Za-z0-9_]*$", RegexOptions.CultureInvariant)]
@@ -277,16 +331,10 @@ internal static partial class StaticSqlScanner
     private static partial Regex EscapePattern();
 
     // Raw literal (any quote count, backreference closes it), verbatim, then regular string.
-    [GeneratedRegex(
-        """"\b(?:HasFilter|HasDefaultValueSql|HasComputedColumnSql|FromSql\w*|ExecuteSql\w*|SqlQuery\w*|NpgsqlCommand|NpgsqlBatchCommand|CommandText)\b(?:<[^>(]*>)?\s*[(=]\s*(?:sql\s*:\s*)?(?<lit>[$@]{0,2}(?<q>"{3,})[\s\S]*?\k<q>|[$@]{0,2}@"(?:[^"]|"")*"|[$@]{0,2}"(?:[^"\\]|\\.)*")"""",
-        RegexOptions.CultureInvariant | RegexOptions.ExplicitCapture
-    )]
+    [GeneratedRegex(""""\b(?:HasFilter|HasDefaultValueSql|HasComputedColumnSql|FromSql\w*|ExecuteSql\w*|SqlQuery\w*|NpgsqlCommand|NpgsqlBatchCommand|CommandText)\b(?:<[^>(]*>)?\s*[(=]\s*(?:sql\s*:\s*)?(?<lit>[$@]{0,2}(?<q>"{3,})[\s\S]*?\k<q>|[$@]{0,2}@"(?:[^"]|"")*"|[$@]{0,2}"(?:[^"\\]|\\.)*")"""", RegexOptions.CultureInvariant | RegexOptions.ExplicitCapture)]
     private static partial Regex SqlCallPattern();
 
-    [GeneratedRegex(
-        """"\bHasCheckConstraint\s*\(\s*(?:name\s*:\s*)?"(?:[^"\\]|\\.)*"\s*,\s*(?:sql\s*:\s*)?(?<lit>[$@]{0,2}(?<q>"{3,})[\s\S]*?\k<q>|[$@]{0,2}@"(?:[^"]|"")*"|[$@]{0,2}"(?:[^"\\]|\\.)*")"""",
-        RegexOptions.CultureInvariant | RegexOptions.ExplicitCapture
-    )]
+    [GeneratedRegex(""""\bHasCheckConstraint\s*\(\s*(?:name\s*:\s*)?"(?:[^"\\]|\\.)*"\s*,\s*(?:sql\s*:\s*)?(?<lit>[$@]{0,2}(?<q>"{3,})[\s\S]*?\k<q>|[$@]{0,2}@"(?:[^"]|"")*"|[$@]{0,2}"(?:[^"\\]|\\.)*")"""", RegexOptions.CultureInvariant | RegexOptions.ExplicitCapture)]
     private static partial Regex CheckConstraintPattern();
 
     private enum TokenKind

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.ComponentModel.DataAnnotations;
 using System.Text;
+using PatientBooking.Api.Application.Abstractions.Identity;
 
 namespace PatientBooking.Api.Application.Features.Auth.Login;
 
@@ -13,6 +14,6 @@ public class LoginUserDto
     public string Email { get; set; } = string.Empty;
 
     /// <summary>Account password.</summary>
-    [Required]
+    [Required, MaxLength(PasswordPolicy.MaximumUtf16Length)]
     public string Password { get; set; } = string.Empty;
 }

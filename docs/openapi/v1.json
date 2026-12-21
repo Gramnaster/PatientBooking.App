@@ -223,6 +223,67 @@
         ]
       }
     },
+    "/api/auth/passkeys/{credentialId}": {
+      "delete": {
+        "tags": [
+          "Auth"
+        ],
+        "summary": "Removes one of the caller's passkeys.",
+        "description": "Removes the passkey with the given base64url credential id from the authenticated caller. Returns 401 when unauthenticated and 404 when the id is malformed, unknown, or belongs to another user (auth.passkey-not-found).",
+        "operationId": "DeletePasskey",
+        "parameters": [
+          {
+            "name": "credentialId",
+            "in": "path",
+            "description": "Base64url credential id of the passkey to remove.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "Bearer": [ ]
+          }
+        ]
+      }
+    },
     "/api/Auth/users/{userId}": {
       "delete": {
         "tags": [
@@ -484,6 +545,56 @@
         }
       }
     },
+    "/api/auth/passkeys": {
+      "get": {
+        "tags": [
+          "Auth"
+        ],
+        "summary": "Lists the caller's passkeys.",
+        "description": "Returns the authenticated caller's registered passkeys as base64url credential id, name, and creation time. Public keys and other credential secrets are never returned. Returns 401 when unauthenticated and 404 when the caller's account no longer exists (auth.user-not-found).",
+        "operationId": "ListPasskeys",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/PasskeySummaryDto"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "Bearer": [ ]
+          }
+        ]
+      }
+    },
     "/api/Auth/sessions": {
       "get": {
         "tags": [
@@ -638,6 +749,192 @@
         ]
       }
     },
+    "/api/auth/passkeys/login": {
+      "post": {
+        "tags": [
+          "Auth"
+        ],
+        "summary": "Signs in with a passkey.",
+        "description": "Verifies the credential for the challenge token from the login options route and returns an access/refresh token pair. Lockout, confirmed-email, and deleted-account gates are enforced as in password sign-in; failed passkey assertions do not count toward lockout. A verified passkey with user verification counts as the full authentication factor, so accounts with two-factor authentication enabled receive tokens directly and no pending two-factor token. Returns 400 on validation errors, 401 for every other failure (auth.invalid-credentials), and 503 when passkey state storage is unavailable (auth.passkeys-unavailable).",
+        "operationId": "PasskeyLogin",
+        "requestBody": {
+          "description": "Challenge token and the credential returned by the authenticator.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasskeyLoginDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoginResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpValidationProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/passkeys/login/options": {
+      "post": {
+        "tags": [
+          "Auth"
+        ],
+        "summary": "Starts a passkey sign-in.",
+        "description": "Returns usernameless WebAuthn request options (user verification required) and a single-use challenge token valid for about 60 seconds. No account is named, so the response does not reveal which accounts exist. Pass the options to navigator.credentials.get, then send the credential with the token to the login route. Returns 503 when passkey state storage is unavailable (auth.passkeys-unavailable).",
+        "operationId": "PasskeyLoginOptions",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PasskeyChallengeResponseDto"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/passkeys/register/options": {
+      "post": {
+        "tags": [
+          "Auth"
+        ],
+        "summary": "Starts registering a passkey for the caller.",
+        "description": "Returns WebAuthn creation options (user verification required) and a single-use challenge token valid for about 60 seconds. Because a passkey can sign in without two-factor authentication, the caller must confirm currentPassword first; a missing or wrong password returns 401 (auth.invalid-credentials), counts toward lockout like a password login, and stores nothing. Accounts without a password (external sign-in only) cannot enroll until they set one and get 400 (auth.password-confirmation-required). Pass the options to navigator.credentials.create, then send the credential with the token to the register route. Returns 400 when the account has no password, 401 when unauthenticated, 404 when the caller's account no longer exists (auth.user-not-found), and 503 when passkey state storage is unavailable (auth.passkeys-unavailable).",
+        "operationId": "PasskeyRegisterOptions",
+        "requestBody": {
+          "description": "The caller's current password. Required; accounts without a password cannot enroll a passkey.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/components/schemas/PasskeyRegisterOptionsDto"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PasskeyChallengeResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/HttpValidationProblemDetails"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ProblemDetails"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "Bearer": [ ]
+          }
+        ]
+      }
+    },
     "/api/Auth/refresh": {
       "post": {
         "tags": [
@@ -707,7 +1004,7 @@
           "Auth"
         ],
         "summary": "Registers a patient account and queues its confirmation email.",
-        "description": "Creates a new Patient account and queues an email confirmation message. Passwords must be at least 8 characters with uppercase, lowercase, digit, and symbol characters and must not be breached. Returns 400 on validation, duplicate email/username, or identity policy rejection (auth.identity-rejected), and 409 on a concurrent registration database conflict (auth.registration-conflict).",
+        "description": "Creates a new Patient account and queues an email confirmation message. Passwords must be 15 to 128 characters long, with no character-class rules, and must not be breached. Returns 400 on validation, duplicate email/username, or identity policy rejection (auth.identity-rejected), and 409 on a concurrent registration database conflict (auth.registration-conflict).",
         "operationId": "Register",
         "requestBody": {
           "description": "Patient registration details including email and compliant password.",
@@ -752,6 +1049,84 @@
             }
           }
         }
+      }
+    },
+    "/api/auth/passkeys/register": {
+      "post": {
+        "tags": [
+          "Auth"
+        ],
+        "summary": "Finishes registering a passkey for the caller.",
+        "description": "Verifies the credential created for the challenge token from the register options route and stores the passkey. The token is single use and must have been issued to the same caller. Returns 400 on validation errors or when the registration cannot be verified (auth.passkey-registration-failed), 401 when unauthenticated, 404 when the caller's account no longer exists (auth.user-not-found), and 503 when passkey state storage is unavailable (auth.passkeys-unavailable).",
+        "operationId": "RegisterPasskey",
+        "requestBody": {
+          "description": "Challenge token and the credential returned by the authenticator.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegisterPasskeyDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PasskeySummaryDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpValidationProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "Bearer": [ ]
+          }
+        ]
       }
     },
     "/api/Auth/resend-confirmation": {
@@ -2705,7 +3080,7 @@
           },
           "password": {
             "type": "string",
-            "description": "Initial password (at least 8 characters with uppercase, lowercase, digit, symbol, and not found in known breaches)."
+            "description": "Initial password (15 to 128 characters, any character classes)."
           },
           "firstName": {
             "type": "string",
@@ -3090,11 +3465,79 @@
             "description": "Account email address."
           },
           "password": {
+            "maxLength": 256,
             "type": "string",
             "description": "Account password."
           }
         },
         "description": "Request payload for signing in with email and password."
+      },
+      "PasskeyChallengeResponseDto": {
+        "type": "object",
+        "properties": {
+          "challengeToken": {
+            "type": "string",
+            "description": "Opaque single-use token (valid about 60 seconds). Send it back unchanged with the credential."
+          },
+          "options": {
+            "type": "string",
+            "description": "WebAuthn options as a JSON string. Parse it and pass it to navigator.credentials.create or get\n(for example through PublicKeyCredential.parseCreationOptionsFromJSON or parseRequestOptionsFromJSON)."
+          }
+        },
+        "description": "WebAuthn options for the browser plus the single-use token that must accompany the resulting credential."
+      },
+      "PasskeyLoginDto": {
+        "required": [
+          "challengeToken",
+          "credential"
+        ],
+        "type": "object",
+        "properties": {
+          "challengeToken": {
+            "maxLength": 64,
+            "type": "string",
+            "description": "The challengeToken returned by the login options route."
+          },
+          "credential": {
+            "maxLength": 16384,
+            "type": "string",
+            "description": "The credential from navigator.credentials.get, serialized as JSON (PublicKeyCredential.toJSON)."
+          }
+        },
+        "description": "Request payload for signing in with a passkey."
+      },
+      "PasskeyRegisterOptionsDto": {
+        "type": "object",
+        "properties": {
+          "currentPassword": {
+            "maxLength": 256,
+            "type": "string",
+            "description": "The caller's current password. Required: accounts without a password must set one before enrolling a passkey."
+          }
+        },
+        "description": "Request payload for starting a passkey registration."
+      },
+      "PasskeySummaryDto": {
+        "type": "object",
+        "properties": {
+          "credentialId": {
+            "type": "string",
+            "description": "Credential identifier, base64url encoded. Use it with the delete route."
+          },
+          "name": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Friendly name given at registration, when one was supplied."
+          },
+          "createdAt": {
+            "type": "string",
+            "description": "When the passkey was registered.",
+            "format": "date-time"
+          }
+        },
+        "description": "A registered passkey. Never carries the public key or other credential secrets."
       },
       "ProblemDetails": {
         "type": "object",
@@ -3204,6 +3647,34 @@
         },
         "description": "Response payload returned after registering a new patient account."
       },
+      "RegisterPasskeyDto": {
+        "required": [
+          "challengeToken",
+          "credential"
+        ],
+        "type": "object",
+        "properties": {
+          "challengeToken": {
+            "maxLength": 64,
+            "type": "string",
+            "description": "The challengeToken returned by the registration options route."
+          },
+          "credential": {
+            "maxLength": 16384,
+            "type": "string",
+            "description": "The credential from navigator.credentials.create, serialized as JSON (PublicKeyCredential.toJSON)."
+          },
+          "name": {
+            "maxLength": 100,
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Optional friendly name shown in the passkey list, such as \"Work laptop\"."
+          }
+        },
+        "description": "Request payload for finishing a passkey registration."
+      },
       "RegisterUserDto": {
         "required": [
           "email",
@@ -3218,9 +3689,9 @@
             "description": "Valid, unique email address for the new account."
           },
           "password": {
-            "minLength": 8,
+            "maxLength": 256,
             "type": "string",
-            "description": "Account password (at least 8 characters with uppercase, lowercase, digit, non-alphanumeric character, and not found in known breaches)."
+            "description": "Account password (15 to 128 characters, any character classes, and not found in known breaches)."
           },
           "firstName": {
             "maxLength": 100,
@@ -3266,7 +3737,7 @@
           },
           "newPassword": {
             "type": "string",
-            "description": "Replacement password (at least 8 characters with uppercase, lowercase, digit, non-alphanumeric character, and not found in known breaches)."
+            "description": "Replacement password (15 to 128 characters, any character classes, and not found in known breaches)."
           }
         },
         "description": "Inbound shape for POST /api/auth/reset-password."
