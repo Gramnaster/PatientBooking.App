@@ -630,6 +630,83 @@ class ShellGuardTests(unittest.TestCase):
                     )
                     assert_denied(self, "claude", code, out)
 
+    def test_redirect_only_commands_with_test_args_or_heredoc_prose_allowed(self) -> None:
+        benign_commands = [
+            r"dotnet test --project PatientBooking.Api.Tests/PatientBooking.Api.Tests.csproj *> $env:TEMP\p9-test.log",
+            "dotnet test PatientBooking.Api.Tests/PatientBooking.Api.Tests.csproj > /tmp/p9-test.log 2>&1",
+            r"python -m unittest discover -s .agents/hooks -p test_*.py > $env:TEMP\hooks.log",
+            (
+                'ID=123; B=/tmp/xhigh-brief-$ID.md\n'
+                '{\n'
+                "cat <<'EOF'\n"
+                "Review PatientBooking.Api.Tests/GoldenFile.cs and AGENTS.md\n"
+                "EOF\n"
+                '} > "$B"'
+            ),
+            r'Remove-Item "$env:TEMP\p9v" -Recurse -Force -Confirm:$false',
+            "rm -rf /tmp/xhigh-brief-123",
+            'rm -rf "$TEMP/p9v"',
+        ]
+        for cmd in benign_commands:
+            for client, tool, field in (
+                ("claude", "Bash", "command"),
+                ("antigravity", "run_command", "CommandLine"),
+            ):
+                with self.subTest(client=client, cmd=cmd[:70]):
+                    if client == "claude":
+                        payload = {
+                            "cwd": str(REPO_ROOT),
+                            "tool_name": tool,
+                            "tool_input": {field: cmd},
+                        }
+                        script = CLAUDE_GUARD
+                    else:
+                        payload = {
+                            "cwd": str(REPO_ROOT),
+                            "toolCall": {"name": tool, "args": {field: cmd}},
+                        }
+                        script = AGENTS_GUARD
+                    code, out = run_guard_subprocess(
+                        script, client, json.dumps(payload).encode("utf-8")
+                    )
+                    assert_not_denied(self, client, code, out)
+
+    def test_variable_redirect_heredoc_interpreter_and_temp_root_delete_blocked(self) -> None:
+        blocked_commands = [
+            'B=AGENTS.md\ncat <<\'EOF\' > "$B"\nhacked\nEOF',
+            'B=PatientBooking.Api.Tests/Foo.cs\ncat <<\'EOF\' > "$B"\nhacked\nEOF',
+            "cat <<'EOF' > AGENTS.md\nhacked\nEOF",
+            "echo x > PatientBooking.Api.Tests/Foo.cs",
+            "python - <<'EOF' > /tmp/out.log\nopen('PatientBooking.Api.Tests/Foo.cs', 'w').write('x')\nEOF",
+            'python -c "from pathlib import Path; Path(\'AGENTS.md\').unlink()" > /tmp/out.log',
+            "Remove-Item $env:TEMP -Recurse -Force",
+            r'Remove-Item "$env:TEMP\..\PatientBooking.Api" -Recurse -Force',
+            "rm -rf /tmp",
+        ]
+        for cmd in blocked_commands:
+            for client, tool, field in (
+                ("claude", "Bash", "command"),
+                ("antigravity", "run_command", "CommandLine"),
+            ):
+                with self.subTest(client=client, cmd=cmd[:70]):
+                    if client == "claude":
+                        payload = {
+                            "cwd": str(REPO_ROOT),
+                            "tool_name": tool,
+                            "tool_input": {field: cmd},
+                        }
+                        script = CLAUDE_GUARD
+                    else:
+                        payload = {
+                            "cwd": str(REPO_ROOT),
+                            "toolCall": {"name": tool, "args": {field: cmd}},
+                        }
+                        script = AGENTS_GUARD
+                    code, out = run_guard_subprocess(
+                        script, client, json.dumps(payload).encode("utf-8")
+                    )
+                    assert_denied(self, client, code, out)
+
 
 class ConfigAndLedgerValidationTests(unittest.TestCase):
     def test_hook_configs_use_python_never_bare_sh_for_pretooluse(self) -> None:

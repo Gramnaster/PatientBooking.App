@@ -78,8 +78,8 @@ SAFE_DELETE_TARGET_RE = re.compile(
     r"""(?ix)
     ^(?:
         (?:\./|\.\\)?(?:[^\s/\\]+[/\\])*(?:node_modules|bin|obj|testresults|\.vs)[/\\]?
-        |/tmp(?:/[^\s]*)?
-        |\$env:temp(?:[/\\][^\s]*)?
+        |/tmp/[^\s/\\][^\s]*
+        |(?:\$env:temp|\$temp|%temp%)[/\\][^\s/\\][^\s]*
     )$
     """
 )
@@ -154,7 +154,8 @@ SHELL_MUTATION_VERBS_RE = re.compile(
         |"""
     + GIT_PREFIX
     + r"""(?:rm|mv|checkout\s+--|restore)\b
-        |\b(?:write_text|write_bytes|os\.remove|os\.unlink|shutil\.rmtree|fs\.writefile)\b
+        |\b(?:write_text|write_bytes|os\.remove|os\.unlink|os\.rename|os\.replace|os\.truncate|shutil\.rmtree|shutil\.move|shutil\.copy\w*|fs\.writefile)\b
+        |\.(?:unlink|rename|replace)\s*\(
         |\bopen\s*\([^)]*['"][wax+]+
     )
     """,
@@ -162,8 +163,30 @@ SHELL_MUTATION_VERBS_RE = re.compile(
 )
 
 SHELL_REDIRECT_RE = re.compile(
-    r"(?i)(?<![=-])>>?\s*(?!&)(?!=)(?!\$null\b)(?!/dev/null\b)(?!nul\b)[^\s;|&]+"
+    r"""(?ix)
+    (?<![=-])
+    >>?\s*
+    (?!&)(?!=)
+    (?!\$null(?:\s|$|[;|&]))
+    (?!/dev/null(?:\s|$|[;|&]))
+    (?!nul(?:\s|$|[;|&]))
+    ("[^"\r\n]*"|'[^'\r\n]*'|[^\s;|&<>'"]+)
+    """
 )
+
+SHELL_SCRIPT_INTERPRETER_RE = re.compile(
+    r"(?i)(?:^|[\s;|&(])(?:python3?|py|node|pwsh|powershell(?:\.exe)?|bash|sh|zsh|cmd(?:\.exe)?|perl|ruby|awk)\b"
+)
+
+SHELL_INLINE_CODE_EXEC_RE = re.compile(
+    r"(?i)(?:^|[\s;|&(])(?:(?:python3?|py|pwsh|powershell(?:\.exe)?|bash|sh|zsh)\s+(?:-[a-z]*c\b|-\s*(?:<<|$))|(?:node|perl|ruby)\s+-[a-z]*e\b)"
+)
+
+HEREDOC_START_RE = re.compile(
+    r"""<<-?\s*(?:'([A-Za-z_][A-Za-z0-9_]*)'|"([A-Za-z_][A-Za-z0-9_]*)"|([A-Za-z_][A-Za-z0-9_]*))"""
+)
+
+STATIC_TEMP_PREFIX_RE = re.compile(r"(?i)^(?:\$env:temp|\$temp|%temp%)[/\\]")
 
 ANTIGRAVITY_SAFE_COMMAND_RE = re.compile(
     r"(?i)^\s*(?:"
@@ -795,6 +818,67 @@ def _token_looks_like_test_target(tok_norm_lower: str, abs_path: Path | None = N
     return False
 
 
+def _strip_passive_heredoc_bodies(command: str) -> str:
+    """Drop heredoc body lines (keeping header lines) in linear time; fail-closed if unterminated."""
+    if "<<" not in command:
+        return command
+    lines = command.splitlines(keepends=True)
+    out: list[str] = []
+    idx = 0
+    while idx < len(lines):
+        line = lines[idx]
+        out.append(line)
+        delims = [
+            next(g for g in m.groups() if g is not None)
+            for m in HEREDOC_START_RE.finditer(line)
+        ]
+        idx += 1
+        for delim in delims:
+            closed = False
+            while idx < len(lines):
+                if lines[idx].strip() == delim:
+                    idx += 1
+                    closed = True
+                    break
+                idx += 1
+            if not closed:
+                return command
+    return "".join(out)
+
+
+def _is_dynamic_redirect_target(target: str) -> bool:
+    remainder = STATIC_TEMP_PREFIX_RE.sub("", target, count=1)
+    return any(ch in remainder for ch in ("$", "`", "*", "?", "{", "}", "%"))
+
+
+def _scan_shell_tokens_for_blocked_targets(
+    tokens: list[str], repo_root: Path, payload_cwd: str | None
+) -> str | None:
+    for tok in tokens:
+        if tok.startswith("-") and "/" not in tok and "\\" not in tok:
+            continue
+        try:
+            abs_p, rel_lower = resolve_target_path(tok, repo_root, payload_cwd)
+        except Exception:
+            continue
+
+        protected = check_protected_path(rel_lower, abs_p, repo_root)
+        if protected:
+            return (
+                f"Blocked shell command attempting to write, move, or delete a protected "
+                f"path ({protected})"
+            )
+
+        norm_tok = (rel_lower or tok.replace("\\", "/")).lower()
+        if _token_looks_like_test_target(norm_tok, abs_p):
+            return (
+                "Blocked shell command attempting to overwrite, truncate, or delete "
+                f"test files or assertions ('{tok}')."
+            )
+
+    return None
+
+
 def check_shell_command(
     command: str, repo_root: Path, payload_cwd: str | None
 ) -> str | None:
@@ -818,33 +902,40 @@ def check_shell_command(
                 "folders (bin, obj, TestResults, .vs, node_modules, /tmp)."
             )
 
-    has_mutation = bool(
-        SHELL_MUTATION_VERBS_RE.search(command) or SHELL_REDIRECT_RE.search(command)
+    has_mutation_verb = bool(SHELL_MUTATION_VERBS_RE.search(command))
+    if has_mutation_verb:
+        return _scan_shell_tokens_for_blocked_targets(
+            _extract_shell_path_candidates(command), repo_root, payload_cwd
+        )
+
+    effective_cmd = (
+        command
+        if SHELL_SCRIPT_INTERPRETER_RE.search(command)
+        else _strip_passive_heredoc_bodies(command)
     )
-    if not has_mutation:
+    redirect_targets = [
+        m.group(1).strip(" \"'")
+        for m in SHELL_REDIRECT_RE.finditer(effective_cmd)
+        if m.group(1).strip(" \"'")
+    ]
+    if not redirect_targets:
         return None
 
-    for tok in _extract_shell_path_candidates(command):
-        if tok.startswith("-") and "/" not in tok and "\\" not in tok:
-            continue
-        try:
-            abs_p, rel_lower = resolve_target_path(tok, repo_root, payload_cwd)
-        except Exception:
-            continue
+    deny_dest = _scan_shell_tokens_for_blocked_targets(
+        redirect_targets, repo_root, payload_cwd
+    )
+    if deny_dest:
+        return deny_dest
 
-        protected = check_protected_path(rel_lower, abs_p, repo_root)
-        if protected:
-            return (
-                f"Blocked shell command attempting to write, move, or delete a protected "
-                f"path ({protected})"
-            )
+    if SHELL_INLINE_CODE_EXEC_RE.search(command):
+        return _scan_shell_tokens_for_blocked_targets(
+            _extract_shell_path_candidates(command), repo_root, payload_cwd
+        )
 
-        norm_tok = (rel_lower or tok.replace("\\", "/")).lower()
-        if _token_looks_like_test_target(norm_tok, abs_p):
-            return (
-                "Blocked shell command attempting to overwrite, truncate, or delete "
-                f"test files or assertions ('{tok}')."
-            )
+    if any(_is_dynamic_redirect_target(t) for t in redirect_targets):
+        return _scan_shell_tokens_for_blocked_targets(
+            _extract_shell_path_candidates(effective_cmd), repo_root, payload_cwd
+        )
 
     return None
 
