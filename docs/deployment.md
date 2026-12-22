@@ -677,13 +677,18 @@ out first, both confirmed against official documentation rather than assumed:
   flushed by Docker itself. See
   [Docker's iptables documentation](https://docs.docker.com/engine/network/firewall-iptables/).
 
-Before blocking, confirm how you currently reach the Dokploy panel itself. If it's
-`http://<vps-public-ip>:3000` (Dokploy's own default port), the block below doesn't affect it -
-**verify this now, it's a prerequisite, not a nice-to-have**, since steps 2, 3, 7, and step 0's
-Auto Deploy toggle all need continued Dokploy panel access during the blocked window. If the
-panel is only reachable through a domain proxied by the same Traefik, it goes down along with
-`<domain>` when you block 443 - reconsider before proceeding, since you'd lose the ability to run
-the remaining steps through the UI.
+Before blocking, open the Dokploy panel through an SSH tunnel. Its public port 3000 has been
+closed since 2026-12-22 by the Hostinger VPS firewall (hPanel > Security > Firewall), which accepts
+TCP 80, 443, and the SSH port. The panel's domain goes through the same Traefik,
+so it goes down along with `<domain>` when you block 443.
+
+*(local PowerShell, keep it open for the whole window)*
+```powershell
+ssh -L 3000:127.0.0.1:3000 <ssh-host>
+```
+Then sign in at `http://localhost:3000`. **Verify this now, it's a prerequisite, not a
+nice-to-have**, since steps 2, 3, 7, and step 0's Auto Deploy toggle all need continued Dokploy
+panel access during the blocked window.
 
 *(local PowerShell)* Record the baseline for both public entry points this app exposes - the
 domain through Traefik, and the API's directly-published port 8080 (`docker-compose.yml`'s `api`
