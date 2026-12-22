@@ -9,8 +9,8 @@ Security rules this script keeps:
 - The Dokploy API key is read from an environment variable, never from argv, and only ever sent
   in the x-api-key header to the validated Dokploy origin.
 - HTTP redirects are never followed, so the key cannot be forwarded to another host.
-- Response bodies, the Dokploy environment, and the key are never printed. Errors carry HTTP
-  status codes and exception class names only.
+- Response bodies, the Dokploy environment, and the key are never printed. Errors carry only
+  HTTP status codes, exception class names, API endpoint names, failure stages, and attempt counts.
 - An empty or unrecognizable environment aborts before any write, so a bad read cannot wipe the
   secrets stored in Dokploy.
 
@@ -171,7 +171,7 @@ def _http(
     body: object | None = None,
     timeout: float = REQUEST_TIMEOUT_SECONDS,
 ) -> tuple[int, bytes]:
-    """One request, no redirects. Transport failures raise DeployError carrying only an exception class name."""
+    """One request, no redirects. Transport failures raise TransportError with only a class name and stage."""
     data = None if body is None else json.dumps(body).encode("utf-8")
     request_headers = {"Accept": "application/json", **(headers or {})}
     if data is not None:
@@ -190,7 +190,11 @@ def _http(
     except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError) as error:
         # Class name only: ValueError text can echo a header value, which includes the API key.
         reason = error.reason if isinstance(error, urllib.error.URLError) else error
-        raise TransportError(f"request failed ({type(reason).__name__})") from None
+        # urllib wraps connect, TLS, and send errors in URLError; response errors arrive unwrapped.
+        # A POST that failed while waiting for the response may already have been applied.
+        before_response = isinstance(error, (urllib.error.URLError, ValueError))
+        stage = "connecting or sending" if before_response else "waiting for the response"
+        raise TransportError(f"request failed ({type(reason).__name__}) while {stage}") from None
 
 
 class DokployClient:
@@ -228,9 +232,11 @@ class DokployClient:
                     timeout=self._timeout,
                 )
                 break
-            except TransportError:
+            except TransportError as error:
                 if attempt >= max_attempts:
-                    raise
+                    raise TransportError(
+                        f"Dokploy {method} {path}: {error}, attempt {attempt} of {max_attempts}"
+                    ) from None
                 self._sleep(delay)
                 delay *= 2
         if not 200 <= status < 300:

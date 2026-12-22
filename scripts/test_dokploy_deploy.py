@@ -6,6 +6,7 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import socket
 import sys
 import threading
 import unittest
@@ -478,7 +479,9 @@ class EndToEndTests(ServerCase):
 
         self.assertEqual(code, 1)
         self.assertEqual(deploy_attempts[0], 1)
-        self.assertIn("TimeoutError", err)
+        self.assertIn(
+            "Dokploy POST compose.deploy: request failed (TimeoutError), attempt 1 of 1", err
+        )
         self.assert_no_leak(out, err)
 
 
@@ -659,9 +662,53 @@ class TransportFailureTests(unittest.TestCase):
             code = dd.main(["--allow-insecure-http"], environ, sleep=fake.sleep, clock=fake.clock)
 
         self.assertEqual(code, 1)
-        self.assertIn("request failed (", err.getvalue())
+        self.assertIn("Dokploy GET compose.one: request failed (", err.getvalue())
+        self.assertIn("while connecting or sending, attempt 3 of 3", err.getvalue())
         self.assertNotIn(API_KEY, out.getvalue() + err.getvalue())
+        self.assertNotIn(COMPOSE_ID, err.getvalue())
         self.assertNotIn(str(port), err.getvalue())
+
+    def silent_server_port(self) -> int:
+        """A listener whose backlog completes TCP connects but that never sends a byte."""
+        listener = socket.create_server(("127.0.0.1", 0))
+        self.addCleanup(listener.close)
+        return listener.getsockname()[1]
+
+    def test_response_timeout_names_the_response_stage(self) -> None:
+        port = self.silent_server_port()
+
+        with self.assertRaises(dd.TransportError) as raised:
+            dd._http("POST", f"http://127.0.0.1:{port}/x", body={"a": 1}, timeout=0.2)
+
+        self.assertEqual(
+            str(raised.exception), "request failed (TimeoutError) while waiting for the response"
+        )
+
+    def test_timeout_before_the_request_is_sent_names_the_connect_stage(self) -> None:
+        # The TLS handshake never completes, so the HTTP request is never sent.
+        port = self.silent_server_port()
+
+        with self.assertRaises(dd.TransportError) as raised:
+            dd._http("GET", f"https://127.0.0.1:{port}/x", timeout=0.2)
+
+        self.assertEqual(
+            str(raised.exception), "request failed (TimeoutError) while connecting or sending"
+        )
+
+    def test_invalid_header_never_echoes_its_value(self) -> None:
+        port = self.silent_server_port()
+
+        with self.assertRaises(dd.TransportError) as raised:
+            dd._http(
+                "GET",
+                f"http://127.0.0.1:{port}/x",
+                headers={"x-api-key": f"{API_KEY}\nx"},
+                timeout=0.2,
+            )
+
+        self.assertEqual(
+            str(raised.exception), "request failed (ValueError) while connecting or sending"
+        )
 
 
 class CliInputTests(unittest.TestCase):
