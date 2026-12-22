@@ -101,4 +101,12 @@ See [../net11-modernization-handoff.md](../net11-modernization-handoff.md) for e
 ---
 
 ## Completed Implementation & Empirical Results (filled at Phase 9 close-out)
-- *Pending Phase 9 execution.*
+- **Status:** DONE (2026-12-21, commit `4d574a0`, CI run `50826717480`, live on both staging and production).
+- **Verification (`measured`):** `357/357` tests green on Testcontainers (PostgreSQL `18.7-alpine`, RabbitMQ, Valkey `9.2.2-alpine`, smtp4dev), `0` warnings / `0` errors, `docs/openapi/v1.json` at OpenAPI `3.2.0` with **45** explicitly authorized `minimal-api` operations (`0` unmarked).
+- **Shipped architecture & deviations (recorded in [ADR 012](../decisions/012-hybridcache-valkey-passkeys-and-zero-reflection-hotpaths.md)):**
+  - `HybridCache 11.1.0` + `valkey/valkey:9.2.2-alpine` L2 (fail-open cache, fail-closed passkeys returning `503 auth.passkeys-unavailable`) + `OutputCache` for anonymous clinic GETs; `RecyclableMemoryStreamManager` (`4.0.1`) registered singleton.
+  - Raw `Npgsql` `ClinicReadStore` (`IClinicReadStore`) instead of `Dapper.AOT` (dropped because interceptors skip `CancellationToken` overloads); plain LINQ instead of `EF.CompileAsyncQuery` (dropped because test fixtures set `EnableServiceProviderCaching(false)`).
+  - `.NET 11` Passkeys (`AddIdentityPasskeys` migration, stateless `IPasskeyHandler`, Valkey single-use challenges, password step-up enrollment), NIST SP 800-63-4 length-only passphrases (15 to 128 code points), uniform rotating refresh tokens across all 4 sign-in paths, `/api/defaultauth` (`MapIdentityApi`) removed, `ForwardedHeaders:TrustedProxies` CIDRs required outside Development, JWT `MapInboundClaims = false` + HS256-only `ValidAlgorithms`.
+  - Plain xUnit `GoldenFile.cs` (`Snapshots/*.verified.txt`, `UPDATE_SNAPSHOTS=1`) instead of `Verify.XunitV3`.
+  - `BenchmarkDotNet` (`SourceGenJsonBenchmarks` & `HybridCacheBenchmarks`): source-generated JSON ~0.71x default reflection time and ~33% fewer bytes allocated; `HybridCache` L1 hit ~630.8 ns / 256 B.
+  - Staging (`staging-api.industrialhinterlands.cloud`, `docker-compose.staging.yml`, auto-migrating) and production (`api.industrialhinterlands.cloud`, root `docker-compose.yml`, manual `--migrate`) both verified on `4d574a0` with `valkey/valkey:9.2.2-alpine`, `VALKEY_PASSWORD`, and `TRUSTED_PROXY_CIDR=10.0.1.0/24`.

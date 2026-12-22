@@ -1,96 +1,122 @@
 # Phase 10 - Clinic Operations Lifecycle, Partial GiST Slots & SignalR 11 + MessagePack (+ Valkey Backplane)
 
-See [../net11-modernization-handoff.md](../net11-modernization-handoff.md) for environment, frozen baselines, hard rules, and carried-forward lessons.
+See [../net11-modernization-handoff.md](../net11-modernization-handoff.md) for environment, frozen baselines, hard rules, and carried-forward lessons, [phase-10-tasks.md](phase-10-tasks.md) for the task-by-task execution plan, and [../decisions/012-hybridcache-valkey-passkeys-and-zero-reflection-hotpaths.md](../decisions/012-hybridcache-valkey-passkeys-and-zero-reflection-hotpaths.md) for the Phase 9 baselines this phase builds on.
 
 ## 1. Context & Settled Decisions
-- **Why SignalR + MessagePack belongs here:** Real clinic operations transition bookings through `Scheduled -> CheckedIn -> InConsultation -> Completed` (plus `Cancelled` and `NoShow`) and stream live clinic slot grids and patient queue positions. With Phase 9 already done, `/hubs/clinic-ops` immediately inherits `HybridCache` clinic schedules, `Dapper.AOT` / `NpgsqlBatch` board queries, HTTP `JsonSerializerContext`, and Phase 9's Valkey instance as an optional multi-instance SignalR backplane.
-- **Empirically proven PostgreSQL range-overlap design (`measured` on `postgres:18.7-alpine`):**
-  - PG 18 `UNIQUE (clinic_id, period WITHOUT OVERLAPS) WHERE (deleted_at_utc IS NULL)` fails with `42601`, so soft-deleted bookings require partial GiST exclusion.
-  - `GENERATED ALWAYS AS (tstzrange(start, start + make_interval(mins => duration), '[)')) STORED` fails with `42P17` because `timestamptz + interval` is `STABLE`.
-  - **Verified solution:** Store **`AppointmentStartUtc` and `AppointmentEndUtc`** (pure UTC `DateTimeOffset` in Domain, zero `NpgsqlTypes` in Domain), compute `AppointmentEndUtc = AppointmentStartUtc.AddMinutes(durationMinutes)` in `Booking.Create` (default `30` when omitted for full backward compatibility), and generate:
+
+- **Verified starting point (`measured`, HEAD `4f02afd`, post-Phase 9 `4d574a0`):**
+  - `357/357` tests green, 0 warnings/errors, OpenAPI `3.2.0` (`docs/openapi/v1.json`) with **45** explicitly authorized `minimal-api` operations (`0` unmarked, `/api/defaultauth` removed).
+  - Both staging (`staging-api.industrialhinterlands.cloud`, `docker-compose.staging.yml`, auto-migrating) and production (`api.industrialhinterlands.cloud`, root `docker-compose.yml`, manual `--migrate`) run `4d574a0` with `valkey/valkey:9.2.2-alpine`, `VALKEY_PASSWORD`, and `TRUSTED_PROXY_CIDR=10.0.1.0/24`.
+  - Phase 9 dropped `Dapper.AOT`, `EF.CompileAsyncQuery`, and `Verify.XunitV3` (ADR 012). Phase 10 therefore uses **raw `Npgsql`** (`IClinicBoardReadStore`, matching `ClinicReadStore`), **plain `AsNoTracking()` EF queries** in `OnAuthenticationRefresh`, and plain xUnit (`GoldenFile.cs` where snapshots help). `RecyclableMemoryStreamManager` (`4.0.1`) is already registered singleton in `CachingModule.cs`.
+  - Phase 10's ADR number is **`013`** (`docs/decisions/013-partial-gist-slots-and-signalr11-messagepack.md`).
+  - Zero production free-text truncation sites exist (`Substring`/`Truncat` = 0 hits) and Phase 10 adds no free-text column, so `Rune`-boundary truncation is not applicable here.
+
+- **Empirically verified PostgreSQL 18 range-overlap design (`measured` on `postgres:18.7-alpine`):**
+  - PG 18 `UNIQUE (clinic_id, period WITHOUT OVERLAPS) WHERE (deleted_at_utc IS NULL)` fails with `42601`, and `GENERATED ALWAYS AS (tstzrange(start, start + make_interval(mins => duration), '[)')) STORED` fails with `42P17` (`timestamptz + interval` is `STABLE`).
+  - `btree_gist` (`1.2` to `1.8`) has `trusted = t` on `postgres:18.7-alpine`. Empirically verified as a non-superuser DB owner (`NOSUPERUSER NOCREATEDB NOCREATEROLE`): `CREATE EXTENSION IF NOT EXISTS btree_gist;`, generated stored `tstzrange`, and partial `EXCLUDE USING gist` all succeed, and overlapping inserts fail with **`23P01` (`exclusion_violation`)**.
+  - **Verified schema design:** Store `AppointmentStartUtc` and `AppointmentEndUtc` (UTC `DateTimeOffset` in Domain, zero `NpgsqlTypes` in Domain), add check constraint `"AppointmentEndUtc" > "AppointmentStartUtc"`, generate:
     `"AppointmentPeriod" tstzrange GENERATED ALWAYS AS (tstzrange("AppointmentStartUtc", "AppointmentEndUtc", '[)')) STORED`
-    with `CREATE EXTENSION IF NOT EXISTS btree_gist;` + `CONSTRAINT "EX_Bookings_ClinicId_AppointmentPeriod" EXCLUDE USING gist ("ClinicId" WITH =, "AppointmentPeriod" WITH &&) WHERE ("DeletedAtUtc" IS NULL)`.
-  - Verified live: overlap throws **`23P01` (`exclusion_violation`)**, adjacent `[10:30, 11:00)` succeeds, and soft-delete frees the slot immediately.
-- **Native `.NET 11.0.1` SignalR features (zero redundant custom plumbing, `measured`):**
-  - Enable **`CloseOnAuthenticationExpiration = true`**, **`EnableAuthenticationRefresh = true`**, **`OnAuthenticationRefresh`** (verifying matching subject + active non-deleted DB user via Phase 9's compiled query), **`Hub.OnAuthenticationRefreshedAsync()`**, and **`AllowStatefulReconnects = true`**.
-  - **Zero custom OTel `url.query` redaction processor:** Live `.NET 11.0.1` probe proved native `Microsoft.AspNetCore` already emits `url.query = access_token=REDACTED&...`. Keep a regression test + Serilog/Traefik log check.
-  - Keep a tiny (~30-line) `UserConnectionRegistry` only for instant mid-token abort on `DeleteEmployee`, `DeleteAccount`, `DeleteUser`, and `RevokeSession`.
-  - Use a bounded **`Channel<RealtimeDispatchItem>`** (`FullMode = DropOldest` or bounded non-blocking enqueue) so slow SignalR clients or backplane hiccups NEVER stall HTTP write latency.
+    and add partial GiST exclusion:
+    `CONSTRAINT "EX_Bookings_ClinicId_AppointmentPeriod" EXCLUDE USING gist ("ClinicId" WITH =, "AppointmentPeriod" WITH &&) WHERE ("DeletedAtUtc" IS NULL AND "Status" <> 'NoShow')`.
+  - Add shadow `uint xmin` (`IsRowVersion()`) on `Booking` so concurrent lifecycle transitions (`CheckIn` vs `Cancel`, `StartConsultation` vs `NoShow`) surface as `409 database.concurrency-conflict` via `GlobalExceptionHandler`.
+  - **Live DB migration safety (`AddBookingLifecycleAndRangeExclusion`):** Use `SET LOCAL lock_timeout = '10s';` before the table-rewriting stored generated column DDL. Backfill `"Status"` as `'Cancelled'` where `"DeletedAtUtc" IS NOT NULL` and `'Scheduled'` where `"DeletedAtUtc" IS NULL`, backfill `"AppointmentEndUtc" = "AppointmentStartUtc" + interval '30 minutes'`, run a fail-loud `DO $$ ... RAISE EXCEPTION` overlap check before adding `EX_Bookings_ClinicId_AppointmentPeriod` (never silently delete or mutate live rows), drop `IX_Bookings_ClinicId_AppointmentStartUtc`, and add a filtered clinic-board index on `("ClinicId", "AppointmentDateUtc") WHERE ("DeletedAtUtc" IS NULL)`.
+
+- **Locked slot, lifecycle, and OpenAPI contract decisions (JP-approved):**
+  - **Slot alignment & duration:** Allow **15-minute start boundaries** (`:00`, `:15`, `:30`, `:45` with 0s/0ms), optional nullable `DurationMinutes` (`int?`, default `30`, 15-minute increments in `[15, 120]`) on both `CreateBookingDto` and `CreateBookingForPatientDto`, and enforce that the full `[Start, End)` interval stays on the same UTC date and satisfies `End <= CloseTime`.
+  - **State machine:** `BookingStatus` enum in `PatientBooking.Api.Common` (`Scheduled`, `CheckedIn`, `InConsultation`, `Completed`, `Cancelled`, `NoShow`):
+    - `Scheduled -> CheckedIn -> InConsultation -> Completed`
+    - `Scheduled -> Cancelled` (sets `DeletedAtUtc = now`, preserves 6-hour notice rule, frees GiST slot)
+    - `Scheduled -> NoShow` (requires `now >= AppointmentStartUtc`, keeps `DeletedAtUtc = null` so the board retains history, frees GiST slot via `"Status" <> 'NoShow'`)
+  - **Transition responses & `GetBookingDto` compatibility:** The 4 staff transition endpoints return `200 OK` with a focused zero-PII `BookingLifecycleDto`. `GetBookingDto` keeps its 9 existing positional parameters untouched and adds non-`required` optional properties (`AppointmentEndUtc`, `Status`) populated centrally in `BookingProjections.ProjectToGetBookingDto()`, preserving **0** unapproved `scripts/check_openapi.py` breaking changes.
+  - **Queue position rule:** 1-based rank among `CheckedIn` bookings for `(clinicId, date)` ordered by `(CheckedInAtUtc, Id)`, recomputed and pushed via `QueuePositionUpdated` to affected waiting patients whenever a booking checks in, starts consultation, cancels, or is marked no-show.
+  - **Phase 9 small carryovers folded into Phase 10:** Add `[MaxLength(PasswordPolicy.MaximumUtf16Length)]` to `ResetPasswordDto.NewPassword`, and fix the `"unreacehable"` typo and noisy non-messaging stack-trace log in `RabbitMqConnectionProvider` / `RabbitMqConnectionProviderLoggerExtensions`.
+
+- **Native `.NET 11.0.1` SignalR, security & backplane design (hardened by Parallel Dual Panel):**
+  - Verified on `Microsoft.AspNetCore.App 11.0.1` (`measured`): `HttpConnectionDispatcherOptions` exposes `CloseOnAuthenticationExpiration`, `EnableAuthenticationRefresh`, `MaximumAuthenticationExpiration`, `AllowStatefulReconnects`, and `Func<AuthenticationRefreshContext, Task<bool>> OnAuthenticationRefresh`; `Hub` exposes `virtual Task OnAuthenticationRefreshedAsync()`.
+  - Verified on `MessagePack 2.5.307` (`lib/net6.0`, `measured`): includes `DateOnly` and `TimeOnly` formatters; still enforce explicit round-trip serialization tests on every SignalR contract.
+  - **Custom `SubUserIdProvider : IUserIdProvider`:** Required because `Program.cs` sets `MapInboundClaims = false`, so the user ID claim is `"sub"` (`JwtRegisteredClaimNames.Sub`), not `ClaimTypes.NameIdentifier`.
+  - **Explicit CORS split:** Switch `app.UseCors(ApiModule.CorsPolicyName)` to parameterless `app.UseCors()`, attach `.RequireCors(ApiModule.CorsPolicyName)` on `MapApi()`, and attach `.RequireCors(ApiModule.SignalRCorsPolicyName)` on `MapHub(...)` (using the same validated `Cors:AllowedOrigins` with `.AllowCredentials()`, failing closed when origins are empty). Implicit `UseRouting()` ensures endpoint CORS metadata is active before `UseRateLimiter()` returns 429s.
+  - **JWT expiry & lockout parity:** In `JwtBearerEvents.OnTokenValidated`, verify both `u.DeletedAtUtc == null` AND `(u.LockoutEnd == null || u.LockoutEnd <= now)` (matching `OnAuthenticationRefresh`), and guard `context.Properties.ExpiresUtc ??= ...` from `SecurityToken.ValidTo` alongside `MaximumAuthenticationExpiration` so `CloseOnAuthenticationExpiration = true` can never silently no-op.
+  - **Cross-clinic IDOR prevention:** All 5 staff endpoints require `AuthorizationPolicies.AdminOrEmployee` AND every transition handler explicitly filters `b.Id == bookingId && b.ClinicId == clinicId` (returning `404 bookings.not-found` on mismatch).
+  - **Stream re-authorization & connection caps:** Track active connections and per-connection `StreamClinicBoard` subscriptions (`CancellationTokenSource` + `clinicId`) in `UserConnectionRegistry`. Register in `OnConnectedAsync` before DB queries (cleanup via `Context.ConnectionAborted` + `OnDisconnectedAsync`), enforce per-user connection cap (5) and per-connection active stream cap (3), cancel unauthorized streams in `OnAuthenticationRefreshedAsync()` when roles/clinics change, and revoke connections post-commit in `DeleteEmployee`, `UpdateEmployee` (when `ClinicId` changes), `DeleteAccount`, `DeleteUser`, and `RevokeSession` (local + Valkey pub/sub `PatientBooking.SignalR.RevokeUser` when Valkey is configured).
+  - **Multi-instance `StreamClinicBoard` & write isolation:** Because `RedisHubLifetimeManager` only relays `IHubContext` sends and not server-side `IAsyncEnumerable` channels, use a lightweight `ClinicBoardInvalidationBus` (in-process registry + Valkey pub/sub `PatientBooking.SignalR.BoardDirty` when Valkey is configured, local-only fallback when unset). `StreamClinicBoard` subscribes BEFORE fetching the initial snapshot and coalesces bursts through a 1-slot bounded `Channel<bool>` (`Capacity = 1, DropOldest`). Post-commit hub broadcasts flow through a bounded `Channel<RealtimeDispatchItem>` (`Capacity = 1024, DropOldest`) drained by a `BackgroundService` that isolates dispatch/backplane exceptions so Valkey outages never stall or fail HTTP writes.
+  - **Zero custom OTel `url.query` redaction processor:** Native `.NET 11.0.1` already emits `access_token=REDACTED`; enforce with an OTel `Activity` + Serilog capture test.
+  - **Local Windows TLS proxy caveat:** Local Windows AV/proxy TLS interception currently breaks local `aspire start` (`502`) and local `docker build` (`NU1301 PartialChain`), while `dotnet build`, `dotnet format`, `scripts/check_openapi.py`, Testcontainers `dotnet test`, and GitHub Actions CI (`ubuntu-latest`) run cleanly. Use CI (`build` + `deploy-staging`) + live staging smoke when local Aspire or Docker build hits the proxy.
 
 ## 2. Target Metrics
-- **Packages (verified from NuGet `.nuspec` 2026-12-19; re-check patches at Phase 10 start):**
-  - `Microsoft.AspNetCore.SignalR.Protocols.MessagePack` (`11.0.1`)
-  - `Microsoft.AspNetCore.SignalR.StackExchangeRedis` (`11.0.1`, conditional multi-instance backplane against Phase 9's Valkey instance; align `MessagePack` transitive pin cleanly in `Directory.Packages.props`)
-  - `Microsoft.AspNetCore.SignalR.Client` (`11.0.1`, tests)
-- **REST Surface:** 45 existing routes stay byte-identical + **5** new explicitly authorized staff routes (`AdminOrEmployee`) -> **50** total (0 unmarked):
-  - `POST /api/clinic/{clinicId}/booking/{bookingId}/check-in`
-  - `POST /api/clinic/{clinicId}/booking/{bookingId}/start`
-  - `POST /api/clinic/{clinicId}/booking/{bookingId}/complete`
-  - `POST /api/clinic/{clinicId}/booking/{bookingId}/no-show`
-  - `GET /api/clinic/{clinicId}/board?date=yyyy-MM-dd` (non-PII operational slot grid + queue positions via `Dapper.AOT` + `HybridCache` clinic hours; reconnect fallback)
+
+- **Packages (verified from `api.nuget.org` & `obj/project.assets.json` on 2026-12-21):**
+  - `Microsoft.AspNetCore.SignalR.Protocols.MessagePack` `11.0.1` (`Api`, `Tests`, `Benchmarks`)
+  - `Microsoft.AspNetCore.SignalR.StackExchangeRedis` `11.0.1` (`Api`)
+  - `Microsoft.AspNetCore.SignalR.Client` `11.0.1` (`Tests`)
+  - `MessagePack` `2.5.307` and `MessagePack.Annotations` `2.5.307` (central pin in `Directory.Packages.props` under `CentralPackageTransitivePinningEnabled=true`, matching `11.0.1`'s `>= 2.5.303` constraint; `StackExchange.Redis 2.13.17` is already resolved via `Aspire.StackExchange.Redis.DistributedCaching 17.0.2`)
+- **REST Surface:** 45 existing routes stay backward-compatible + **5** new explicitly authorized staff routes (`AdminOrEmployee`) -> **50** total (`0` unmarked, `0` unapproved breaking changes in `scripts/check_openapi.py`):
+  - `POST /api/clinic/{clinicId:int}/booking/{bookingId:int}/check-in`
+  - `POST /api/clinic/{clinicId:int}/booking/{bookingId:int}/start`
+  - `POST /api/clinic/{clinicId:int}/booking/{bookingId:int}/complete`
+  - `POST /api/clinic/{clinicId:int}/booking/{bookingId:int}/no-show`
+  - `GET /api/clinic/{clinicId:int}/board?date=yyyy-MM-dd` (non-PII operational slot grid + queue positions via raw `Npgsql` + `HybridCache` clinic hours; reconnect fallback)
 - **SignalR Surface (`/hubs/clinic-ops`):**
-  - Strongly typed `ClinicOperationsHub : Hub<IClinicOperationsClient>` with `[Authorize]` (0 anonymous methods), dual **JSON + MessagePack (`11.0.1`)**, integer-keyed `[MessagePackObject]` DTOs with **zero PII**.
-  - Groups: `admins` (Admins only) and `clinic:{clinicId}` (Employees only) -> zero duplicate sends and automatic coverage for newly created clinics.
-  - Push methods: `BookingStateChanged`, `QueuePositionUpdated` (`Clients.User(patientUserId)`), `ClinicBoardUpdated`.
-  - Streaming method: `IAsyncEnumerable<ClinicBoardSnapshotDto> StreamClinicBoard(int clinicId, DateOnly date, CancellationToken ct)` backed by bounded `Channel<ClinicBoardSnapshotDto>` (`DropOldest`).
+  - Strongly typed `ClinicOperationsHub : Hub<IClinicOperationsClient>` with `[Authorize]` (`0` anonymous methods; Patients connect for `QueuePositionUpdated`, Admins/Employees also receive clinic events and stream boards), dual **JSON + MessagePack (`11.0.1`)**, integer-keyed `[MessagePackObject]` / `[Key(n)]` contracts with **zero PII**.
+  - Groups: `admins` (Admins only) and `clinic:{clinicId}` (active Employees for that clinic only) -> zero duplicate sends and automatic coverage for newly created clinics.
+  - Push methods: `BookingStateChanged`, `QueuePositionUpdated` (`Clients.User(patientUserId)` via `SubUserIdProvider`), `ClinicBoardUpdated`.
+  - Streaming method: `IAsyncEnumerable<ClinicBoardSnapshotDto> StreamClinicBoard(int clinicId, DateOnly date, CancellationToken ct)` with explicit clinic authorization, per-connection cap, subscribe-before-snapshot, 1-slot coalescing, and cross-instance `BoardDirty` pub/sub.
 
 ## 3. Planned Changes
 
-1. **Domain Evolution (`Domain` & `Common`):**
-   - Add `BookingStatus` enum (`Scheduled`, `CheckedIn`, `InConsultation`, `Completed`, `Cancelled`, `NoShow`).
-   - Extend `Booking` with `Status`, `AppointmentEndUtc` (`DurationMinutes` 15 to 120, default 30), `CheckedInAtUtc`, `ConsultationStartedAtUtc`, `CompletedAtUtc`, and encapsulated transition methods (`CheckIn`, `StartConsultation`, `Complete`, `MarkNoShow`, updated `Cancel` allowing `Scheduled` only).
-   - Add `BookingErrors.InvalidStatusTransition` and `BookingErrors.InvalidDuration`; extend `CsCheck` property tests to fuzz all state-machine transitions and slot intervals.
+1. **Small Phase 9 Carryovers (`Application`, `Infrastructure`):**
+   - Add `[MaxLength(PasswordPolicy.MaximumUtf16Length)]` to `ResetPasswordDto.NewPassword`.
+   - Fix `"unreacehable"` typo in `RabbitMqConnectionProviderLoggerExtensions.cs` and reduce noisy non-messaging exception stack-trace logs when RabbitMQ is absent.
 
-2. **Infrastructure & Partial GiST Migration (`Infrastructure`):**
-   - Map `Status` as string, `AppointmentEndUtc`, lifecycle timestamps, and generated stored `"AppointmentPeriod"` (`tstzrange("AppointmentStartUtc", "AppointmentEndUtc", '[)')`).
-   - Add migration `AddBookingLifecycleAndRangeExclusion` enabling `btree_gist` and replacing the point-in-time index with `EX_Bookings_ClinicId_AppointmentPeriod`.
-   - Refine [BookingPlacement.cs](../../PatientBooking.Api.Application/Features/Bookings/Common/BookingPlacement.cs) (which already accepts the `Idempotency-Key` header) to distinguish PostgreSQL error codes accurately:
-     - `23P01` (`ExclusionViolation` on `EX_Bookings_ClinicId_AppointmentPeriod`) -> immediate `BookingErrors.SlotUnavailable`, zero retries.
-     - `23505` (`UniqueViolation`) on the `(PatientId, IdempotencyKey)` unique index -> replay and return the winning `GetBookingDto` instead of falsely returning `409 Conflict` on concurrent same-key retries.
-     - `23505` (`UniqueViolation`) on the booking-number unique index -> re-allocate booking number inside the retry loop.
-   - Enforce deterministic sorted `ORDER BY ... FOR UPDATE` row locking on any multi-row write path and use `Rune`-boundary truncation (`EnumerateRunes()`) wherever free-text fields are truncated to column widths.
-   - Implement `GetClinicBoard` read query via `Dapper.AOT` + `NpgsqlBatch` (reusing Phase 9's `HybridCache` clinic operating hours).
+2. **Domain Evolution (`Common`, `Domain`):**
+   - Add `BookingStatus` enum in `PatientBooking.Api.Common` (`Scheduled`, `CheckedIn`, `InConsultation`, `Completed`, `Cancelled`, `NoShow`).
+   - Extend `Booking` with `Status`, `AppointmentEndUtc` (`DefaultDurationMinutes = 30`, `MinDurationMinutes = 15`, `MaxDurationMinutes = 120`, `DurationStepMinutes = 15`), `CheckedInAtUtc`, `ConsultationStartedAtUtc`, `CompletedAtUtc`, `ValidateDuration(int)`, and encapsulated transition methods (`CheckIn`, `StartConsultation`, `Complete`, `MarkNoShow`, updated `Cancel`).
+   - Add `BookingErrors.InvalidStatusTransition` (`ConflictError`, `bookings.invalid-status-transition`) and `BookingErrors.InvalidDuration` (`BadRequestError`, `bookings.invalid-duration`).
+   - Extend `BookingTests` and `DomainPropertyTests` (`CsCheck`) to fuzz every transition pair, duration boundary, and slot interval.
 
-3. **Application Slices & Realtime Ports (`Application`):**
+3. **Infrastructure, Partial GiST Migration & OID-Safe Persistence Classification (`Infrastructure`, `Application`):**
+   - Update `BookingConfiguration` (`Status` string max 32, `AppointmentEndUtc`, lifecycle timestamps, shadow `uint xmin`, check constraint `CK_Bookings_AppointmentEndAfterStart`, generated stored `AppointmentPeriod` `tstzrange`, drop `IX_Bookings_ClinicId_AppointmentStartUtc`, add filtered board index).
+   - Add `AddBookingLifecycleAndRangeExclusion` migration enabling `btree_gist`, setting `lock_timeout = '10s'`, backfilling `Status` and `AppointmentEndUtc`, verifying zero pre-existing overlaps via fail-loud `RAISE EXCEPTION`, and creating `EX_Bookings_ClinicId_AppointmentPeriod` (`WHERE ("DeletedAtUtc" IS NULL AND "Status" <> 'NoShow')`).
+   - Add `IPersistenceErrorClassifier` port in `Application/Abstractions/Persistence/` implemented in `Infrastructure` (`PostgresErrorClassifier`) mapping `23P01` (`EX_Bookings_ClinicId_AppointmentPeriod`), `23505` (`IX_Bookings_PatientId_IdempotencyKey`), `23505` (`IX_Bookings_ClinicId_AppointmentDateUtc_BookingNumber`), and `23505` (`IX_Bookings_PatientId_ClinicId`).
+   - Update `BookingPlacement.cs`: optional `durationMinutes` (default `30`), full `[Start, End)` operating-hours end validation on same UTC day, and **OID-safe conflict handling** (on ANY recognized placement conflict, dispose/rollback tx, clear `ChangeTracker`, and check `FindByIdempotencyKeyAsync` FIRST before returning `SlotUnavailable` on `23P01` or retrying `BookingNumber`/`FirstTimeBooking` `23505`; rethrow unrecognized `DbUpdateException`).
+   - Update `CreateBookingDto`, `CreateBookingForPatientDto`, and both validators for 15-minute starts (`:00`, `:15`, `:30`, `:45`) and optional `DurationMinutes` (15 to 120 in 15-minute steps).
+   - Implement `IClinicBoardReadStore` / `ClinicBoardReadStore` in `Infrastructure` via raw `Npgsql` (quoted PascalCase SQL passing `StaticSqlScanner`, zero PII columns).
+
+4. **Application Slices, Realtime Ports & Minimal API Endpoints (`Application`, `Api`):**
    - Add vertical slices `CheckInBooking/`, `StartConsultation/`, `CompleteBooking/`, `MarkNoShow/`, `GetClinicBoard/` registered explicitly in `ApplicationModule.AddApplication()`.
-   - Add `IClinicOperationsNotifier` and `IUserConnectionRevoker` ports under `Abstractions/Realtime/` (guarded by Phase 8's `ArchUnitNET` rules so `Application` stays 100% free of SignalR packages).
-   - Project `Patient.UserId` inside the existing write query (zero extra DB round trip) and enqueue post-commit notifications into the bounded realtime dispatch channel.
-   - Call `IUserConnectionRevoker.RevokeUserConnectionsAsync` post-commit in `DeleteEmployee`, `DeleteAccount`, `DeleteUser`, and `RevokeSession`.
+   - Add `BookingLifecycleDto` (zero PII) and add non-`required` optional `AppointmentEndUtc` and `Status` properties to `GetBookingDto`, populated centrally in `BookingProjections.ProjectToGetBookingDto()`.
+   - Add `IClinicOperationsNotifier` and `IUserConnectionRevoker` ports under `Abstractions/Realtime/` (verified zero SignalR refs in `Application` by `ArchUnitNET`).
+   - Project `Patient.UserId` in booking mutation queries (zero extra round trip) and enqueue post-commit realtime notifications (plus recomputed queue positions for waiting `CheckedIn` bookings of that clinic/date).
+   - Call `IUserConnectionRevoker.RevokeUserConnectionsAsync(userId, ct)` post-commit in `DeleteEmployee`, `UpdateEmployee` (when `ClinicId` changes), `DeleteAccount`, `DeleteUser`, and `RevokeSession`.
+   - Add the 5 `IEndpoint` classes under `PatientBooking.Api/Features/Bookings/` (`AdminOrEmployee`, complete XML/OpenAPI descriptions) and register all new HTTP DTOs in `ApiJsonSerializerContext`.
 
-4. **SignalR 11 Hub, MessagePack, Valkey Backplane & Security (`Api` + `ServiceDefaults`):**
-   - Register `AddSignalR().AddMessagePackProtocol()` and conditionally wire `.AddStackExchangeRedis(valkeyConn, o => o.Configuration.ChannelPrefix = RedisChannel.Literal("PatientBooking.SignalR"))` when the Valkey connection string is configured (proving scale-out readiness without breaking single-node startup if disabled).
-   - Add source-generated, integer-keyed `[MessagePackObject]` / `[Key(n)]` DTOs in `PatientBooking.Api/Realtime/Contracts/` (zero reflection, zero PII) and register HTTP DTOs in Phase 9's `ApiJsonSerializerContext`.
-   - Map `/hubs/clinic-ops` with `CloseOnAuthenticationExpiration = true`, `EnableAuthenticationRefresh = true`, `OnAuthenticationRefresh` (subject match + active non-deleted DB user via compiled query), `OnAuthenticationRefreshedAsync()` (re-sync clinic group), and `AllowStatefulReconnects = true`.
-   - Add `OnMessageReceived` in `Program.cs` reading `access_token` from query string only for `/hubs` paths; add dedicated `SignalRCors` policy (validated `Cors:AllowedOrigins` + `.AllowCredentials()`); partition `/hubs` inside `GlobalLimiter`.
-   - **Verified `.NET 11.0.1` OTel wiring (`measured`) in `ServiceDefaultsExtensions.cs`:**
-     - `WithTracing(t => ... .AddSource("Microsoft.AspNetCore.SignalR.Server"))`
-     - `WithMetrics(m => ... .AddMeter("Microsoft.AspNetCore.Http.Connections"))`
+5. **SignalR 11 Hub, MessagePack, Valkey Backplane, Security & OTel (`Api`, `ServiceDefaults`):**
+   - Register `AddSignalR().AddMessagePackProtocol()` and conditional fail-open `.AddStackExchangeRedis(...)` (`AbortOnConnectFail = false`, 500ms connect/sync/async timeouts, `BacklogPolicy.FailFast`, `ChannelPrefix = RedisChannel.Literal("PatientBooking.SignalR")`, skipped on `isBuildTimeOpenApi || migrateOnly` or blank `ConnectionStrings:cache`).
+   - Register `SubUserIdProvider`, `UserConnectionRegistry` (with optional Valkey `PatientBooking.SignalR.RevokeUser` pub/sub), `ClinicBoardInvalidationBus` (with optional Valkey `PatientBooking.SignalR.BoardDirty` pub/sub), and bounded `Channel<RealtimeDispatchItem>` + `RealtimeDispatchService` (`BackgroundService`).
+   - Update `Program.cs` & `ApiModule.cs`: `app.UseCors()` + `.RequireCors(ApiModule.CorsPolicyName)` on `MapApi()` + `.RequireCors(ApiModule.SignalRCorsPolicyName)` on `MapHub`; `OnMessageReceived` for `/hubs/clinic-ops`; `OnTokenValidated` checking `DeletedAtUtc == null` + non-locked-out + setting `ExpiresUtc`; `GlobalLimiter` partitioning `/hubs` (`hub:<ip>`, 30/1m, `QueueLimit = 0`) separately from REST (`api:<ip>`).
+   - Map `/hubs/clinic-ops` with `CloseOnAuthenticationExpiration = true`, `EnableAuthenticationRefresh = true`, `MaximumAuthenticationExpiration`, `AllowStatefulReconnects = true`, and `OnAuthenticationRefresh` (verifying `PreviousUser.sub == NewUser.sub` + active non-deleted non-locked-out user via plain `AsNoTracking()` EF query + active refresh-token check when applicable).
+   - Implement `ClinicOperationsHub` (`[Authorize]`, `OnConnectedAsync`, `OnDisconnectedAsync`, `OnAuthenticationRefreshedAsync`, `StreamClinicBoard`) and zero-PII `[MessagePackObject]` / `[Key(n)]` contracts under `PatientBooking.Api/Realtime/Contracts/`.
+   - Wire SignalR OTel in `ServiceDefaultsExtensions.cs`: `.AddSource("Microsoft.AspNetCore.SignalR.Server")` and `.AddMeter("Microsoft.AspNetCore.Http.Connections")`.
 
-5. **Tests, Benchmarks & Docs:**
-   - Zero-Docker `BookingTests` + `CsCheck` state-machine fuzzing.
-   - `BenchmarkDotNet` addition: compare MessagePack vs source-generated JSON byte size, ns/op, and allocated bytes for a 60-slot `ClinicBoardSnapshotDto`.
-   - Integration tests (`Testcontainers.PostgreSql` + `Testcontainers.Redis` Valkey + `WebApplicationFactory` + `HubConnectionBuilder`):
-     1. Overlap `[10:15, 10:45)` vs `[10:00, 10:30)` rejected `409` (`23P01`); adjacent `[10:30, 11:00)` succeeds; cancel frees slot; concurrent identical `Idempotency-Key` requests replay the winning booking via `23505`.
-     2. Unauthenticated connection rejected (`401`).
-     3. Both JSON and MessagePack clients connect and receive events; assert MessagePack payload is strictly smaller than JSON.
-     4. Clinic-scoped isolation + `admins` group receives events for clinics created after admin connected + patient receives `QueuePositionUpdated` while other patients receive nothing.
-     5. `.NET 11` in-place `WithAuthenticationRefresh(...)` keeps connection alive; unrefreshed expired token closes connection (`CloseOnAuthenticationExpiration`).
-     6. Employee soft-delete / user delete immediately aborts active WebSocket via `UserConnectionRegistry`.
-     7. Multi-instance Valkey backplane proof: two `WebApplicationFactory` API instances wired to the same Valkey container broadcast a booking write on Instance A to a SignalR MessagePack client connected to Instance B.
-     8. Captured OTel `Activity` tags (`url.query = access_token=REDACTED`) and logs contain zero raw JWT.
-     9. Rolled-back write sends zero messages; slow/failing hub never delays or fails HTTP write response.
-   - Write `docs/realtime.md` and ADR `011` (`011-partial-gist-slots-and-signalr11-messagepack.md`); update `AGENTS.md` and `docs/deployment.md`.
+6. **Tests, Benchmarks & Documentation (`Tests`, `Benchmarks`, `docs/`):**
+   - Zero-Docker `BookingTests`, `DomainPropertyTests`, MessagePack contract round-trip tests, and `ArchitectureTests` (proving Domain has 0 Npgsql/EF/AspNetCore refs, Application has 0 SignalR refs, and `StaticSqlScanner` passes all raw SQL).
+   - `BookingLifecycleAndGistTests` (Testcontainers PostgreSQL): `[10:15, 10:45)` overlap `409` (`23P01`), adjacent `[10:30, 11:00)` `200`, cancel + no-show slot release, concurrent identical `Idempotency-Key` replay under `23P01`/OID race, cross-clinic IDOR `404`, concurrent `xmin` transition `409`, `GetClinicBoard` ordering and zero PII.
+   - `SignalRClinicOpsTests` (Testcontainers PostgreSQL + Valkey + dual `WebApplicationFactory` + `HubConnectionBuilder`): `401` unauth, JSON + MessagePack connect/receive + strict byte-size assertion, CORS preflight + 429 CORS headers, clinic-scoped isolation + `admins` new-clinic coverage + patient `QueuePositionUpdated`, `.NET 11` `WithAuthenticationRefresh` keep-alive + expired token disconnect, `DeleteEmployee`/`DeleteUser`/`RevokeSession`/`UpdateEmployee` instant abort + active stream cancellation, two-instance Valkey backplane broadcast & cross-instance `StreamClinicBoard` dirty sync, OTel `access_token=REDACTED` + Serilog zero-JWT capture, rollback zero-send + slow/failing hub write isolation.
+   - `BenchmarkDotNet` (`MessagePackVsJsonBenchmarks`): 60-slot `ClinicBoardSnapshotDto` MessagePack vs source-generated JSON byte size, ns/op, and allocated bytes.
+   - Write `docs/realtime.md` and `docs/decisions/013-partial-gist-slots-and-signalr11-messagepack.md`; update `docs/deployment.md`, `phase-10.md`, and `net11-modernization-handoff.md`; prepare the protected `AGENTS.md` close-out patch for JP.
 
 ## 4. Verification Gate (Phase 10)
-1. `dotnet build PatientBooking.App.slnx -c Release` -> **0 warnings / 0 errors**.
+
+1. `dotnet build PatientBooking.App.slnx -c Release` -> **0 warnings / 0 errors** (also exports `docs/openapi/v1.json`).
 2. `dotnet format PatientBooking.App.slnx --verify-no-changes` -> exit `0`.
-3. `ArchUnitNET` proves Domain has 0 Npgsql refs and Application has 0 SignalR refs.
+3. `python scripts/check_openapi.py --spec docs/openapi/v1.json --approved docs/openapi/approved-breaking-changes.json` -> exit `0`, OpenAPI `3.2.0`, **50** operations, zero `/hubs` paths, zero unapproved breaking changes.
 4. `dotnet ef migrations has-pending-model-changes --project PatientBooking.Api.Infrastructure --startup-project PatientBooking.Api` -> no changes.
-5. `dotnet test PatientBooking.App.slnx` -> all prior tests + GiST overlap, idempotency replay, SignalR 11 auth-refresh, MessagePack, Valkey two-instance backplane, and redaction tests pass.
-6. `BenchmarkDotNet` records JSON vs MessagePack bytes/ns/allocations on `ClinicBoardSnapshotDto`.
-7. Navigator: `get_endpoint_map` -> **50** `minimal-api` routes, **0 unmarked auth**; `detect_antipatterns` -> 0 high, 0 `AP009`.
-8. `/openapi/v1.json` -> `3.2.0`, 50 operations, zero `/hubs` paths; stop `PatientBooking.Api.exe`.
-9. Aspire local smoke (`aspire start --non-interactive --isolated`): SignalR connection + booking transition visible in Aspire Dashboard with `access_token=REDACTED`; `aspire stop` cleanly afterward; clean Linux `dotnet/sdk:11.0` container check passes 0/0; 0 discard arms; 0 vulnerable packages; skills parity; pure LF.
+5. `dotnet list PatientBooking.App.slnx package --vulnerable --include-transitive` -> 0 vulnerable packages.
+6. `dotnet test PatientBooking.App.slnx` -> all 357 prior tests + zero-Docker domain/ArchUnit/MessagePack tests + GiST/lifecycle/idempotency tests + SignalR 11/MessagePack/Valkey two-instance/redaction tests green.
+7. `BenchmarkDotNet` (`PatientBooking.Benchmarks`, `--job short --filter "*MessagePack*"`) records JSON vs MessagePack bytes/ns/allocations on 60-slot `ClinicBoardSnapshotDto`.
+8. Navigator (`cwm-roslyn-navigator` after `Reloading: false`): `get_endpoint_map` -> **50** `minimal-api` routes, **0 unmarked auth**; `detect_antipatterns` -> 0 high, 0 `AP009`.
+9. Clean CI + Staging verification: push to `master` -> GitHub Actions `build` + `deploy-staging` green (Linux `dotnet/sdk:11.0`, Docker image publish, automatic staging migration applying `AddBookingLifecycleAndRangeExclusion`, live staging `/health/ready` + `/openapi/v1.json` 50 ops). Local Aspire smoke (`aspire start --non-interactive --isolated`) if local TLS proxy allows, otherwise document CI + staging smoke as the verified fallback.
+10. Zero discard arms over `AppError`/`Outcome`, `.claude/skills/` == `.agents/skills/`, pure LF everywhere, `PatientBooking.Api.exe` stopped, and JP approval gate reached before protected `AGENTS.md` update + production deploy + manual production `--migrate`.
 
 ---
 
