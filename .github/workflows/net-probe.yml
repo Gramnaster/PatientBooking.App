@@ -1,0 +1,21 @@
+# Temporary diagnostic: which connection stage fails from AWS-hosted runners. Uses no secrets.
+name: net-probe
+on: workflow_dispatch
+permissions: {}
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+    steps:
+      - name: Probe connect, TLS, and response stages
+        shell: bash
+        run: |
+          echo "egress $(curl -4 -s -m 8 https://checkip.amazonaws.com)"
+          for u in https://api.industrialhinterlands.cloud/health/live http://api.industrialhinterlands.cloud/ https://github.com/; do
+            curl -4 -s -m 20 -o /dev/null -w "$u code=%{http_code} connect=%{time_connect} tls=%{time_appconnect} exit=%{exitcode}\n" "$u" &
+          done
+          wait
