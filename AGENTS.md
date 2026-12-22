@@ -6,7 +6,7 @@ coding agent in this repository: `CLAUDE.md` and `GEMINI.md` only import it, and
 it natively. Edit policy here, never in those pointers.
 
 The repo is mid-way through a 13-phase modernization into a .NET 11 reference architecture
-(Phases 1 to 9 done, Phases 10 to 13 planned). Read
+(Phases 1 to 10 done, Phases 11 to 13 planned). Read
 [docs/net11-modernization-handoff.md](docs/net11-modernization-handoff.md) and only the
 `phase-N.md` (and `phase-N-tasks.md`, when present) you were assigned before working on that
 initiative.
@@ -112,7 +112,7 @@ PatientBooking.Benchmarks          → BenchmarkDotNet console project (Phase 8 
 - **PII stays encrypted.** `PersonalDataProtector` (Data Protection) encrypts personal columns
   and the HMAC `LookupProtector` makes them queryable. Never log PII at Information or below.
 - **Every endpoint is explicitly authorized.** `.RequireAuthorization(...)` or `.AllowAnonymous()`
-  on every `IEndpoint` route; `get_endpoint_map` must report 0 unmarked routes. The health
+  on every `IEndpoint` route; `get_endpoint_map` must report 50 `minimal-api` routes, 0 unmarked. The health
   probes (`/health/live`, `/health/ready`, mapped by `ServiceDefaults.MapDefaultEndpoints()`) are `.AllowAnonymous()` and `.ShortCircuit()`, so they skip auth and rate limiting.
 - **Links and origins come from config.** `App:PublicBaseUrl` (required `https` origin outside
   Development) builds email links; `Cors:AllowedOrigins` is empty by default, which denies every
@@ -122,6 +122,11 @@ PatientBooking.Benchmarks          → BenchmarkDotNet console project (Phase 8 
   Valkey outage, `HybridCache` falls back to L1 and PostgreSQL while passkey routes return `503`
   (`auth.passkeys-unavailable`). Outside Development, `ForwardedHeaders:TrustedProxies` must carry at
   least one valid CIDR or startup refuses to boot.
+- **Realtime fails open (Phase 10, ADR 013).** `/hubs/clinic-ops` (SignalR) is outside the OpenAPI document
+  and relays events, board changes, and revocations between instances over Valkey pub/sub. During a Valkey
+  outage local delivery continues and cross-instance messages are lost, so REST and the database stay the
+  source of truth. Publish only after commit, and keep PII out of every contract. Read
+  [docs/realtime.md](docs/realtime.md) before changing the hub.
 
 ## Tech stack
 
@@ -131,6 +136,7 @@ PatientBooking.Benchmarks          → BenchmarkDotNet console project (Phase 8 
 | Caching | `HybridCache` (L1 + optional Valkey `9.2.2-alpine` L2 via `ConnectionStrings:cache`) + `OutputCache` for clinic catalog reads (ADR 004, ADR 012) |
 | Auth | JWT Bearer + ASP.NET Core Identity (EF store, passkeys/WebAuthn via Valkey challenge store) + Google sign-in (`Google.Apis.Auth`); NIST SP 800-63-4 length-only passwords; table-derived roles (Admin/Employee/Patient) |
 | Messaging | `RabbitMQ.Client` 7.x (raw), transactional outbox |
+| Realtime | SignalR 11 hub `/hubs/clinic-ops`, JSON + MessagePack (`MessagePack` 2.5.307), own Valkey pub/sub fan-out, ADR 013 |
 | Email | MailKit / MimeKit |
 | Mapping | Riok.Mapperly (source generator) |
 | Validation | FluentValidation + body DataAnnotations at the API boundary (`RequestValidationFilterFactory`; `BindingFailureFilterFactory` for missing parameters) |
@@ -223,6 +229,7 @@ Read the matching provider-neutral knowledge file under `docs/` before the work 
 - `docs/knowledge/security-vulnerability-review-catalog.md`: security audits and reviews.
 - `docs/knowledge/common-antipatterns.md`: async, EF Core, or DI code.
 - `docs/knowledge/aspnet-dokploy-deployment.md` and `docs/knowledge/rabbitmq-email-delivery.md`: see above.
+- `docs/realtime.md`: the `/hubs/clinic-ops` client contract (auth, events, stream, limits).
 - `docs/decisions/`: ADRs (including `template.md` for new architecture or package decisions).
 - `docs/openapi/v1.json`: build-time OpenAPI 3.2 contract (checked by `scripts/check_openapi.py`).
 - `.claude/dotnet-agent-kit-SOURCE.md`: changing or refreshing agent config.

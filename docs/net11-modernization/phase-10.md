@@ -138,12 +138,17 @@ Design: [ADR 013](../decisions/013-partial-gist-slots-and-signalr11-messagepack.
 | `SignalRClinicOps*` tests | 38/38 |
 | `ArchitectureTests` | 45/45 |
 | Full suite | 465/465, 0 failed, 0 skipped, 10m 47s |
-| Commit | recorded after the push |
-| CI run | recorded after the push |
-| Staging smoke | recorded after the push |
+| Commit | `2b5aa6d` |
+| CI run | `51003724644`: `build` and, on attempt 3, `deploy-staging` and `deploy-production` passed. Attempts 1 and 2 failed in `deploy-staging` with `request failed (TimeoutError)` |
+| Image | `ghcr.io/gramnaster/patientbooking-api@sha256:e95a8411739f4804c36e93d9a82e5a3edc49b7b2a90d0eaffdd838d32c37acd2` |
+| Staging smoke | `/health/ready` 200, unauthenticated hub negotiate 401, OpenAPI 3.2.0 with 50 operations |
+| Production pre-checks | `pg_dump` readable by `pg_restore --list` (no test restore), key ring archived, overlap query 0 rows |
+| Production deploy | 2026-12-22 08:28 UTC, CI smoke passed; previous image `sha256:b0b0916fda43fb4519b6d50c9ce3349b272040eddc8ca9db7390e056dcfd636b` |
+| Production migration | Manual `--migrate` at 08:29 UTC, exit 0; `EX_Bookings_ClinicId_AppointmentPeriod` and `20261222010724_AddBookingLifecycleAndRangeExclusion` present |
+| Production smoke | `/health/live`, `/health/ready` (database Healthy), `/api/clinic` 200; unauthenticated hub negotiate 401; OpenAPI 3.2.0, 50 operations, same set as the repo spec |
 | 60-slot board payload | JSON 17390 bytes, MessagePack 2942 bytes (timings in ADR 013) |
 
-Production deploy and the manual production `--migrate` are pending JP's approval.
+Authenticated booking and hub flows were not exercised against production.
 
 **Where the code differs from the plan above:**
 
