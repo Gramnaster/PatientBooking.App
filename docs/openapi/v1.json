@@ -1498,7 +1498,7 @@
           "Booking"
         ],
         "summary": "Cancels one of the caller's own bookings, freeing the appointment slot for others to book.",
-        "description": "Cancels one of the authenticated Patient's own bookings and frees the slot. Returns 400 for an invalid booking id, 401 when unauthenticated, 403 without a Patient profile (bookings.patient-profile-missing), 404 when the booking does not exist or belongs to another patient (bookings.not-found), and 409 when already cancelled (bookings.already-cancelled) or less than 6 hours remain (bookings.cancellation-window-closed).",
+        "description": "Cancels one of the authenticated Patient's own bookings and frees the slot. Returns 400 for an invalid booking id, 401 when unauthenticated, 403 without a Patient profile (bookings.patient-profile-missing), 404 when the booking does not exist or belongs to another patient (bookings.not-found), and 409 when already cancelled (bookings.already-cancelled), the booking's status no longer allows cancelling (bookings.invalid-status-transition), or less than 6 hours remain (bookings.cancellation-window-closed).",
         "operationId": "CancelBooking",
         "parameters": [
           {
@@ -1558,7 +1558,7 @@
             }
           },
           "409": {
-            "description": "Already cancelled, or less than 6 hours remain before the appointment.",
+            "description": "Already cancelled, past check-in, or less than 6 hours remain before the appointment.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1659,7 +1659,7 @@
           "ClinicBooking"
         ],
         "summary": "Cancels one of a clinic's bookings.",
-        "description": "Cancels a booking belonging to the specified clinic. Accessible to Admins for any clinic or Employees for their assigned clinic. Returns 400 for invalid route identifiers, 401 when unauthenticated, 403 when lacking Admin or clinic Employee access, 404 when the booking is not found (bookings.not-found), and 409 when already cancelled (bookings.already-cancelled) or the cancellation window has closed (bookings.cancellation-window-closed).",
+        "description": "Cancels a booking belonging to the specified clinic. Accessible to Admins for any clinic or Employees for their assigned clinic. Returns 400 for invalid route identifiers, 401 when unauthenticated, 403 when lacking Admin or clinic Employee access, 404 when the booking is not found (bookings.not-found), and 409 when already cancelled (bookings.already-cancelled), the booking's status no longer allows cancelling (bookings.invalid-status-transition), or the cancellation window has closed (bookings.cancellation-window-closed).",
         "operationId": "CancelClinicBooking",
         "parameters": [
           {
@@ -1836,13 +1836,215 @@
         ]
       }
     },
+    "/api/clinic/{clinicId}/booking/{bookingId}/check-in": {
+      "post": {
+        "tags": [
+          "ClinicBooking"
+        ],
+        "summary": "Checks in the patient for one of a clinic's bookings.",
+        "description": "Moves a Scheduled booking to CheckedIn and adds it to the clinic's waiting queue. Accessible to Admins for any clinic or Employees for their assigned clinic. Returns 400 for invalid route identifiers, 401 when unauthenticated, 403 when lacking Admin or clinic Employee access, 404 when the booking is not found (bookings.not-found), and 409 when the booking's status does not allow it (bookings.invalid-status-transition) or another change got there first (database.concurrency-conflict).",
+        "operationId": "CheckInBooking",
+        "parameters": [
+          {
+            "name": "clinicId",
+            "in": "path",
+            "description": "Identifier of the clinic owning the booking.",
+            "required": true,
+            "schema": {
+              "pattern": "^-?(?:0|[1-9]\\d*)$",
+              "type": "integer",
+              "format": "int32"
+            }
+          },
+          {
+            "name": "bookingId",
+            "in": "path",
+            "description": "Booking identifier to check in.",
+            "required": true,
+            "schema": {
+              "pattern": "^-?(?:0|[1-9]\\d*)$",
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BookingLifecycleDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "Bearer": [ ]
+          }
+        ]
+      }
+    },
+    "/api/clinic/{clinicId}/booking/{bookingId}/complete": {
+      "post": {
+        "tags": [
+          "ClinicBooking"
+        ],
+        "summary": "Completes the consultation for one of a clinic's bookings.",
+        "description": "Moves an InConsultation booking to Completed. Accessible to Admins for any clinic or Employees for their assigned clinic. Returns 400 for invalid route identifiers, 401 when unauthenticated, 403 when lacking Admin or clinic Employee access, 404 when the booking is not found (bookings.not-found), and 409 when the booking's status does not allow it (bookings.invalid-status-transition) or another change got there first (database.concurrency-conflict).",
+        "operationId": "CompleteBooking",
+        "parameters": [
+          {
+            "name": "clinicId",
+            "in": "path",
+            "description": "Identifier of the clinic owning the booking.",
+            "required": true,
+            "schema": {
+              "pattern": "^-?(?:0|[1-9]\\d*)$",
+              "type": "integer",
+              "format": "int32"
+            }
+          },
+          {
+            "name": "bookingId",
+            "in": "path",
+            "description": "Booking identifier to complete.",
+            "required": true,
+            "schema": {
+              "pattern": "^-?(?:0|[1-9]\\d*)$",
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BookingLifecycleDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "Bearer": [ ]
+          }
+        ]
+      }
+    },
     "/api/Booking": {
       "post": {
         "tags": [
           "Booking"
         ],
         "summary": "Books an appointment for the caller.",
-        "description": "Creates a booking for the authenticated Patient at an open clinic slot (:00 or :30 UTC in the future). Requires a unique Idempotency-Key header. Returns 400 on validation or past-slot errors, 401 when unauthenticated, 403 without a Patient profile, 404 when the clinic does not exist, and 409 when the clinic is closed (bookings.clinic-closed) or the slot is already booked (bookings.slot-unavailable).",
+        "description": "Creates a booking for the authenticated Patient at an open clinic slot (:00, :15, :30 or :45 UTC in the future). Requires a unique Idempotency-Key header. Returns 400 on validation or past-slot errors, 401 when unauthenticated, 403 without a Patient profile, 404 when the clinic does not exist, and 409 when the clinic is closed (bookings.clinic-closed) or the slot is already booked (bookings.slot-unavailable).",
         "operationId": "CreateBooking",
         "parameters": [
           {
@@ -1856,7 +2058,7 @@
           }
         ],
         "requestBody": {
-          "description": "Target clinic identifier and future appointment start time aligned to :00 or :30 UTC.",
+          "description": "Target clinic identifier and future appointment start time aligned to :00, :15, :30 or :45 UTC.",
           "content": {
             "application/json": {
               "schema": {
@@ -2014,7 +2216,7 @@
           }
         ],
         "requestBody": {
-          "description": "Target patient identifier and future appointment start time aligned to :00 or :30 UTC.",
+          "description": "Target patient identifier and future appointment start time aligned to :00, :15, :30 or :45 UTC.",
           "content": {
             "application/json": {
               "schema": {
@@ -2148,6 +2350,298 @@
           },
           "403": {
             "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "Bearer": [ ]
+          }
+        ]
+      }
+    },
+    "/api/clinic/{clinicId}/board": {
+      "get": {
+        "tags": [
+          "ClinicBooking"
+        ],
+        "summary": "Returns a clinic's appointment board for one day.",
+        "description": "Lists the day's bookings, including no-shows but not cancellations, with each booking's status and waiting-queue position. Carries no patient details. Accessible to Admins for any clinic or Employees for their assigned clinic. Returns 400 for an invalid clinic identifier or a missing or malformed date, 401 when unauthenticated, 403 when lacking Admin or clinic Employee access, and 404 when the clinic is not found (clinics.not-found).",
+        "operationId": "GetClinicBoard",
+        "parameters": [
+          {
+            "name": "clinicId",
+            "in": "path",
+            "description": "Identifier of the clinic.",
+            "required": true,
+            "schema": {
+              "pattern": "^-?(?:0|[1-9]\\d*)$",
+              "type": "integer",
+              "format": "int32"
+            }
+          },
+          {
+            "name": "date",
+            "in": "query",
+            "description": "UTC date of the board, as yyyy-MM-dd.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClinicBoardDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "Bearer": [ ]
+          }
+        ]
+      }
+    },
+    "/api/clinic/{clinicId}/booking/{bookingId}/no-show": {
+      "post": {
+        "tags": [
+          "ClinicBooking"
+        ],
+        "summary": "Records that the patient did not attend one of a clinic's bookings.",
+        "description": "Moves a Scheduled booking to NoShow once its start time has been reached. Accessible to Admins for any clinic or Employees for their assigned clinic. Returns 400 for invalid route identifiers, 401 when unauthenticated, 403 when lacking Admin or clinic Employee access, 404 when the booking is not found (bookings.not-found), and 409 when the booking's status or start time does not allow it (bookings.invalid-status-transition) or another change got there first (database.concurrency-conflict).",
+        "operationId": "MarkNoShow",
+        "parameters": [
+          {
+            "name": "clinicId",
+            "in": "path",
+            "description": "Identifier of the clinic owning the booking.",
+            "required": true,
+            "schema": {
+              "pattern": "^-?(?:0|[1-9]\\d*)$",
+              "type": "integer",
+              "format": "int32"
+            }
+          },
+          {
+            "name": "bookingId",
+            "in": "path",
+            "description": "Booking identifier to mark as a no-show.",
+            "required": true,
+            "schema": {
+              "pattern": "^-?(?:0|[1-9]\\d*)$",
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BookingLifecycleDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "Bearer": [ ]
+          }
+        ]
+      }
+    },
+    "/api/clinic/{clinicId}/booking/{bookingId}/start": {
+      "post": {
+        "tags": [
+          "ClinicBooking"
+        ],
+        "summary": "Starts the consultation for one of a clinic's bookings.",
+        "description": "Moves a CheckedIn booking to InConsultation and removes it from the waiting queue. Accessible to Admins for any clinic or Employees for their assigned clinic. Returns 400 for invalid route identifiers, 401 when unauthenticated, 403 when lacking Admin or clinic Employee access, 404 when the booking is not found (bookings.not-found), and 409 when the booking's status does not allow it (bookings.invalid-status-transition) or another change got there first (database.concurrency-conflict).",
+        "operationId": "StartConsultation",
+        "parameters": [
+          {
+            "name": "clinicId",
+            "in": "path",
+            "description": "Identifier of the clinic owning the booking.",
+            "required": true,
+            "schema": {
+              "pattern": "^-?(?:0|[1-9]\\d*)$",
+              "type": "integer",
+              "format": "int32"
+            }
+          },
+          {
+            "name": "bookingId",
+            "in": "path",
+            "description": "Booking identifier to start the consultation for.",
+            "required": true,
+            "schema": {
+              "pattern": "^-?(?:0|[1-9]\\d*)$",
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BookingLifecycleDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2998,6 +3492,222 @@
   },
   "components": {
     "schemas": {
+      "BookingLifecycleDto": {
+        "required": [
+          "bookingId",
+          "clinicId",
+          "bookingNumber",
+          "status",
+          "appointmentStartUtc",
+          "appointmentEndUtc",
+          "checkedInAtUtc",
+          "consultationStartedAtUtc",
+          "completedAtUtc"
+        ],
+        "type": "object",
+        "properties": {
+          "bookingId": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "description": "The booking's own identifier.",
+            "format": "int32"
+          },
+          "clinicId": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "description": "Clinic the booking belongs to.",
+            "format": "int32"
+          },
+          "bookingNumber": {
+            "type": "string",
+            "description": "Human-readable label, unique only within its clinic and day."
+          },
+          "status": {
+            "description": "Where the booking is in its visit lifecycle.",
+            "$ref": "#/components/schemas/BookingStatus"
+          },
+          "appointmentStartUtc": {
+            "type": "string",
+            "description": "Scheduled appointment start timestamp in UTC.",
+            "format": "date-time"
+          },
+          "appointmentEndUtc": {
+            "type": "string",
+            "description": "Scheduled appointment end timestamp in UTC.",
+            "format": "date-time"
+          },
+          "checkedInAtUtc": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "When the patient checked in, if they have.",
+            "format": "date-time"
+          },
+          "consultationStartedAtUtc": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "When the consultation started, if it has.",
+            "format": "date-time"
+          },
+          "completedAtUtc": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "When the consultation finished, if it has.",
+            "format": "date-time"
+          }
+        },
+        "description": "A booking's visit state after a clinic staff action. Carries no patient details."
+      },
+      "BookingStatus": {
+        "enum": [
+          "Scheduled",
+          "CheckedIn",
+          "InConsultation",
+          "Completed",
+          "Cancelled",
+          "NoShow"
+        ],
+        "description": "Tracks where a booking is in its visit lifecycle."
+      },
+      "ClinicBoardDto": {
+        "required": [
+          "clinicId",
+          "date",
+          "openTime",
+          "closeTime",
+          "slots"
+        ],
+        "type": "object",
+        "properties": {
+          "clinicId": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "description": "Clinic the board belongs to.",
+            "format": "int32"
+          },
+          "date": {
+            "type": "string",
+            "description": "UTC date of the board.",
+            "format": "date"
+          },
+          "openTime": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Opening time for that weekday in UTC; null when the clinic is closed or has no hours.",
+            "format": "time"
+          },
+          "closeTime": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Closing time for that weekday in UTC; null when the clinic is closed or has no hours.",
+            "format": "time"
+          },
+          "slots": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ClinicBoardSlotDto"
+            },
+            "description": "The day's bookings ordered by appointment start. Cancelled bookings are left out."
+          }
+        },
+        "description": "A clinic's board for one UTC day."
+      },
+      "ClinicBoardSlotDto": {
+        "required": [
+          "bookingId",
+          "bookingNumber",
+          "status",
+          "appointmentStartUtc",
+          "appointmentEndUtc",
+          "checkedInAtUtc",
+          "consultationStartedAtUtc",
+          "completedAtUtc",
+          "queuePosition"
+        ],
+        "type": "object",
+        "properties": {
+          "bookingId": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "description": "The booking's own identifier, used by the check-in, start, complete, and no-show routes.",
+            "format": "int32"
+          },
+          "bookingNumber": {
+            "type": "string",
+            "description": "Human-readable label, unique only within its clinic and day."
+          },
+          "status": {
+            "description": "Where the booking is in its visit lifecycle.",
+            "$ref": "#/components/schemas/BookingStatus"
+          },
+          "appointmentStartUtc": {
+            "type": "string",
+            "description": "Scheduled appointment start timestamp in UTC.",
+            "format": "date-time"
+          },
+          "appointmentEndUtc": {
+            "type": "string",
+            "description": "Scheduled appointment end timestamp in UTC.",
+            "format": "date-time"
+          },
+          "checkedInAtUtc": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "When the patient checked in, if they have.",
+            "format": "date-time"
+          },
+          "consultationStartedAtUtc": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "When the consultation started, if it has.",
+            "format": "date-time"
+          },
+          "completedAtUtc": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "When the consultation finished, if it has.",
+            "format": "date-time"
+          },
+          "queuePosition": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "null",
+              "integer",
+              "string"
+            ],
+            "description": "1-based place in the waiting queue; null unless the status is CheckedIn.",
+            "format": "int32"
+          }
+        },
+        "description": "One booking on a clinic's daily board. Carries no patient details."
+      },
       "CreateBookingDto": {
         "required": [
           "clinicId",
@@ -3016,8 +3726,18 @@
           },
           "appointmentStartUtc": {
             "type": "string",
-            "description": "Requested appointment start time in UTC, in the future and aligned to :00 or :30 with zero seconds and milliseconds.",
+            "description": "Requested appointment start time in UTC, in the future and aligned to :00, :15, :30 or :45 with zero seconds and milliseconds.",
             "format": "date-time"
+          },
+          "durationMinutes": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "null",
+              "integer",
+              "string"
+            ],
+            "description": "Appointment length in minutes, 15 to 120 in steps of 15. Defaults to 30 when omitted.",
+            "format": "int32"
           }
         },
         "description": "Request payload for a patient creating a booking for themselves."
@@ -3040,8 +3760,18 @@
           },
           "appointmentStartUtc": {
             "type": "string",
-            "description": "Requested appointment start time in UTC, in the future and aligned to :00 or :30.",
+            "description": "Requested appointment start time in UTC, in the future and aligned to :00, :15, :30 or :45.",
             "format": "date-time"
+          },
+          "durationMinutes": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "null",
+              "integer",
+              "string"
+            ],
+            "description": "Appointment length in minutes, 15 to 120 in steps of 15. Defaults to 30 when omitted.",
+            "format": "int32"
           }
         },
         "description": "Request payload for clinic staff creating a booking on behalf of a patient."
@@ -3226,6 +3956,15 @@
           "clinicName": {
             "type": "string",
             "description": "Name of the clinic where the appointment is scheduled."
+          },
+          "appointmentEndUtc": {
+            "type": "string",
+            "description": "Scheduled appointment end timestamp in UTC.",
+            "format": "date-time"
+          },
+          "status": {
+            "description": "Where the booking is in its visit lifecycle.",
+            "$ref": "#/components/schemas/BookingStatus"
           }
         },
         "description": "A booking as returned to its owning patient or authorized clinic staff."
@@ -3736,6 +4475,7 @@
             "description": "Password reset token issued for the user."
           },
           "newPassword": {
+            "maxLength": 256,
             "type": "string",
             "description": "Replacement password (15 to 128 characters, any character classes, and not found in known breaches)."
           }

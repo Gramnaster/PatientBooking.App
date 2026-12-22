@@ -29,6 +29,13 @@ public sealed class CreateClinicBookingHandler(
             return BookingErrors.PatientNotFound(dto.PatientId);
         }
 
-        return await bookingPlacement.PlaceAsync(clinicId, dto.PatientId, dto.AppointmentStartUtc, idempotencyKey, ct);
+        return await bookingPlacement.PlaceAsync(
+            clinicId,
+            dto.PatientId,
+            dto.AppointmentStartUtc,
+            idempotencyKey,
+            dto.DurationMinutes,
+            ct
+        );
     }
 }

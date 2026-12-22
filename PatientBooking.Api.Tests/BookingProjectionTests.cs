@@ -40,6 +40,7 @@ public sealed class BookingProjectionTests(MessagingTestFixture fixture)
             IdempotencyKey = Guid.NewGuid().ToString(),
             AppointmentStartUtc = new DateTimeOffset(2026, 9, 15, 9, 0, 0, TimeSpan.Zero),
             AppointmentDateUtc = new DateOnly(2026, 9, 15),
+            AppointmentEndUtc = new DateTimeOffset(2026, 9, 15, 9, 30, 0, TimeSpan.Zero),
         };
         db.Bookings.Add(booking);
         await db.SaveChangesAsync(TestContext.Current.CancellationToken);

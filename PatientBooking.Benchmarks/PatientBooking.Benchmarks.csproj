@@ -16,6 +16,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\PatientBooking.Api\PatientBooking.Api.csproj" />
     <ProjectReference Include="..\PatientBooking.Api.Common\PatientBooking.Api.Common.csproj" />
     <ProjectReference Include="..\PatientBooking.Api.Domain\PatientBooking.Api.Domain.csproj" />
     <ProjectReference Include="..\PatientBooking.Api.Application\PatientBooking.Api.Application.csproj" />

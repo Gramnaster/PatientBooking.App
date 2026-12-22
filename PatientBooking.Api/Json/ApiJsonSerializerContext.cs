@@ -20,6 +20,7 @@ using PatientBooking.Api.Application.Features.Auth.TwoFactorSetup;
 using PatientBooking.Api.Application.Features.Bookings.Common;
 using PatientBooking.Api.Application.Features.Bookings.CreateBooking;
 using PatientBooking.Api.Application.Features.Bookings.CreateClinicBooking;
+using PatientBooking.Api.Application.Features.Bookings.GetClinicBoard;
 using PatientBooking.Api.Application.Features.Clinics.Common;
 using PatientBooking.Api.Application.Features.Clinics.CreateClinic;
 using PatientBooking.Api.Application.Features.Clinics.GetOperatingHours;
@@ -28,6 +29,7 @@ using PatientBooking.Api.Application.Features.Clinics.UpdateOperatingHours;
 using PatientBooking.Api.Application.Features.Employees.Common;
 using PatientBooking.Api.Application.Features.Employees.CreateEmployee;
 using PatientBooking.Api.Application.Features.Employees.UpdateEmployee;
+using PatientBooking.Api.Common.Enums;
 
 namespace PatientBooking.Api.Json;
 
@@ -69,6 +71,10 @@ namespace PatientBooking.Api.Json;
 [JsonSerializable(typeof(GetBookingDto))]
 [JsonSerializable(typeof(IReadOnlyList<GetBookingDto>))]
 [JsonSerializable(typeof(List<GetBookingDto>))]
+[JsonSerializable(typeof(BookingLifecycleDto))]
+[JsonSerializable(typeof(ClinicBoardDto))]
+[JsonSerializable(typeof(ClinicBoardSlotDto))]
+[JsonSerializable(typeof(BookingStatus))]
 [JsonSerializable(typeof(GetClinicDto))]
 [JsonSerializable(typeof(IReadOnlyList<GetClinicDto>))]
 [JsonSerializable(typeof(List<GetClinicDto>))]

@@ -234,6 +234,79 @@ digest. Running it from the `api` terminal after the deploy also works, but the 
 has run, and `/health/ready` checks database connectivity only, so it will not warn you. Staging applies it
 automatically.
 
+## Phase 10: realtime hub and booking lifecycle migration
+
+Phase 10 adds the SignalR hub at `/hubs/clinic-ops` ([realtime.md](realtime.md)) and the migration
+`AddBookingLifecycleAndRangeExclusion`.
+
+### Proxy and origins
+
+- Traefik passes WebSocket upgrades through without extra configuration.
+- The hub's `SignalRCors` policy reads the same `Cors:AllowedOrigins` as the REST API
+  (`Cors__AllowedOrigins__0: ${CORS_ALLOWED_ORIGIN_0}`, see "Public URL, CORS, and HSTS"). The root
+  `docker-compose.yml` does not map it yet, so browser clients on another origin are denied until you add it.
+- One `api` replica needs nothing else. With more than one, turn on sticky sessions in the proxy so a
+  client's negotiate, connect, and refresh requests reach the same instance, and keep
+  `ConnectionStrings:cache` set so instances relay events.
+
+### Before you migrate
+
+The migration:
+
+- creates the `btree_gist` extension (trusted, so the database owner can create it without superuser),
+- sets `lock_timeout = '10s'`, so it fails instead of queueing behind a long transaction,
+- holds an `ACCESS EXCLUSIVE` lock on `Bookings` while it rewrites the table, which blocks reads and writes,
+- raises an exception and rolls back if two active bookings at one clinic overlap. Existing bookings get
+  an end 30 minutes after their start.
+
+Check for overlaps first. This read-only query runs against the schema as it is before the migration and
+must return no rows:
+
+```sql
+SELECT a."ClinicId",
+       a."Id" AS "FirstId",  a."AppointmentStartUtc" AS "FirstStart",
+       b."Id" AS "SecondId", b."AppointmentStartUtc" AS "SecondStart"
+FROM "Bookings" a
+JOIN "Bookings" b
+  ON b."ClinicId" = a."ClinicId"
+ AND b."Id" > a."Id"
+ AND a."AppointmentStartUtc" < b."AppointmentStartUtc" + interval '30 minutes'
+ AND b."AppointmentStartUtc" < a."AppointmentStartUtc" + interval '30 minutes'
+WHERE a."DeletedAtUtc" IS NULL
+  AND b."DeletedAtUtc" IS NULL;
+```
+
+Resolve any row it returns through the application before you continue.
+
+### Production steps
+
+1. Take a `pg_dump` backup, see
+   [Backup and restore rehearsal](#backup-and-restore-rehearsal-postgresql-18).
+2. Run the overlap query.
+3. Apply the migration by hand on the new image (see "Apply migrations"):
+
+   ```sh
+   cd /app && dotnet PatientBooking.Api.dll --migrate
+   ```
+
+Staging applies it automatically.
+
+### Keep the deploy window short
+
+The old and new code do not both work against either schema:
+
+| State | What fails |
+|---|---|
+| New code, before `--migrate` | booking queries, with `42703` (undefined column) |
+| Old containers, after `--migrate` | booking inserts, with `23502` (no value for `AppointmentEndUtc`); cancels, on `CK_Bookings_CancelledIffDeleted` |
+
+Drain old instances, migrate, and start the new image with as little time between as you can.
+`/health/ready` checks database connectivity only, so it will not warn you about a missing migration.
+
+Rolling back the image alone does not work after the migration, for the reasons in the table. The
+migration's `Down` discards the lifecycle data (status, end times, and timestamps), and it fails if a
+no-show and a rebooking share one start time. Restoring the backup is the other way back.
+
 ## Local Aspire AppHost versus what Dokploy deploys
 
 `PatientBooking.AppHost` (Aspire 17) runs the stack on a developer machine only: `aspire start --apphost

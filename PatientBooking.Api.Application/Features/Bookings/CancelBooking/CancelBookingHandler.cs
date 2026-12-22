@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using PatientBooking.Api.Application.Abstractions.Persistence;
+using PatientBooking.Api.Application.Abstractions.Realtime;
 using PatientBooking.Api.Application.Features.Bookings.Common;
 using PatientBooking.Api.Common.Results;
 using PatientBooking.Api.Domain;
@@ -9,6 +10,7 @@ namespace PatientBooking.Api.Application.Features.Bookings.CancelBooking;
 public sealed class CancelBookingHandler(
     IPatientBookingDbContext patientBookingDbContext,
     CurrentPatientLookup currentPatient,
+    BookingRealtimePublisher publisher,
     TimeProvider clock
 )
 {
@@ -35,6 +37,16 @@ public sealed class CancelBookingHandler(
         if (cancelled.Value is Success)
         {
             await patientBookingDbContext.SaveChangesAsync(ct);
+            await publisher.PublishAsync(
+                new BookingStateChangedNotification(
+                    booking.ClinicId,
+                    booking.AppointmentDateUtc,
+                    booking.Id,
+                    booking.BookingNumber,
+                    booking.Status,
+                    patient.UserId
+                )
+            );
         }
 
         return cancelled;

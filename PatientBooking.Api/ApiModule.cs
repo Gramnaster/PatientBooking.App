@@ -14,6 +14,7 @@ using PatientBooking.Api.Filters;
 using PatientBooking.Api.Health;
 using PatientBooking.Api.Json;
 using PatientBooking.Api.OpenApi;
+using PatientBooking.Api.Realtime;
 
 namespace PatientBooking.Api;
 
@@ -21,6 +22,7 @@ namespace PatientBooking.Api;
 internal static class ApiModule
 {
     public const string CorsPolicyName = "ApiCors";
+    public const string SignalRCorsPolicyName = "SignalRCors";
 
     private const long OutputCacheMaximumBodyBytes = 512 * 1024;
     private const long OutputCacheSizeLimitBytes = 16 * 1024 * 1024;
@@ -91,6 +93,7 @@ internal static class ApiModule
         // Binding failures are answered first; only fully bound requests reach body validation.
         app
             .MapGroup(string.Empty)
+            .RequireCors(CorsPolicyName)
             .AddEndpointFilterFactory(BindingFailureFilterFactory.Create)
             .AddEndpointFilterFactory(RequestValidationFilterFactory.Create)
             .MapEndpoints();
@@ -115,17 +118,29 @@ internal static class ApiModule
         }
 
         services.AddCors();
-        services.AddOptions<CorsOptions>().Configure<IOptions<CorsSettings>>((
-            cors,
-            settings
-        ) => cors.AddPolicy(CorsPolicyName, policy =>
+        services.AddOptions<CorsOptions>().Configure<IOptions<CorsSettings>>((cors, settings) =>
         {
             var origins = settings.Value.AllowedOrigins;
-            if (origins.Count > 0)
+
+            // Unmatched paths, 429s, and the docs routes carry no endpoint policy, so they keep ApiCors.
+            cors.DefaultPolicyName = CorsPolicyName;
+            cors.AddPolicy(CorsPolicyName, policy =>
             {
-                policy.WithOrigins([.. origins]).AllowAnyMethod().AllowAnyHeader();
-            }
-        }));
+                if (origins.Count > 0)
+                {
+                    policy.WithOrigins([.. origins]).AllowAnyMethod().AllowAnyHeader();
+                }
+            });
+
+            // Only the hub allows credentials: SignalR clients send cookies for sticky sessions.
+            cors.AddPolicy(SignalRCorsPolicyName, policy =>
+            {
+                if (origins.Count > 0)
+                {
+                    policy.WithOrigins([.. origins]).AllowAnyMethod().AllowAnyHeader().AllowCredentials();
+                }
+            });
+        });
     }
 
     // Outside Development the value is required and must be an https origin, because email links append paths to it.

@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using PatientBooking.Api.Application.Abstractions.Persistence;
+using PatientBooking.Api.Application.Abstractions.Realtime;
 using PatientBooking.Api.Application.Errors;
 using PatientBooking.Api.Common.Results;
 using PatientBooking.Api.Domain;
@@ -10,6 +11,7 @@ namespace PatientBooking.Api.Application.Features.Employees.DeleteEmployee;
 public sealed class DeleteEmployeeHandler(
     UserManager<ApplicationUser> userManager,
     IPatientBookingDbContext patientBookingDbContext,
+    IUserConnectionRevoker connectionRevoker,
     TimeProvider clock
 )
 {
@@ -51,6 +53,9 @@ public sealed class DeleteEmployeeHandler(
         employee.DeletedAtUtc = now;
         await patientBookingDbContext.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
+
+        // The deletion is committed, so the request token must not skip this.
+        await connectionRevoker.RevokeUserConnectionsAsync(user.Id, CancellationToken.None);
 
         return Success.Instance;
     }

@@ -20,6 +20,16 @@ public static class BookingErrors
         "This booking has already been cancelled."
     );
 
+    public static ConflictError InvalidStatusTransition { get; } = new(
+        "bookings.invalid-status-transition",
+        "The booking's current status does not allow this action."
+    );
+
+    public static BadRequestError InvalidDuration { get; } = new(
+        "bookings.invalid-duration",
+        "Appointment duration must be 15 to 120 minutes, in steps of 15."
+    );
+
     public static ConflictError SlotUnavailable { get; } = new(
         "bookings.slot-unavailable",
         "This appointment slot is no longer available."

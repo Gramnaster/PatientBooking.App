@@ -10,6 +10,8 @@
     <PackageVersion Include="Aspire.Hosting.PostgreSQL" Version="17.0.2" />
     <PackageVersion Include="Aspire.Hosting.RabbitMQ" Version="17.0.2" />
     <PackageVersion Include="Aspire.Hosting.Valkey" Version="17.0.2" />
+    <!-- Transitive via Aspire.Hosting; 18.1.0 has GHSA-r5w3-c3gf-w53h. Drop once Aspire ships 18.1.2+. -->
+    <PackageVersion Include="YamlDotNet" Version="18.1.2" />
     <!-- Valkey (Redis protocol) L2 for HybridCache; client integration, not the hosting package -->
     <PackageVersion Include="Aspire.StackExchange.Redis.DistributedCaching" Version="17.0.2" />
     <!-- ASP.NET Core / Identity -->
@@ -25,6 +27,10 @@
     <PackageVersion Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="11.0.1" />
     <PackageVersion Include="Microsoft.AspNetCore.Identity.EntityFrameworkCore" Version="11.0.1" />
     <PackageVersion Include="Microsoft.AspNetCore.Mvc.Testing" Version="11.0.1" />
+    <PackageVersion Include="Microsoft.AspNetCore.SignalR.Client" Version="11.0.1" />
+    <PackageVersion Include="Microsoft.AspNetCore.SignalR.Protocols.MessagePack" Version="11.0.1" />
+    <PackageVersion Include="MessagePack" Version="2.5.307" />
+    <PackageVersion Include="MessagePack.Annotations" Version="2.5.307" />
     <PackageVersion Include="Microsoft.Bcl.Cryptography" Version="11.0.1" />
     <PackageVersion Include="Microsoft.Extensions.Caching.Hybrid" Version="11.1.0" />
     <PackageVersion Include="Microsoft.Extensions.Hosting" Version="11.0.1" />

@@ -35,10 +35,14 @@ Decision record: ADR 009.
 
 ## Model rules the database enforces
 
-Business invariants live in partial unique indexes (`Configurations/BookingConfiguration.cs`), with
-double-quoted identifiers in the filter SQL:
+Business invariants live in partial unique indexes and check constraints
+(`Configurations/BookingConfiguration.cs`) and one exclusion constraint, with double-quoted identifiers
+in the filter SQL:
 
-- One active booking per slot: `(ClinicId, AppointmentStartUtc)` unique where `"DeletedAtUtc" IS NULL`.
+- No overlapping active bookings at a clinic: `EX_Bookings_ClinicId_AppointmentPeriod`, a GiST exclusion
+  on `(ClinicId =, AppointmentPeriod &&)` where `"DeletedAtUtc" IS NULL AND "Status" <> 'NoShow'`. EF
+  cannot model it, so it exists only in migration SQL (`btree_gist`). `AppointmentPeriod` is a generated
+  `tstzrange`. A violation is `23P01`; check for an idempotent replay before reporting it (ADR 013).
 - Idempotent create: `(PatientId, IdempotencyKey)` unique.
 - First-time surcharge once per clinic: `(PatientId, ClinicId)` unique where
   `"FirstTimeBooking" AND "DeletedAtUtc" IS NULL`.
@@ -123,6 +127,7 @@ dotnet ef migrations has-pending-model-changes --project PatientBooking.Api.Infr
 - Read every generated migration. Anything that drops a column, table, or data needs JP's
   approval of the exact SQL first (`dotnet ef migrations script`).
 - Build after adding a migration; generated code still compiles under warnings-as-errors.
-- The migration history is one `InitialPostgres` migration; the 20 SQL Server migrations are gone.
+- The migration history starts at `InitialPostgres`, followed by `AddIdentityPasskeys` and
+  `AddBookingLifecycleAndRangeExclusion`; the 20 SQL Server migrations are gone.
 
 Hand schema design, query tuning, and migration review to the `ef-core-specialist` subagent.

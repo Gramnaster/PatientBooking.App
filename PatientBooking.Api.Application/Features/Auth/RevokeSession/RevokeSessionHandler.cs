@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using PatientBooking.Api.Application.Abstractions.Identity;
 using PatientBooking.Api.Application.Abstractions.Persistence;
+using PatientBooking.Api.Application.Abstractions.Realtime;
 using PatientBooking.Api.Application.Errors;
 using PatientBooking.Api.Common.Results;
 
@@ -11,6 +12,7 @@ namespace PatientBooking.Api.Application.Features.Auth.RevokeSession;
 public sealed class RevokeSessionHandler(
     IPatientBookingDbContext patientBookingDbContext,
     ICurrentUser currentUser,
+    IUserConnectionRevoker connectionRevoker,
     TimeProvider clock
 )
 {
@@ -30,6 +32,7 @@ public sealed class RevokeSessionHandler(
         {
             session.Revoke(clock.GetUtcNow());
             await patientBookingDbContext.SaveChangesAsync(ct);
+            await connectionRevoker.RevokeUserConnectionsAsync(session.UserId, CancellationToken.None);
         }
 
         return Success.Instance;

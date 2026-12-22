@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Text;
 using FluentValidation;
+using PatientBooking.Api.Domain;
 
 namespace PatientBooking.Api.Application.Features.Bookings.CreateClinicBooking;
 
@@ -16,9 +17,14 @@ public sealed class CreateBookingForPatientDtoValidator : AbstractValidator<Crea
             .Must(v => v > clock.GetUtcNow())
             .WithMessage("AppointmentStartUtc must be in the future.");
 
-        // Can only book on :00 and :30
+        // Can only book on quarter-hour boundaries
         RuleFor(x => x.AppointmentStartUtc)
-            .Must(v => v is { Minute: 0 or 30, Second: 0, Millisecond: 0 })
-            .WithMessage("AppointmentStartUtc must fall on a half-hour boundary (:00 or :30).");
+            // UTC ticks catch sub-millisecond starts and odd client offsets.
+            .Must(v => v.UtcTicks % (Booking.DurationStepMinutes * TimeSpan.TicksPerMinute) == 0)
+            .WithMessage("AppointmentStartUtc must fall on a quarter-hour boundary (:00, :15, :30 or :45).");
+
+        RuleFor(x => x.DurationMinutes)
+            .Must(v => v is not { } minutes || Booking.ValidateDuration(minutes) is null)
+            .WithMessage(BookingErrors.InvalidDuration.Detail);
     }
 }

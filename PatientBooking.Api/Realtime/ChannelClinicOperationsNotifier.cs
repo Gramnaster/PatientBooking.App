@@ -1,0 +1,32 @@
+using System.Diagnostics.CodeAnalysis;
+using PatientBooking.Api.Application.Abstractions.Realtime;
+using PatientBooking.Api.Realtime.Contracts;
+
+namespace PatientBooking.Api.Realtime;
+
+[SuppressMessage("Performance", "CA1812", Justification = "Activated by dependency injection.")]
+internal sealed class ChannelClinicOperationsNotifier(
+    RealtimeDispatchQueue queue,
+    ClinicBoardInvalidationBus bus,
+    ValkeyRealtimeBackplaneChannel backplane
+) : IClinicOperationsNotifier
+{
+    public void PublishBookingStateChanged(BookingStateChangedNotification notification) =>
+        queue.Enqueue(new RealtimeDispatchItem(StateChanged: notification));
+
+    public void PublishQueuePositionsUpdated(IReadOnlyList<QueuePositionNotification> positions)
+    {
+        if (positions.Count > 0)
+        {
+            queue.Enqueue(new RealtimeDispatchItem(QueuePositions: [.. positions]));
+        }
+    }
+
+    // Streams are invalidated here, ahead of the queue, so a dropped item cannot leave a board stale.
+    public void PublishClinicBoardDirty(int clinicId, DateOnly boardDate)
+    {
+        bus.Signal(clinicId, boardDate);
+        backplane.PublishBoardDirty(clinicId, boardDate);
+        queue.Enqueue(new RealtimeDispatchItem(BoardUpdated: new ClinicBoardUpdatedEvent(clinicId, boardDate)));
+    }
+}

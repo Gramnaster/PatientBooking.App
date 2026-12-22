@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using PatientBooking.Api.Application.Abstractions.Persistence;
+using PatientBooking.Api.Application.Abstractions.Realtime;
 using PatientBooking.Api.Application.Errors;
 using PatientBooking.Api.Common.Results;
 using PatientBooking.Api.Domain;
@@ -12,6 +13,7 @@ public sealed class AccountDeletion(
     UserManager<ApplicationUser> userManager,
     IPatientBookingDbContext patientBookingDbContext,
     RefreshTokenRevoker refreshTokenRevoker,
+    IUserConnectionRevoker connectionRevoker,
     TimeProvider clock
 )
 {
@@ -43,6 +45,8 @@ public sealed class AccountDeletion(
             return AuthErrors.IdentityRejected(updateResult.Errors);
         }
 
+        // The deletion is committed, so the request token must not skip this.
+        await connectionRevoker.RevokeUserConnectionsAsync(user.Id, CancellationToken.None);
         await userManager.UpdateSecurityStampAsync(user);
         await refreshTokenRevoker.RevokeAllActiveAsync(user.Id, ct);
 
@@ -52,6 +56,12 @@ public sealed class AccountDeletion(
     public async Task<Outcome> HardDeleteAsync(ApplicationUser user, CancellationToken ct)
     {
         IdentityResult deleteResult = await userManager.DeleteAsync(user);
-        return deleteResult.Succeeded ? Success.Instance : AuthErrors.IdentityRejected(deleteResult.Errors);
+        if (!deleteResult.Succeeded)
+        {
+            return AuthErrors.IdentityRejected(deleteResult.Errors);
+        }
+
+        await connectionRevoker.RevokeUserConnectionsAsync(user.Id, CancellationToken.None);
+        return Success.Instance;
     }
 }

@@ -121,4 +121,41 @@ See [../net11-modernization-handoff.md](../net11-modernization-handoff.md) for e
 ---
 
 ## Completed Implementation & Empirical Results (filled at Phase 10 close-out)
-- *Pending Phase 10 execution.*
+**Shipped:** booking lifecycle and durations, the partial GiST exclusion
+(`AddBookingLifecycleAndRangeExclusion`), 5 staff routes, and `/hubs/clinic-ops` with JSON and MessagePack.
+Design: [ADR 013](../decisions/013-partial-gist-slots-and-signalr11-messagepack.md). Client contract:
+[realtime.md](../realtime.md). Deploy runbook:
+[deployment.md](../deployment.md#phase-10-realtime-hub-and-booking-lifecycle-migration).
+
+**Results (`measured` unless marked):**
+
+| Check | Result |
+|---|---|
+| Release build | 0 warnings, 0 errors |
+| Vulnerable packages | 0 |
+| OpenAPI | 3.2.0, 50 operations, 39 schemas, 0 unapproved breaking changes |
+| `BookingLifecycleAndGistTests` | 50/50 |
+| `SignalRClinicOps*` tests | 38/38 |
+| `ArchitectureTests` | 45/45 |
+| Full suite | 465/465, 0 failed, 0 skipped, 10m 47s |
+| Commit | recorded after the push |
+| CI run | recorded after the push |
+| Staging smoke | recorded after the push |
+| 60-slot board payload | JSON 17390 bytes, MessagePack 2942 bytes (timings in ADR 013) |
+
+Production deploy and the manual production `--migrate` are pending JP's approval.
+
+**Where the code differs from the plan above:**
+
+- The hub relays through its own Valkey pub/sub channel, not `AddStackExchangeRedis` (ADR 013).
+- `OnAuthenticationRefresh` checks the `sub` claim and an active account, not the refresh token.
+- Queue positions are pushed after check-in and start only. Cancel and no-show apply to `Scheduled`
+  bookings, so they cannot move the queue.
+
+**Known gaps:**
+
+- Password reset, two-factor changes, and refresh token reuse detection do not close hub connections.
+- Tests prove that revocation closes connections for every revoking action. They do not prove
+  connection-registry release for account, user, and employee deletion or update, or board-bus
+  unsubscribe on revocation, because those types are internal.
+- The root `docker-compose.yml` does not map `Cors__AllowedOrigins__0`.

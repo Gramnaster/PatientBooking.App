@@ -28,6 +28,28 @@ public sealed class DomainPropertyTests
         Gen.Int[MinimumNoticeSeconds - 10, MinimumNoticeSeconds + 10]
     );
 
+    // Seconds from "now" to the appointment start, dense around both the start and the 6-hour boundary.
+    private static readonly Gen<int> TransitionLeadSeconds = Gen.OneOf(LeadSeconds, Gen.Int[-10, 10]);
+
+    // The only legal moves. Cancel and MarkNoShow also carry a time condition, checked separately.
+    private static readonly Dictionary<(BookingStatus From, BookingAction Action), BookingStatus> LegalMoves = new()
+    {
+        [(BookingStatus.Scheduled, BookingAction.Cancel)] = BookingStatus.Cancelled,
+        [(BookingStatus.Scheduled, BookingAction.CheckIn)] = BookingStatus.CheckedIn,
+        [(BookingStatus.CheckedIn, BookingAction.StartConsultation)] = BookingStatus.InConsultation,
+        [(BookingStatus.InConsultation, BookingAction.Complete)] = BookingStatus.Completed,
+        [(BookingStatus.Scheduled, BookingAction.MarkNoShow)] = BookingStatus.NoShow,
+    };
+
+    private enum BookingAction
+    {
+        Cancel,
+        CheckIn,
+        StartConsultation,
+        Complete,
+        MarkNoShow,
+    }
+
     // (isOpen, open minute, close minute) for one day; consumers shape it into a valid or a defective window.
     private static readonly Gen<(bool IsOpen, int OpenMinute, int Seed)> DayShape = Gen.Select(
         Gen.Bool,
@@ -74,6 +96,55 @@ public sealed class DomainPropertyTests
                     Assert.Null(booking.DeletedAtUtc);
                     Assert.Null(booking.UpdatedAtUtc);
                     Assert.All(itemsAfter, item => Assert.Null(item.DeletedAtUtc));
+                }
+            },
+            iter: Iterations
+        );
+    }
+
+    [Fact]
+    public void Transition_AnyStatusActionAndTime_FollowsTableAndFailuresChangeNothing()
+    {
+        Gen.Select(TransitionLeadSeconds, Gen.Bool).Sample(
+            c =>
+            {
+                (int lead, bool isFirstTime) = c;
+                DateTimeOffset start = Base.AddDays(10);
+                DateTimeOffset now = start.AddSeconds(-lead);
+                foreach (BookingStatus from in Enum.GetValues<BookingStatus>())
+                {
+                    foreach (BookingAction action in Enum.GetValues<BookingAction>())
+                    {
+                        AssertTransition(BookingIn(from, start, isFirstTime), action, lead, now);
+                    }
+                }
+            },
+            iter: Iterations
+        );
+    }
+
+    [Fact]
+    public void Duration_AnyMinutes_IsAcceptedExactlyForQuarterHoursUpToTwoHours()
+    {
+        int[] allowed = [15, 30, 45, 60, 75, 90, 105, 120];
+
+        // The second generator concentrates on multiples of 15, including -15, 0, 15, 120 and 135.
+        Gen.OneOf(Gen.Int[-240, 360], Gen.Int[-2, 10].Select(quarters => quarters * 15)).Sample(
+            minutes =>
+            {
+                AppError? error = Booking.ValidateDuration(minutes);
+                if (allowed.Contains(minutes))
+                {
+                    Assert.Null(error);
+                    Booking booking = Booking.Create(1, 1, "BK-3", Base, "key-3", false, Base, minutes);
+                    Assert.Equal(Base.AddMinutes(minutes), booking.AppointmentEndUtc);
+                }
+                else
+                {
+                    Assert.Equal("bookings.invalid-duration", error?.Code);
+                    Assert.Throws<ArgumentOutOfRangeException>(
+                        () => Booking.Create(1, 1, "BK-3", Base, "key-3", false, Base, minutes)
+                    );
                 }
             },
             iter: Iterations
@@ -348,6 +419,99 @@ public sealed class DomainPropertyTests
             iter: Iterations
         );
     }
+
+    // Drives the entity to `status` through its own methods, at times well clear of the probe window.
+    private static Booking BookingIn(BookingStatus status, DateTimeOffset start, bool isFirstTime)
+    {
+        Booking booking = Booking.Create(1, 1, "BK-4", start, "key-4", isFirstTime, Base);
+        DateTimeOffset setup = start.AddDays(-5);
+        BookingAction[] path = status switch
+        {
+            BookingStatus.Scheduled => [],
+            BookingStatus.CheckedIn => [BookingAction.CheckIn],
+            BookingStatus.InConsultation => [BookingAction.CheckIn, BookingAction.StartConsultation],
+            BookingStatus.Completed =>
+                [BookingAction.CheckIn, BookingAction.StartConsultation, BookingAction.Complete],
+            BookingStatus.Cancelled => [BookingAction.Cancel],
+            BookingStatus.NoShow => [BookingAction.MarkNoShow],
+            _ => throw new ArgumentOutOfRangeException(nameof(status), status, "No path to this status."),
+        };
+
+        foreach (BookingAction step in path)
+        {
+            DateTimeOffset at = step == BookingAction.MarkNoShow ? start : setup;
+            Assert.IsType<Success>(Apply(booking, step, at).Value);
+        }
+
+        Assert.Equal(status, booking.Status);
+        return booking;
+    }
+
+    private static Outcome Apply(Booking booking, BookingAction action, DateTimeOffset now) =>
+        action switch
+        {
+            BookingAction.Cancel => booking.Cancel(now),
+            BookingAction.CheckIn => booking.CheckIn(now),
+            BookingAction.StartConsultation => booking.StartConsultation(now),
+            BookingAction.Complete => booking.Complete(now),
+            BookingAction.MarkNoShow => booking.MarkNoShow(now),
+            _ => throw new ArgumentOutOfRangeException(nameof(action), action, "Unknown action."),
+        };
+
+    private static void AssertTransition(Booking booking, BookingAction action, int leadSeconds, DateTimeOffset now)
+    {
+        BookingStatus from = booking.Status;
+        string? expectedError = null;
+        if (action == BookingAction.Cancel && from == BookingStatus.Cancelled)
+        {
+            expectedError = "bookings.already-cancelled";
+        }
+        else if (!LegalMoves.ContainsKey((from, action)) || (action == BookingAction.MarkNoShow && leadSeconds > 0))
+        {
+            expectedError = "bookings.invalid-status-transition";
+        }
+        else if (action == BookingAction.Cancel && leadSeconds < MinimumNoticeSeconds)
+        {
+            expectedError = "bookings.cancellation-window-closed";
+        }
+
+        List<object?> before = SnapshotBooking(booking);
+        DateTimeOffset? checkedIn = booking.CheckedInAtUtc;
+        DateTimeOffset? started = booking.ConsultationStartedAtUtc;
+        DateTimeOffset? completed = booking.CompletedAtUtc;
+        DateTimeOffset? deleted = booking.DeletedAtUtc;
+
+        Outcome outcome = Apply(booking, action, now);
+
+        if (expectedError is not null)
+        {
+            Assert.Equal(expectedError, Assert.IsType<ConflictError>(outcome.Value).Code);
+            Assert.Equal(before, SnapshotBooking(booking));
+            return;
+        }
+
+        Assert.IsType<Success>(outcome.Value);
+        Assert.Equal(LegalMoves[(from, action)], booking.Status);
+        Assert.Equal(now, booking.UpdatedAtUtc);
+        Assert.Equal(action == BookingAction.CheckIn ? now : checkedIn, booking.CheckedInAtUtc);
+        Assert.Equal(action == BookingAction.StartConsultation ? now : started, booking.ConsultationStartedAtUtc);
+        Assert.Equal(action == BookingAction.Complete ? now : completed, booking.CompletedAtUtc);
+        Assert.Equal(action == BookingAction.Cancel ? now : deleted, booking.DeletedAtUtc);
+        Assert.All(booking.LineItems, item => Assert.Equal(booking.DeletedAtUtc, item.DeletedAtUtc));
+    }
+
+    private static List<object?> SnapshotBooking(Booking booking) =>
+    [
+        booking.Status,
+        booking.AppointmentStartUtc,
+        booking.AppointmentEndUtc,
+        booking.UpdatedAtUtc,
+        booking.DeletedAtUtc,
+        booking.CheckedInAtUtc,
+        booking.ConsultationStartedAtUtc,
+        booking.CompletedAtUtc,
+        .. booking.LineItems.Select(i => (object?)(i.Price, i.LineItemType, i.UpdatedAtUtc, i.DeletedAtUtc)),
+    ];
 
     // Valid week: every day closed or open strictly before close, starting the day order at `rotation`.
     private static List<OperatingWindow> BuildWeek((bool IsOpen, int OpenMinute, int Seed)[] shapes, int rotation)

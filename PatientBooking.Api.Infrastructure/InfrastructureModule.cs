@@ -60,6 +60,9 @@ public static class InfrastructureModule
             services.AddSingleton<IClinicReadStore>(
                 sp => new ClinicReadStore(sp.GetRequiredService<NpgsqlDataSource>())
             );
+            services.AddSingleton<IClinicBoardReadStore>(
+                sp => new ClinicBoardReadStore(sp.GetRequiredService<NpgsqlDataSource>())
+            );
             services.AddDbContext<PatientBookingDbContext>(
                 (sp, options) => options.UseNpgsql(
                     sp.GetRequiredService<NpgsqlDataSource>(),
@@ -69,6 +72,7 @@ public static class InfrastructureModule
         }
 
         services.AddScoped<IPatientBookingDbContext>(sp => sp.GetRequiredService<PatientBookingDbContext>());
+        services.AddSingleton<IPersistenceErrorClassifier, PostgresErrorClassifier>();
 
         AddSettings(services, isBuildTimeTooling);
         AddPersonalDataProtection(services, configuration, environment, isBuildTimeTooling);

@@ -18,6 +18,13 @@ public sealed class CreateBookingHandler(CurrentPatientLookup currentPatient, Bo
             return BookingErrors.PatientProfileMissing;
         }
 
-        return await bookingPlacement.PlaceAsync(dto.ClinicId, patient.Id, dto.AppointmentStartUtc, idempotencyKey, ct);
+        return await bookingPlacement.PlaceAsync(
+            dto.ClinicId,
+            patient.Id,
+            dto.AppointmentStartUtc,
+            idempotencyKey,
+            dto.DurationMinutes,
+            ct
+        );
     }
 }

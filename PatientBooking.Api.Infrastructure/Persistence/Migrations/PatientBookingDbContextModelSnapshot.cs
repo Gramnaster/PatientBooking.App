@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 using Npgsql.EntityFrameworkCore.PostgreSQL.Metadata;
+using NpgsqlTypes;
 using PatientBooking.Api.Infrastructure.Persistence;
 
 #nullable disable
@@ -17,7 +18,7 @@ partial class PatientBookingDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261221042053_AddIdentityPasskeys";
+    public override string LastMigrationId => "20261222010724_AddBookingLifecycleAndRangeExclusion";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -350,6 +351,14 @@ partial class PatientBookingDbContextModelSnapshot : ModelSnapshot
                 b.Property<DateOnly>("AppointmentDateUtc")
                     .HasColumnType("date");
 
+                b.Property<DateTimeOffset>("AppointmentEndUtc")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<NpgsqlRange<DateTimeOffset>>("AppointmentPeriod")
+                    .ValueGeneratedOnAddOrUpdate()
+                    .HasColumnType("tstzrange")
+                    .HasComputedColumnSql("tstzrange(\"AppointmentStartUtc\", \"AppointmentEndUtc\", '[)')", true);
+
                 b.Property<DateTimeOffset>("AppointmentStartUtc")
                     .HasColumnType("timestamp with time zone");
 
@@ -357,8 +366,17 @@ partial class PatientBookingDbContextModelSnapshot : ModelSnapshot
                     .IsRequired()
                     .HasColumnType("text");
 
+                b.Property<DateTimeOffset?>("CheckedInAtUtc")
+                    .HasColumnType("timestamp with time zone");
+
                 b.Property<int>("ClinicId")
                     .HasColumnType("integer");
+
+                b.Property<DateTimeOffset?>("CompletedAtUtc")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<DateTimeOffset?>("ConsultationStartedAtUtc")
+                    .HasColumnType("timestamp with time zone");
 
                 b.Property<DateTimeOffset?>("CreatedAtUtc")
                     .HasColumnType("timestamp with time zone");
@@ -376,13 +394,25 @@ partial class PatientBookingDbContextModelSnapshot : ModelSnapshot
                 b.Property<int>("PatientId")
                     .HasColumnType("integer");
 
+                b.Property<string>("Status")
+                    .IsRequired()
+                    .ValueGeneratedOnAdd()
+                    .HasMaxLength(32)
+                    .HasColumnType("character varying(32)")
+                    .HasDefaultValue("Scheduled");
+
                 b.Property<DateTimeOffset?>("UpdatedAtUtc")
                     .HasColumnType("timestamp with time zone");
 
+                b.Property<uint>("xmin")
+                    .IsConcurrencyToken()
+                    .ValueGeneratedOnAddOrUpdate()
+                    .HasColumnType("xid")
+                    .HasColumnName("xmin");
+
                 b.HasKey("Id");
 
-                b.HasIndex("ClinicId", "AppointmentStartUtc")
-                    .IsUnique()
+                b.HasIndex("ClinicId", "AppointmentDateUtc")
                     .HasFilter("\"DeletedAtUtc\" IS NULL");
 
                 b.HasIndex("PatientId", "ClinicId")
@@ -396,7 +426,12 @@ partial class PatientBookingDbContextModelSnapshot : ModelSnapshot
                     .IsUnique()
                     .HasFilter("\"DeletedAtUtc\" IS NULL");
 
-                b.ToTable("Bookings");
+                b.ToTable("Bookings", t =>
+                    {
+                        t.HasCheckConstraint("CK_Bookings_AppointmentEndAfterStart", "\"AppointmentEndUtc\" > \"AppointmentStartUtc\"");
+
+                        t.HasCheckConstraint("CK_Bookings_CancelledIffDeleted", "(\"DeletedAtUtc\" IS NOT NULL) = (\"Status\" = 'Cancelled')");
+                    });
             });
 
         modelBuilder.Entity("PatientBooking.Api.Domain.BookingLineItem", b =>

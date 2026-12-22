@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Text;
+using PatientBooking.Api.Common.Enums;
 
 namespace PatientBooking.Api.Application.Features.Bookings.Common;
 
@@ -29,4 +30,11 @@ public sealed record GetBookingDto(
     int PatientId,
     string PatientFullName,
     string ClinicName
-);
+)
+{
+    /// <summary>Scheduled appointment end timestamp in UTC.</summary>
+    public DateTimeOffset AppointmentEndUtc { get; init; }
+
+    /// <summary>Where the booking is in its visit lifecycle.</summary>
+    public BookingStatus Status { get; init; }
+}

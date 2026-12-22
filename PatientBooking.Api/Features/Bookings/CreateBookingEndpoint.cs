@@ -17,7 +17,7 @@ internal sealed class CreateBookingEndpoint : IEndpoint
             .WithName("CreateBooking")
             .WithSummary("Books an appointment for the caller.")
             .WithDescription(
-                "Creates a booking for the authenticated Patient at an open clinic slot (:00 or :30 UTC in the future). Requires a unique Idempotency-Key header. Returns 400 on validation or past-slot errors, 401 when unauthenticated, 403 without a Patient profile, 404 when the clinic does not exist, and 409 when the clinic is closed (bookings.clinic-closed) or the slot is already booked (bookings.slot-unavailable)."
+                "Creates a booking for the authenticated Patient at an open clinic slot (:00, :15, :30 or :45 UTC in the future). Requires a unique Idempotency-Key header. Returns 400 on validation or past-slot errors, 401 when unauthenticated, 403 without a Patient profile, 404 when the clinic does not exist, and 409 when the clinic is closed (bookings.clinic-closed) or the slot is already booked (bookings.slot-unavailable)."
             )
             .WithTags("Booking")
             .ProducesValidationProblem()
@@ -33,7 +33,7 @@ internal sealed class CreateBookingEndpoint : IEndpoint
     /// <returns>The created booking, including the <c>id</c> to use for cancellation.</returns>
     internal static async Task<Results<Ok<GetBookingDto>, ProblemHttpResult>> HandleAsync(
         [FromHeader(Name = "Idempotency-Key")][Description("Client-generated unique key preventing duplicate booking creation on retries.")] string idempotencyKey,
-        [FromBody][Description("Target clinic identifier and future appointment start time aligned to :00 or :30 UTC.")] CreateBookingDto dto,
+        [FromBody][Description("Target clinic identifier and future appointment start time aligned to :00, :15, :30 or :45 UTC.")] CreateBookingDto dto,
         CreateBookingHandler handler,
         CancellationToken ct
     ) => OutcomeResults.ToOk(await handler.HandleAsync(dto, idempotencyKey, ct));

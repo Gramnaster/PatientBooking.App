@@ -33,7 +33,7 @@ internal sealed class CreateClinicBookingEndpoint : IEndpoint
     private static async Task<Results<Ok<GetBookingDto>, ProblemHttpResult>> HandleAsync(
         [Description("Identifier of the clinic where the appointment is booked.")] int clinicId,
         [FromHeader(Name = "Idempotency-Key")][Description("Client-generated unique key preventing duplicate booking creation on retries.")] string idempotencyKey,
-        [FromBody][Description("Target patient identifier and future appointment start time aligned to :00 or :30 UTC.")] CreateBookingForPatientDto dto,
+        [FromBody][Description("Target patient identifier and future appointment start time aligned to :00, :15, :30 or :45 UTC.")] CreateBookingForPatientDto dto,
         CreateClinicBookingHandler handler,
         CancellationToken ct
     ) => OutcomeResults.ToOk(await handler.HandleAsync(clinicId, dto, idempotencyKey, ct));

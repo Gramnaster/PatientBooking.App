@@ -25,6 +25,7 @@ using PatientBooking.Api.Infrastructure;
 using PatientBooking.Api.Infrastructure.Caching;
 using PatientBooking.Api.Infrastructure.Identity;
 using PatientBooking.Api.Infrastructure.Persistence;
+using PatientBooking.Api.Realtime;
 using PatientBooking.ServiceDefaults;
 using Scalar.AspNetCore;
 using Serilog;
@@ -75,6 +76,9 @@ try
                 .Configuration(context.Configuration)
                 .ReadFrom
                 .Services(services)
+                // Request-start logs carry the query string, which holds the hub's access_token.
+                .MinimumLevel
+                .Override("Microsoft.AspNetCore.Hosting.Diagnostics", LogEventLevel.Warning)
                 .Enrich
                 .FromLogContext()
                 .Enrich
@@ -177,20 +181,46 @@ try
             };
             options.Events = new JwtBearerEvents
             {
+                // Browsers cannot set headers on a WebSocket, so the hub path alone may take the token from the query.
+                OnMessageReceived = context =>
+                {
+                    var request = context.Request;
+                    if (
+                        request.Path.StartsWithSegments(
+                            RealtimeModule.HubPath,
+                            StringComparison.OrdinalIgnoreCase
+                        ) && request.Headers.Authorization.Count == 0 &&
+                        request.Query["access_token"] is [{ Length: > 0 } token]
+                    )
+                    {
+                        context.Token = token;
+                    }
+
+                    return Task.CompletedTask;
+                },
                 OnTokenValidated = async context =>
                 {
                     var userId = context.Principal?.FindFirst(JwtRegisteredClaimNames.Sub)?.Value;
-                    var db = context.HttpContext.RequestServices.GetRequiredService<PatientBookingDbContext>();
-                    if (
-                        string.IsNullOrEmpty(userId) ||
-                        !await db.Users.AnyAsync(
-                            user => user.Id == userId && user.DeletedAtUtc == null,
-                            context.HttpContext.RequestAborted
-                        )
-                    )
+                    var services = context.HttpContext.RequestServices;
+                    var db = services.GetRequiredService<PatientBookingDbContext>();
+                    // Lockout gates only the hub: on REST, password guessing could cut off a user's live session.
+                    var accounts = context
+                        .HttpContext
+                        .Request
+                        .Path
+                        .StartsWithSegments(RealtimeModule.HubPath, StringComparison.OrdinalIgnoreCase)
+                        ? ActiveAccount.Query(db, userId ?? "", services.GetRequiredService<TimeProvider>().GetUtcNow())
+                        : db.Users.Where(user => user.Id == userId && user.DeletedAtUtc == null);
+                    if (string.IsNullOrEmpty(userId) || !await accounts.AnyAsync(context.HttpContext.RequestAborted))
                     {
                         context.Fail("Account is unavailable.");
+                        return;
                     }
+
+                    // SignalR reads the expiry from the ticket to close or refresh the connection.
+                    context.Properties.ExpiresUtc ??= new DateTimeOffset(
+                        DateTime.SpecifyKind(context.SecurityToken.ValidTo, DateTimeKind.Utc)
+                    );
                 },
             };
         });
@@ -235,18 +265,22 @@ try
     // Partitioned by client IP - must stay after UseForwardedHeaders so RemoteIpAddress is real, not Traefik's.
     builder.Services.AddRateLimiter(options =>
     {
-        options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(
-            httpContext => RateLimitPartition.GetFixedWindowLimiter(
-                partitionKey: httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        // Hub handshakes count apart from REST calls, so a reconnect storm cannot spend the REST window.
+        options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(httpContext =>
+        {
+            var isHub = httpContext.Request.Path.StartsWithSegments("/hubs", StringComparison.OrdinalIgnoreCase);
+            var clientIp = httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+            return RateLimitPartition.GetFixedWindowLimiter(
+                partitionKey: $"{(isHub ? "hub" : "api")}:{clientIp}",
                 factory: _ => new FixedWindowRateLimiterOptions
                 {
-                    PermitLimit = 100,
+                    PermitLimit = isHub ? 30 : 100,
                     Window = TimeSpan.FromMinutes(1),
                     QueueProcessingOrder = QueueProcessingOrder.OldestFirst,
-                    QueueLimit = 10, // a few excess requests wait for the next window instead of an instant 429
+                    QueueLimit = isHub ? 0 : 10, // a few excess REST requests wait for the next window instead of a 429
                 }
-            )
-        );
+            );
+        });
 
         options.OnRejected = async (context, cancellationToken) =>
         {
@@ -290,6 +324,9 @@ try
 
     // Minimal API surface: JSON, binding, authorization policies (AddAuthorizationBuilder), and OpenAPI
     builder.Services.AddApi(isBuildTimeOpenApi);
+
+    // SignalR hub, the notifier and revoker ports, and the optional Valkey backplane
+    builder.Services.AddRealtime(isBuildTimeOpenApi, migrateOnly);
 
     var app = builder.Build();
 
@@ -358,7 +395,8 @@ try
     app.UseResponseCompression();
 
     // Before the rate limiter so a 429 carries CORS headers, and before authentication so preflights are answered without a token.
-    app.UseCors(ApiModule.CorsPolicyName);
+    // Parameterless so each endpoint picks its policy; everything without one gets ApiCors.
+    app.UseCors();
 
     app.UseRateLimiter();
 
@@ -375,6 +413,7 @@ try
 
     // Every IEndpoint under Features/, discovered by MapEndpoints()
     app.MapApi();
+    app.MapClinicOperationsHub();
 
     Log.Information("PatientBooking API started successfully");
 

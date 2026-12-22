@@ -26,13 +26,18 @@ using PatientBooking.Api.Application.Features.Auth.TwoFactorLogin;
 using PatientBooking.Api.Application.Features.Auth.TwoFactorSetup;
 using PatientBooking.Api.Application.Features.Bookings.CancelBooking;
 using PatientBooking.Api.Application.Features.Bookings.CancelClinicBooking;
+using PatientBooking.Api.Application.Features.Bookings.CheckInBooking;
 using PatientBooking.Api.Application.Features.Bookings.Common;
+using PatientBooking.Api.Application.Features.Bookings.CompleteBooking;
 using PatientBooking.Api.Application.Features.Bookings.CreateBooking;
 using PatientBooking.Api.Application.Features.Bookings.CreateClinicBooking;
 using PatientBooking.Api.Application.Features.Bookings.GetBooking;
+using PatientBooking.Api.Application.Features.Bookings.GetClinicBoard;
 using PatientBooking.Api.Application.Features.Bookings.GetClinicBooking;
 using PatientBooking.Api.Application.Features.Bookings.GetClinicBookings;
 using PatientBooking.Api.Application.Features.Bookings.GetMyBookings;
+using PatientBooking.Api.Application.Features.Bookings.MarkNoShow;
+using PatientBooking.Api.Application.Features.Bookings.StartConsultation;
 using PatientBooking.Api.Application.Features.Clinics.CreateClinic;
 using PatientBooking.Api.Application.Features.Clinics.DeleteClinic;
 using PatientBooking.Api.Application.Features.Clinics.GetClinic;
@@ -102,6 +107,14 @@ public static class ApplicationModule
     {
         services.AddScoped<CurrentPatientLookup>();
         services.AddScoped<BookingPlacement>();
+        services.AddScoped<BookingRealtimePublisher>();
+        services.AddScoped<BookingTransition>();
+
+        services.AddScoped<CheckInBookingHandler>();
+        services.AddScoped<StartConsultationHandler>();
+        services.AddScoped<CompleteBookingHandler>();
+        services.AddScoped<MarkNoShowHandler>();
+        services.AddScoped<GetClinicBoardHandler>();
 
         services.AddScoped<GetMyBookingsHandler>();
         services.AddScoped<GetBookingHandler>();

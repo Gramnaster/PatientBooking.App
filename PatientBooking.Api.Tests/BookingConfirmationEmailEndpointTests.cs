@@ -47,7 +47,11 @@ public sealed class BookingConfirmationEmailEndpointTests(BookingEndpointTestFix
             Content = JsonContent.Create(new CreateBookingDto
             {
                 ClinicId = fixture.ClinicId,
-                AppointmentStartUtc = RoundDownToHalfHour(DateTimeOffset.UtcNow.AddDays(40)),
+                // A fixed hour, so the visit never runs past midnight whenever the test runs.
+                AppointmentStartUtc = new DateTimeOffset(
+                    TimeProvider.System.GetUtcNow().UtcDateTime.Date.AddDays(40).AddHours(10),
+                    TimeSpan.Zero
+                ),
             }),
         };
         request.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
@@ -84,11 +88,5 @@ public sealed class BookingConfirmationEmailEndpointTests(BookingEndpointTestFix
         // and never the encrypted-at-rest ciphertext (which would be unreadable to the recipient).
         Assert.Contains("&lt;C&gt;, A&amp;B", envelope.HtmlBody, StringComparison.Ordinal);
         Assert.DoesNotContain("<C>", envelope.HtmlBody, StringComparison.Ordinal);
-    }
-
-    private static DateTimeOffset RoundDownToHalfHour(DateTimeOffset value)
-    {
-        long ticksPerHalfHour = TimeSpan.FromMinutes(30).Ticks;
-        return new DateTimeOffset(value.Ticks - (value.Ticks % ticksPerHalfHour), value.Offset);
     }
 }

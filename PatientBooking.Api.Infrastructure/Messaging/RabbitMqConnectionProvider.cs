@@ -3,6 +3,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using PatientBooking.Api.Common.Models.Config;
 using RabbitMQ.Client;
+using RabbitMQ.Client.Exceptions;
 
 namespace PatientBooking.Api.Infrastructure.Messaging;
 
@@ -93,7 +94,13 @@ public sealed class RabbitMqConnectionProvider(
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            logger.RabbitMqConnectFailed(ex);
+            // An unreachable broker is expected, so log its cause without the stack trace.
+            logger.RabbitMqConnectFailed(
+                ex is BrokerUnreachableException ? null : ex,
+                settings.Value.HostName,
+                settings.Value.Port,
+                ex.GetBaseException().Message
+            );
             _lastFailureUtc = clock.GetUtcNow();
             return null;
         }

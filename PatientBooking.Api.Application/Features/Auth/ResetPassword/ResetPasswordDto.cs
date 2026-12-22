@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.ComponentModel.DataAnnotations;
 using System.Text;
+using PatientBooking.Api.Application.Abstractions.Identity;
 
 namespace PatientBooking.Api.Application.Features.Auth.ResetPassword;
 
@@ -19,6 +20,6 @@ public class ResetPasswordDto
     public string Token { get; set; } = string.Empty;
 
     /// <summary>Replacement password (15 to 128 characters, any character classes, and not found in known breaches).</summary>
-    [Required]
+    [Required, MaxLength(PasswordPolicy.MaximumUtf16Length)]
     public string NewPassword { get; set; } = string.Empty;
 }

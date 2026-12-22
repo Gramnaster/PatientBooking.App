@@ -20,6 +20,8 @@ public sealed class ArchitectureTests
 
     private const string NpgsqlNamespace = @"^Npgsql(\.|$)";
     private const string EfCoreNamespace = @"^Microsoft\.EntityFrameworkCore(\.|$)";
+    private const string SignalRNamespace = @"^Microsoft\.AspNetCore\.SignalR(\.|$)";
+    private const string MessagePackNamespace = @"^MessagePack(\.|$)";
 
     // Identity types sit in Microsoft.Extensions.Identity.* assemblies under the Microsoft.AspNetCore.Identity namespace, so exclude them.
     private const string AspNetCoreWebNamespace = @"^Microsoft\.AspNetCore\.(?!Identity(\.|$))";
@@ -90,7 +92,33 @@ public sealed class ArchitectureTests
         );
     }
 
+    [Fact]
+    public void RealtimeAndProvider_InnerLayers_NeverReferenceSignalRMessagePackOrNpgsql()
+    {
+        AssertNoViolations(
+            Types()
+                .That()
+                .ResideInAssembly(ApplicationAssembly)
+                .Should()
+                .NotDependOnAnyTypesThat()
+                .ResideInNamespaceMatching(SignalRNamespace)
+                .AndShould()
+                .NotDependOnAnyTypesThat()
+                .ResideInNamespaceMatching(MessagePackNamespace)
+        );
+        AssertNoViolations(
+            Types()
+                .That()
+                .ResideInAssembly(DomainAssembly)
+                .Should()
+                .NotDependOnAnyTypesThat()
+                .ResideInNamespaceMatching(NpgsqlNamespace)
+        );
+    }
+
     [Theory]
+    [InlineData("Api", "SignalR namespace")]
+    [InlineData("Api", "MessagePack namespace")]
     [InlineData("Api", "Infrastructure assembly")]
     [InlineData("Infrastructure", "EF Core namespace")]
     [InlineData("Infrastructure", "Npgsql namespace")]
@@ -109,6 +137,8 @@ public sealed class ArchitectureTests
         IArchRule rule = target switch
         {
             "Infrastructure assembly" => from.NotDependOnAnyTypesThat().ResideInAssembly(InfrastructureAssembly),
+            "SignalR namespace" => from.NotDependOnAnyTypesThat().ResideInNamespaceMatching(SignalRNamespace),
+            "MessagePack namespace" => from.NotDependOnAnyTypesThat().ResideInNamespaceMatching(MessagePackNamespace),
             "EF Core namespace" => from.NotDependOnAnyTypesThat().ResideInNamespaceMatching(EfCoreNamespace),
             "Npgsql namespace" => from.NotDependOnAnyTypesThat().ResideInNamespaceMatching(NpgsqlNamespace),
             "ASP.NET Core web namespace" =>

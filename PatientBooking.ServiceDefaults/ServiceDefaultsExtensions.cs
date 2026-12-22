@@ -65,6 +65,8 @@ public static class ServiceDefaultsExtensions
                 tracing => tracing
                     // ASP.NET Core 11 emits the OTel HTTP server span natively, so no instrumentation package.
                     .AddSource("Microsoft.AspNetCore")
+                    // Hub method spans.
+                    .AddSource("Microsoft.AspNetCore.SignalR.Server")
                     // RabbitMQ.Client 7.x emits native publish and consume spans.
                     .AddSource("RabbitMQ.Client.Publisher", "RabbitMQ.Client.Subscriber")
                     .AddHttpClientInstrumentation()
@@ -75,6 +77,7 @@ public static class ServiceDefaultsExtensions
                     .AddMeter(
                         "Microsoft.AspNetCore.Hosting",
                         "Microsoft.AspNetCore.Server.Kestrel",
+                        "Microsoft.AspNetCore.Http.Connections",
                         "Microsoft.AspNetCore.Routing",
                         "Microsoft.AspNetCore.Diagnostics",
                         "Microsoft.AspNetCore.RateLimiting",

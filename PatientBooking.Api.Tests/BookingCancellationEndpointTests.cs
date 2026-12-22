@@ -56,8 +56,7 @@ public sealed class BookingCancellationEndpointTests(BookingEndpointTestFixture 
 
         Assert.Equal(HttpStatusCode.NoContent, cancelResponse.StatusCode);
 
-        // The filtered unique index on (ClinicId, AppointmentStartUtc) only covers active rows, so
-        // the cancelled booking's exact slot should now be free for a new booking.
+        // The slot exclusion constraint only covers active rows, so the cancelled slot is free again.
         GetBookingDto rebooked = await CreateBookingAsync(client, appointment, ct);
         Assert.NotEqual(created.Id, rebooked.Id);
     }
@@ -182,7 +181,7 @@ public sealed class BookingCancellationEndpointTests(BookingEndpointTestFixture 
             Content = JsonContent.Create(new CreateBookingDto
             {
                 ClinicId = fixture.ClinicId,
-                AppointmentStartUtc = RoundDownToHalfHour(appointmentStartUtc)
+                AppointmentStartUtc = ToBookableStart(appointmentStartUtc)
             }),
         };
         request.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
@@ -197,10 +196,11 @@ public sealed class BookingCancellationEndpointTests(BookingEndpointTestFixture 
         return (await response.Content.ReadFromJsonAsync<GetBookingDto>(JsonOptions, ct))!;
     }
 
-    // CreateBookingDto requires AppointmentStartUtc on a half-hour boundary.
-    private static DateTimeOffset RoundDownToHalfHour(DateTimeOffset value)
+    // Rounds down to a half hour. A 30 minute visit must end on its start date, so 23:30 moves to 23:00.
+    private static DateTimeOffset ToBookableStart(DateTimeOffset value)
     {
         long ticksPerHalfHour = TimeSpan.FromMinutes(30).Ticks;
-        return new DateTimeOffset(value.Ticks - (value.Ticks % ticksPerHalfHour), value.Offset);
+        DateTimeOffset start = new(value.Ticks - (value.Ticks % ticksPerHalfHour), value.Offset);
+        return start.TimeOfDay == new TimeSpan(23, 30, 0) ? start.AddMinutes(-30) : start;
     }
 }

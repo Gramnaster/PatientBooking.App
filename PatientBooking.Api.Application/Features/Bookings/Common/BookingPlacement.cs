@@ -4,6 +4,7 @@ using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 using PatientBooking.Api.Application.Abstractions.Persistence;
+using PatientBooking.Api.Application.Abstractions.Realtime;
 using PatientBooking.Api.Application.Messaging;
 using PatientBooking.Api.Common.Results;
 using PatientBooking.Api.Domain;
@@ -12,7 +13,12 @@ namespace PatientBooking.Api.Application.Features.Bookings.Common;
 
 // Booking creation shared by the patient and clinic-staff slices: idempotency, slot checks,
 // booking-number allocation, and the confirmation outbox row in one transaction.
-public sealed class BookingPlacement(IPatientBookingDbContext patientBookingDbContext, TimeProvider clock)
+public sealed class BookingPlacement(
+    IPatientBookingDbContext patientBookingDbContext,
+    IPersistenceErrorClassifier errorClassifier,
+    BookingRealtimePublisher publisher,
+    TimeProvider clock
+)
 {
     private const int MaxBookingNumberAttempts = 3;
 
@@ -21,96 +27,135 @@ public sealed class BookingPlacement(IPatientBookingDbContext patientBookingDbCo
         int patientId,
         DateTimeOffset appointmentStartUtc,
         string idempotencyKey,
+        int? durationMinutes,
         CancellationToken ct
     )
     {
-        // Same key → Same result. Scoped to caller's own PatientId, as guard for request that made it.
-        GetBookingDto? existing = await FindByIdempotencyKeyAsync(idempotencyKey, patientId, ct);
+        // Same key → Same result. Scoped to patient and clinic, so staff never replay another clinic's booking.
+        GetBookingDto? existing = await FindByIdempotencyKeyAsync(idempotencyKey, patientId, clinicId, ct);
         if (existing is not null)
         {
             return new Success<GetBookingDto>(existing);
         }
 
-        // Normalize so DayOfWeek/TimeOfDay checks aren't skewed by the client's Offset.
-        appointmentStartUtc = appointmentStartUtc.ToUniversalTime();
-        if (await ValidateAppointmentSlotAsync(clinicId, appointmentStartUtc, ct) is { } invalid)
+        int duration = durationMinutes ?? Booking.DefaultDurationMinutes;
+        if (Booking.ValidateDuration(duration) is { } invalidDuration)
         {
-            return invalid;
+            return invalidDuration;
         }
 
-        // First-time surcharge is scoped per clinic. Patient can be "new patient" at more than one clinic.
-        // Redone on every retry attempt so a concurrent request that wins the race is picked ip by the next attempt
-        // instead of double-charging the surcharge.
-        var appointmentDate = DateOnly.FromDateTime(appointmentStartUtc.UtcDateTime);
+        // Normalize so DayOfWeek/TimeOfDay checks aren't skewed by the client's Offset.
+        appointmentStartUtc = appointmentStartUtc.ToUniversalTime();
+        if (await ValidateAppointmentSlotAsync(clinicId, appointmentStartUtc, duration, ct) is { } invalidSlot)
+        {
+            return invalidSlot;
+        }
 
+        PlacementRequest request = new(clinicId, patientId, appointmentStartUtc, duration, idempotencyKey);
+        return await InsertWithConflictHandlingAsync(request, ct);
+    }
+
+    private async Task<Outcome<GetBookingDto>> InsertWithConflictHandlingAsync(
+        PlacementRequest request,
+        CancellationToken ct
+    )
+    {
         for (int attempt = 0; attempt < MaxBookingNumberAttempts; attempt++)
         {
-            bool isFirstTime =
-                !await patientBookingDbContext.Bookings.AnyAsync(
-                    b => b.PatientId == patientId && b.ClinicId == clinicId && b.DeletedAtUtc == null,
-                    ct
-                );
-
-            Booking booking = await BuildBookingAsync(
-                clinicId,
-                patientId,
-                appointmentStartUtc,
-                idempotencyKey,
-                isFirstTime,
-                appointmentDate,
-                ct
-            );
-            await patientBookingDbContext.Bookings.AddAsync(booking, ct);
-
-            // Booking insert and its outbox row commit together - a crash between them rolls both
-            // back rather than leaving a booking with no notification. On the caller's next attempt
-            // with the same idempotency key, the short-circuit above finds nothing and safely retries.
-            await using IDbContextTransaction transaction = await patientBookingDbContext.Database.BeginTransactionAsync(
-                ct
-            );
-
             try
             {
-                await patientBookingDbContext.SaveChangesAsync(ct);
+                return new Success<GetBookingDto>(await InsertAsync(request, ct));
             }
-            catch (DbUpdateException) when (attempt < MaxBookingNumberAttempts - 1)
+            catch (DbUpdateException ex) when (errorClassifier.Classify(
+                ex
+            ) is var conflict and not PersistenceConflictKind.None)
             {
-                // BookNumber race; self-heals - the next loop re-allocates
-                // If some slot conflict on (ClinicId, AppointmentStartUtc), goes below instead
+                // The failed transaction is already disposed; an aborted one would reject this lookup (25P02).
                 patientBookingDbContext.ChangeTracker.Clear();
-                continue;
-            }
-            catch (DbUpdateException)
-            {
-                return BookingErrors.SlotUnavailable;
-            }
 
-            GetBookingDto created = await ProjectByIdAsync(booking.Id, ct);
-            string? patientEmail = await patientBookingDbContext
-                .Patients
-                .Where(p => p.Id == patientId)
-                .Select(p => p.User!.Email)
-                .FirstOrDefaultAsync(ct);
+                // PostgreSQL checks indexes in OID order, so a same-key replay can surface as any conflict.
+                GetBookingDto? replayed = await FindByIdempotencyKeyAsync(
+                    request.IdempotencyKey,
+                    request.PatientId,
+                    request.ClinicId,
+                    ct
+                );
+                if (replayed is not null)
+                {
+                    return new Success<GetBookingDto>(replayed);
+                }
 
-            if (!string.IsNullOrWhiteSpace(patientEmail))
-            {
-                await EnqueueConfirmationAsync(patientEmail, created, ct);
-                await patientBookingDbContext.SaveChangesAsync(ct);
+                // Only these can heal on a fresh attempt.
+                if (
+                    conflict is not (PersistenceConflictKind.BookingNumberConflict or PersistenceConflictKind.FirstTimeBookingConflict or PersistenceConflictKind.Deadlock)
+                )
+                {
+                    return BookingErrors.SlotUnavailable;
+                }
             }
-
-            await transaction.CommitAsync(ct);
-            return new Success<GetBookingDto>(created);
         }
 
         return BookingErrors.SlotUnavailable;
     }
 
-    private Task<GetBookingDto?> FindByIdempotencyKeyAsync(string idempotencykey, int id, CancellationToken ct)
+    // Booking and outbox row commit together; any exception disposes the transaction and rolls both back.
+    private async Task<GetBookingDto> InsertAsync(PlacementRequest request, CancellationToken ct)
+    {
+        // First-time surcharge is per clinic, and re-read on every attempt so a lost race isn't double-charged.
+        bool isFirstTime =
+            !await patientBookingDbContext.Bookings.AnyAsync(
+                b => b.PatientId == request.PatientId && b.ClinicId == request.ClinicId && b.DeletedAtUtc == null,
+                ct
+            );
+
+        Booking booking = await BuildBookingAsync(request, isFirstTime, ct);
+        await patientBookingDbContext.Bookings.AddAsync(booking, ct);
+
+        await using IDbContextTransaction transaction = await patientBookingDbContext.Database.BeginTransactionAsync(
+            ct
+        );
+        await patientBookingDbContext.SaveChangesAsync(ct);
+
+        GetBookingDto created = await ProjectByIdAsync(booking.Id, ct);
+        var recipient = await patientBookingDbContext
+            .Patients
+            .Where(p => p.Id == request.PatientId)
+            .Select(p => new { p.UserId, p.User!.Email })
+            .FirstAsync(ct);
+
+        if (!string.IsNullOrWhiteSpace(recipient.Email))
+        {
+            await EnqueueConfirmationAsync(recipient.Email, created, ct);
+            await patientBookingDbContext.SaveChangesAsync(ct);
+        }
+
+        await transaction.CommitAsync(ct);
+
+        // Only a committed insert publishes. An idempotent replay created nothing.
+        await publisher.PublishAsync(
+            new BookingStateChangedNotification(
+                booking.ClinicId,
+                booking.AppointmentDateUtc,
+                booking.Id,
+                booking.BookingNumber,
+                booking.Status,
+                recipient.UserId
+            )
+        );
+        return created;
+    }
+
+    private Task<GetBookingDto?> FindByIdempotencyKeyAsync(
+        string idempotencyKey,
+        int patientId,
+        int clinicId,
+        CancellationToken ct
+    )
     {
         return patientBookingDbContext
             .Bookings
             .AsNoTracking()
-            .Where(b => b.IdempotencyKey == idempotencykey && b.PatientId == id)
+            .Where(b => b.IdempotencyKey == idempotencyKey && b.PatientId == patientId && b.ClinicId == clinicId)
             .ProjectToGetBookingDto()
             .FirstOrDefaultAsync(ct);
     }
@@ -125,26 +170,20 @@ public sealed class BookingPlacement(IPatientBookingDbContext patientBookingDbCo
             .FirstAsync(ct);
     }
 
-    private async Task<Booking> BuildBookingAsync(
-        int clinicId,
-        int patientId,
-        DateTimeOffset appointmentStartUtc,
-        string idempotencyKey,
-        bool isFirstTime,
-        DateOnly appointmentDate,
-        CancellationToken ct
-    )
+    private async Task<Booking> BuildBookingAsync(PlacementRequest request, bool isFirstTime, CancellationToken ct)
     {
-        string bookingNumber = await AllocateBookingNumberAsync(clinicId, appointmentDate, ct);
+        var appointmentDate = DateOnly.FromDateTime(request.AppointmentStartUtc.UtcDateTime);
+        string bookingNumber = await AllocateBookingNumberAsync(request.ClinicId, appointmentDate, ct);
 
         return Booking.Create(
-            clinicId,
-            patientId,
+            request.ClinicId,
+            request.PatientId,
             bookingNumber,
-            appointmentStartUtc,
-            idempotencyKey,
+            request.AppointmentStartUtc,
+            request.IdempotencyKey,
             isFirstTime,
-            clock.GetUtcNow()
+            clock.GetUtcNow(),
+            request.DurationMinutes
         );
     }
 
@@ -169,6 +208,7 @@ public sealed class BookingPlacement(IPatientBookingDbContext patientBookingDbCo
     private async Task<AppError?> ValidateAppointmentSlotAsync(
         int clinicId,
         DateTimeOffset appointmentStartUtc,
+        int durationMinutes,
         CancellationToken ct
     )
     {
@@ -186,13 +226,21 @@ public sealed class BookingPlacement(IPatientBookingDbContext patientBookingDbCo
             return ClinicErrors.NotFound(clinicId);
         }
 
-        // AppointmentStartUtc's DayOfWeek and TimeOfDay are compared vs. clinic's hours
+        // TimeOnly wraps at midnight, so an end on the next date would compare as early.
+        TimeSpan endOfAppointment = appointmentStartUtc.TimeOfDay + TimeSpan.FromMinutes(durationMinutes);
+        if (endOfAppointment >= TimeSpan.FromDays(1))
+        {
+            return BookingErrors.ClinicClosed;
+        }
+
+        // The whole appointment must fit inside the clinic's hours for that UTC day.
         DayOfWeek appointmentDayOfWeek = appointmentStartUtc.DayOfWeek;
-        var appointmentTimeOfDay = TimeOnly.FromTimeSpan(appointmentStartUtc.TimeOfDay);
+        var startTime = TimeOnly.FromTimeSpan(appointmentStartUtc.TimeOfDay);
+        var endTime = TimeOnly.FromTimeSpan(endOfAppointment);
 
         bool isWithinOperatingHours = await patientBookingDbContext.ClinicOperatingHours.AnyAsync(
             h => h.ClinicId == clinicId && h.DayOfWeek == appointmentDayOfWeek && h.OpenTime != null && h.CloseTime !=
-                null && appointmentTimeOfDay >= h.OpenTime && appointmentTimeOfDay < h.CloseTime,
+                null && startTime >= h.OpenTime && endTime <= h.CloseTime,
             ct
         );
         if (!isWithinOperatingHours)
@@ -239,4 +287,12 @@ public sealed class BookingPlacement(IPatientBookingDbContext patientBookingDbCo
             CultureInfo.InvariantCulture,
             $"Hi {WebUtility.HtmlEncode(bookingDto.PatientFullName)}, your booking {WebUtility.HtmlEncode(bookingDto.BookingNumber)} at {WebUtility.HtmlEncode(bookingDto.ClinicName)} is confirmed for {bookingDto.AppointmentStartUtc.UtcDateTime:yyyy-MM-dd HH:mm} UTC. Total: PHP {bookingDto.TotalPrice:N2}."
         ));
+
+    private sealed record PlacementRequest(
+        int ClinicId,
+        int PatientId,
+        DateTimeOffset AppointmentStartUtc,
+        int DurationMinutes,
+        string IdempotencyKey
+    );
 }

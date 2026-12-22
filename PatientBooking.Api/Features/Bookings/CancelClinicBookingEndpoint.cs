@@ -17,7 +17,7 @@ internal sealed class CancelClinicBookingEndpoint : IEndpoint
             .WithName("CancelClinicBooking")
             .WithSummary("Cancels one of a clinic's bookings.")
             .WithDescription(
-                "Cancels a booking belonging to the specified clinic. Accessible to Admins for any clinic or Employees for their assigned clinic. Returns 400 for invalid route identifiers, 401 when unauthenticated, 403 when lacking Admin or clinic Employee access, 404 when the booking is not found (bookings.not-found), and 409 when already cancelled (bookings.already-cancelled) or the cancellation window has closed (bookings.cancellation-window-closed)."
+                "Cancels a booking belonging to the specified clinic. Accessible to Admins for any clinic or Employees for their assigned clinic. Returns 400 for invalid route identifiers, 401 when unauthenticated, 403 when lacking Admin or clinic Employee access, 404 when the booking is not found (bookings.not-found), and 409 when already cancelled (bookings.already-cancelled), the booking's status no longer allows cancelling (bookings.invalid-status-transition), or the cancellation window has closed (bookings.cancellation-window-closed)."
             )
             .WithTags("ClinicBooking")
             .ProducesProblem(StatusCodes.Status400BadRequest)

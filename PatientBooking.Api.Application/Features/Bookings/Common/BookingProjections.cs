@@ -20,6 +20,7 @@ internal static class BookingProjections
                 FormatPatientName(b.Patient!.User!.LastName, b.Patient.User.FirstName),
                 b.Clinic!.Name
             )
+            { AppointmentEndUtc = b.AppointmentEndUtc, Status = b.Status }
         );
 
     // Run after materialization so EF decrypts each column before combining the names.

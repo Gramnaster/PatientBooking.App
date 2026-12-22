@@ -25,7 +25,11 @@ internal static class BindingFailureFilterFactory
                         item.Parameter.Position,
                         item.Source!.Value.Key,
                         item.Parameter.Name!,
-                        item.Source.Value.IsBody
+                        item.Source.Value.IsBody,
+                        // A value type that failed to bind arrives as its default, never as null.
+                        item.Parameter.ParameterType.IsValueType
+                            ? Activator.CreateInstance(item.Parameter.ParameterType)
+                            : null
                     )
                 ),
         ];
@@ -39,7 +43,11 @@ internal static class BindingFailureFilterFactory
     {
         RequiredParameter[] missing =
         [
-            .. required.Where(parameter => invocation.Arguments[parameter.Position] is null)
+            .. required.Where(
+                parameter => invocation.Arguments[parameter.Position] is not { } value || value.Equals(
+                    parameter.UnboundValue
+                )
+            )
         ];
         bool bodyMissing = missing.Any(parameter => parameter.IsBody);
 
@@ -90,5 +98,5 @@ internal static class BindingFailureFilterFactory
             ? Nullable.GetUnderlyingType(parameter.ParameterType) is null
             : nullability.Create(parameter).WriteState == NullabilityState.NotNull;
 
-    private sealed record RequiredParameter(int Position, string Key, string Name, bool IsBody);
+    private sealed record RequiredParameter(int Position, string Key, string Name, bool IsBody, object? UnboundValue);
 }

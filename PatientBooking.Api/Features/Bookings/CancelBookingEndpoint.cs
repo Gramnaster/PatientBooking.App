@@ -15,7 +15,7 @@ internal sealed class CancelBookingEndpoint : IEndpoint
             .WithName("CancelBooking")
             .WithSummary("Cancels one of the caller's own bookings, freeing the appointment slot for others to book.")
             .WithDescription(
-                "Cancels one of the authenticated Patient's own bookings and frees the slot. Returns 400 for an invalid booking id, 401 when unauthenticated, 403 without a Patient profile (bookings.patient-profile-missing), 404 when the booking does not exist or belongs to another patient (bookings.not-found), and 409 when already cancelled (bookings.already-cancelled) or less than 6 hours remain (bookings.cancellation-window-closed)."
+                "Cancels one of the authenticated Patient's own bookings and frees the slot. Returns 400 for an invalid booking id, 401 when unauthenticated, 403 without a Patient profile (bookings.patient-profile-missing), 404 when the booking does not exist or belongs to another patient (bookings.not-found), and 409 when already cancelled (bookings.already-cancelled), the booking's status no longer allows cancelling (bookings.invalid-status-transition), or less than 6 hours remain (bookings.cancellation-window-closed)."
             )
             .WithTags("Booking")
             .ProducesProblem(StatusCodes.Status400BadRequest)
@@ -33,7 +33,7 @@ internal sealed class CancelBookingEndpoint : IEndpoint
     /// <param name="ct">Cancellation token.</param>
     /// <response code="204">Cancelled.</response>
     /// <response code="404">No such booking or it belongs to another patient.</response>
-    /// <response code="409">Already cancelled, or less than 6 hours remain before the appointment.</response>
+    /// <response code="409">Already cancelled, past check-in, or less than 6 hours remain before the appointment.</response>
     internal static async Task<Results<NoContent, ProblemHttpResult>> HandleAsync(
         [Description("Booking identifier to cancel (the booking id, not bookingNumber).")] int id,
         CancelBookingHandler handler,
