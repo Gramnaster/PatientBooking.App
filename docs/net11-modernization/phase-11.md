@@ -92,12 +92,12 @@ Design: [ADR 014](../decisions/014-rabbitmq-waitlist-and-outbox-separation.md). 
 | OpenAPI | 3.2.0, 55 operations, 43 schemas, 0 unapproved breaking changes |
 | Endpoint map | 55 routes, 0 unmarked |
 | Migration | `20261222160124_AddWaitlistAndWorkflowOutbox`, additive, no pending model changes |
-| Full suite | 504/504, 0 failed, 0 skipped, 15m 36s (one process) |
+| Full suite | 523/523, 0 failed, 0 skipped (after the review fixes) |
 | Compose files | both pass `docker compose config` with placeholder variables |
-| Commit | `bc8c692` |
-| CI run | `51242192319`: `build` (504/504) and `deploy-staging` passed on attempt 1. `deploy-production` waits for JP's approval |
-| Image | `ghcr.io/gramnaster/patientbooking-api@sha256:e894dcea3699a7a12615a9de691f4f806c028d89fa3ad2a78b448a4261dd8cf9` |
-| Staging smoke | `/health/ready` 200, `/api/clinic` 200, unauthenticated `/api/waitlist/mine` 401, OpenAPI 3.2.0 with 55 operations |
+| Commit | `bc8c692`, review fixes `0d91f3c` |
+| CI run | `51300265386`: `build` (523/523) and `deploy-staging` passed. `deploy-production` waits for JP's approval |
+| Image | `ghcr.io/gramnaster/patientbooking-api@sha256:b61ad9fe8ab812d32cab4ce4f141756d3dce282a97e7b0bf6b23d3dda278d0cf` |
+| Staging smoke (on `bc8c692`, not repeated) | `/health/ready` 200, `/api/clinic` 200, unauthenticated `/api/waitlist/mine` 401, OpenAPI 3.2.0 with 55 operations |
 | Staging migration | Applied (`inferred`: the staging API starts only after the migrator exits 0) |
 
 The waitlist flow was not exercised with a signed-in user on staging.
@@ -112,7 +112,19 @@ measurement (the under 50 ms target is unverified), and the failed-queue replay 
 - Race tests hold a row lock instead of installing a PostgreSQL trigger.
 - An offer email is dropped if its offer has already expired.
 
+**Review fixes (`0d91f3c`):** accept claims only the offer it is booking. Deleted and unconfirmed accounts get no
+cancellation or offer email, and deleted patients are hidden from the clinic list. The `waitlist:` idempotency-key
+prefix is reserved. A concurrent double accept returns the same booking, and the overlap check reads one snapshot.
+The matching worker serializes settlements and drains before closing. Only a broker outage stops the dispatcher,
+and a row rejected 20 times is quarantined.
+
 **Known gaps:**
+
+- A broker nack on an open channel counts as a rejection, so sustained nacks can quarantine healthy outbox rows
+  after about 8 minutes (`inferred`). Quarantined rows need a manual database reset.
+- Accept does not send which offer the patient saw, so a delayed click can accept a newer offer.
+- Staff-created booking confirmations can still reach unconfirmed or soft-deleted user accounts.
+- Worker drain, settlement serialization, and the exhausted-claim branch have no dedicated tests.
 
 - An offer does not hold the slot. If someone books it first, accept returns `409 bookings.slot-unavailable`.
 - A re-offer covers the window that was offered, so time left over from a longer freed slot is not offered again.
