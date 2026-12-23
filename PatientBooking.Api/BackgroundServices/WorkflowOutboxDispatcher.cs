@@ -153,6 +153,10 @@ public sealed class WorkflowOutboxDispatcher(
                 case WorkflowPublishResult.Rejected:
                     RecordRejection(message);
                     break;
+                case WorkflowPublishResult.Nacked:
+                    // No attempt counted. The batch goes on, so a full queue cannot starve rows bound elsewhere.
+                    message.DeferDispatch(PublishFailedError, clock.GetUtcNow() + MaxBackoff);
+                    break;
                 default:
                     // The rest stay due now, so they all go out as soon as the broker returns.
                     message.DeferDispatch(PublishFailedError, clock.GetUtcNow() + UnavailableDelay);

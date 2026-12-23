@@ -167,6 +167,42 @@ public sealed class MessagingTestFixture : IAsyncLifetime
         await channel.QueuePurgeAsync(WorkflowTopology.MatchingFailedQueueName, ct);
     }
 
+    // Drops the queue and whatever it still holds. The next topology declaration recreates it.
+    public async Task DeleteOfferExpiryQueueAsync(CancellationToken ct)
+    {
+        ConnectionFactory factory = BuildConnectionFactory();
+        await using IConnection connection = await factory.CreateConnectionAsync(ct);
+        await using IChannel channel = await connection.CreateChannelAsync(cancellationToken: ct);
+        await channel.QueueDeleteAsync(WorkflowTopology.OfferExpiryQueueName, cancellationToken: ct);
+    }
+
+    // A one-message cap makes the broker nack further publishes, because the workflow queues use reject-publish.
+    public async Task CapQueueAsync(string queue, CancellationToken ct)
+    {
+        Dictionary<string, object> policy = new(StringComparer.Ordinal)
+        {
+            ["pattern"] = $"^{queue}$",
+            ["definition"] = new Dictionary<string, object>(StringComparer.Ordinal) { ["max-length"] = 1 },
+            ["apply-to"] = "queues",
+        };
+        using StringContent content = new(JsonSerializer.Serialize(policy), Encoding.UTF8, "application/json");
+        using HttpResponseMessage response = await rabbitMqManagementApi.PutAsync(
+            new Uri("/api/policies/%2f/test-queue-cap", UriKind.Relative),
+            content,
+            ct
+        );
+        response.EnsureSuccessStatusCode();
+    }
+
+    public async Task UncapQueueAsync(CancellationToken ct)
+    {
+        using HttpResponseMessage response = await rabbitMqManagementApi.DeleteAsync(
+            new Uri("/api/policies/%2f/test-queue-cap", UriKind.Relative),
+            ct
+        );
+        response.EnsureSuccessStatusCode();
+    }
+
     // Removes and returns everything ready in the queue as (message id, body) pairs, in queue order.
     public async Task<List<(string? MessageId, string Body)>> DrainQueueAsync(string queue, CancellationToken ct)
     {

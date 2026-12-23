@@ -20,6 +20,11 @@ public static class WaitlistErrors
         "The waitlist entry's current status does not allow this action."
     );
 
+    public static ConflictError OfferChanged { get; } = new(
+        "waitlist.offer-changed",
+        "The offer changed since you last saw it. Reload your waitlist and accept again."
+    );
+
     public static ConflictError OfferExpired { get; } = new("waitlist.offer-expired", "This offer has expired.");
 
     public static ConflictError OfferStillActive { get; } = new(

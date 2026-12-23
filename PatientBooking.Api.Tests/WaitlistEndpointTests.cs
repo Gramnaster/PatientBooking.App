@@ -6,6 +6,7 @@ using System.Text.Json.Serialization;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
+using PatientBooking.Api.Application.Abstractions.Persistence;
 using PatientBooking.Api.Application.Features.Bookings.Common;
 using PatientBooking.Api.Application.Features.Bookings.CreateBooking;
 using PatientBooking.Api.Application.Features.Bookings.CreateClinicBooking;
@@ -232,6 +233,112 @@ public sealed class WaitlistEndpointTests(BookingEndpointTestFixture fixture)
     }
 
     [Fact]
+    public async Task AcceptWaitlistOffer_SeenExpiry_BooksOnlyTheMatchingOffer()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        int clinicId = await fixture.CreateClinicAsync(ct);
+        (HttpClient client, _) = await fixture.CreatePatientClientAsync("Pia", "Dieciseis", ct);
+        WaitlistEntryDto joined = await JoinAsync(client, clinicId, ct);
+        await OfferAsync(joined.Id, ct);
+        WaitlistEntryDto listed = Assert.Single(
+            (await client.GetFromJsonAsync<List<WaitlistEntryDto>>(
+                new Uri("/api/waitlist/mine", UriKind.Relative),
+                JsonOptions,
+                ct
+            ))!
+        );
+        DateTimeOffset seen = listed.OfferExpiresAtUtc!.Value;
+        Uri accept = new($"/api/waitlist/{joined.Id}/accept", UriKind.Relative);
+
+        using HttpResponseMessage stale = await client.PostAsJsonAsync(
+            accept,
+            new { offerExpiresAtUtc = seen.AddMilliseconds(-1) },
+            ct
+        );
+        await AssertProblemAsync(stale, HttpStatusCode.Conflict, "waitlist.offer-changed", ct);
+        Assert.Equal(WaitlistStatus.Offered, (await FindEntryAsync(joined.Id, ct)).Status);
+
+        // The same instant written with another offset still matches, and so does a replay.
+        var body = new { offerExpiresAtUtc = seen.ToOffset(TimeSpan.FromHours(8)) };
+        using HttpResponseMessage first = await client.PostAsJsonAsync(accept, body, ct);
+        using HttpResponseMessage replay = await client.PostAsJsonAsync(accept, body, ct);
+
+        Assert.Equal((await ReadBookingAsync(first, ct)).Id, (await ReadBookingAsync(replay, ct)).Id);
+    }
+
+    [Fact]
+    public async Task AcceptWaitlistOffer_MillisecondTruncatedExpiry_BooksSlot()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        int clinicId = await fixture.CreateClinicAsync(ct);
+        (HttpClient client, _) = await fixture.CreatePatientClientAsync("Tess", "Milli", ct);
+        WaitlistEntryDto joined = await JoinAsync(client, clinicId, ct);
+
+        // Gives the stored expiry digits below the millisecond.
+        long now = TimeProvider.System.GetUtcNow().UtcTicks;
+        DateTimeOffset offeredAt = new(now - (now % TimeSpan.TicksPerSecond) + 1_234_560, TimeSpan.Zero);
+        await OfferAsync(joined.Id, ct, offeredAt);
+        DateTimeOffset stored = (await FindEntryAsync(joined.Id, ct)).OfferExpiresAtUtc!.Value;
+        DateTimeOffset echoed = DateTimeOffset.FromUnixTimeMilliseconds(stored.ToUnixTimeMilliseconds());
+        Assert.NotEqual(stored, echoed);
+
+        using HttpResponseMessage response = await client.PostAsJsonAsync(
+            new Uri($"/api/waitlist/{joined.Id}/accept", UriKind.Relative),
+            new { offerExpiresAtUtc = echoed },
+            ct
+        );
+
+        await ReadBookingAsync(response, ct);
+    }
+
+    // Numbering sorts as text, so once A999 and A1000 exist every attempt allocates A1000 again.
+    [Fact]
+    public async Task PlaceOfferAsync_AttemptsExhaustedAndOfferExpired_ReturnsOfferExpired()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        int clinicId = await fixture.CreateClinicAsync(ct);
+        (HttpClient client, _) = await fixture.CreatePatientClientAsync("Uma", "Agotado", ct);
+        WaitlistEntryDto joined = await JoinAsync(client, clinicId, ct);
+        await OfferAsync(joined.Id, ct);
+        WaitlistEntry offered = await FindEntryAsync(joined.Id, ct);
+        int otherPatientId = await fixture.CreatePatientProfileAsync(ct);
+        await using (PatientBookingDbContext seed = fixture.CreateRawDbContext())
+        {
+            DateTimeOffset now = TimeProvider.System.GetUtcNow();
+            seed.Bookings.AddRange(
+                Booking.Create(clinicId, otherPatientId, "A999", Slot.AddHours(3), "seed-999", true, now),
+                Booking.Create(clinicId, otherPatientId, "A1000", Slot.AddHours(4), "seed-1000", false, now)
+            );
+            await seed.SaveChangesAsync(ct);
+        }
+
+        await using AsyncServiceScope scope = fixture.Services.CreateAsyncScope();
+        ShiftableClock clock = new();
+        ExpiringClassifier classifier = new(
+            scope.ServiceProvider.GetRequiredService<IPersistenceErrorClassifier>(),
+            onThirdConflict: () => clock.Shift = TimeSpan.FromHours(1)
+        );
+        BookingPlacement placement = new(
+            scope.ServiceProvider.GetRequiredService<PatientBookingDbContext>(),
+            classifier,
+            scope.ServiceProvider.GetRequiredService<BookingRealtimePublisher>(),
+            clock
+        );
+
+        var placed = await placement.PlaceOfferAsync(
+            offered,
+            offered.OfferedSlotStartUtc!.Value,
+            offered.OfferExpiresAtUtc!.Value,
+            string.Create(CultureInfo.InvariantCulture, $"waitlist:{offered.Id}:{offered.OfferExpiresAtUtc.Value.UtcTicks}"),
+            ct
+        );
+
+        Assert.Equal(3, classifier.ConflictCount);
+        Assert.Equal(WaitlistErrors.OfferExpired, placed.Value);
+        Assert.Equal(WaitlistStatus.Offered, (await FindEntryAsync(joined.Id, ct)).Status);
+    }
+
+    [Fact]
     public async Task AcceptWaitlistOffer_NoOfferYet_ReturnsConflict()
     {
         CancellationToken ct = TestContext.Current.CancellationToken;
@@ -404,6 +511,102 @@ public sealed class WaitlistEndpointTests(BookingEndpointTestFixture fixture)
         Assert.Equal(winnerId, (await ReadBookingAsync(response, ct)).Id);
     }
 
+    // The offer is replaced after the request read it and before the claim.
+    [Theory]
+    [InlineData(true, "waitlist.offer-changed")]
+    [InlineData(false, "waitlist.invalid-status-transition")]
+    public async Task AcceptWaitlistOffer_OfferReplacedMidRequest_NamesTheChangeOnlyToACallerWhoSentOne(
+        bool sendsExpiry,
+        string code
+    )
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        int clinicId = await fixture.CreateClinicAsync(ct);
+        (HttpClient client, _) = await fixture.CreatePatientClientAsync("Rey", "Palit", ct);
+        WaitlistEntryDto joined = await JoinAsync(client, clinicId, ct);
+        await OfferAsync(joined.Id, ct);
+        DateTimeOffset seen = (await FindEntryAsync(joined.Id, ct)).OfferExpiresAtUtc!.Value;
+
+        await using NpgsqlConnection connection = await fixture.DataSource.OpenConnectionAsync(ct);
+        await using NpgsqlTransaction gate = await connection.BeginTransactionAsync(ct);
+        await using (NpgsqlCommand lockHours = new(
+            """LOCK TABLE "ClinicOperatingHours" IN ACCESS EXCLUSIVE MODE""",
+            connection
+        ))
+        {
+            await lockHours.ExecuteNonQueryAsync(ct);
+        }
+
+        async Task<HttpResponseMessage> SendAcceptAsync() =>
+            sendsExpiry
+                ? await client.PostAsJsonAsync(
+                    new Uri($"/api/waitlist/{joined.Id}/accept", UriKind.Relative),
+                    new { offerExpiresAtUtc = seen },
+                    ct
+                )
+                : await AcceptAsync(client, joined.Id, ct);
+
+        Task<HttpResponseMessage> accept = SendAcceptAsync();
+        await WaitForSessionBlockedByAsync(connection.ProcessID, ct);
+
+        await using (PatientBookingDbContext db = fixture.CreateRawDbContext())
+        {
+            WaitlistEntry entry = await db.WaitlistEntries.SingleAsync(e => e.Id == joined.Id, ct);
+            Assert.IsType<Common.Results.Success>(entry.ReturnToWaiting().Value);
+            DateTimeOffset now = TimeProvider.System.GetUtcNow();
+            Assert.IsType<Common.Results.Success>(entry.OfferSlot(Slot.AddHours(1), now.AddMinutes(20), now).Value);
+            await db.SaveChangesAsync(ct);
+        }
+
+        await gate.RollbackAsync(ct);
+        using HttpResponseMessage response = await accept;
+
+        await AssertProblemAsync(response, HttpStatusCode.Conflict, code, ct);
+    }
+
+    // Clients that send no body often still label it.
+    [Theory]
+    [InlineData("text/plain")]
+    [InlineData("application/x-www-form-urlencoded")]
+    public async Task AcceptWaitlistOffer_EmptyBodyWithNonJsonContentType_BooksSlot(string contentType)
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        int clinicId = await fixture.CreateClinicAsync(ct);
+        (HttpClient client, _) = await fixture.CreatePatientClientAsync("Vic", "Walang", ct);
+        WaitlistEntryDto joined = await JoinAsync(client, clinicId, ct);
+        await OfferAsync(joined.Id, ct);
+        using ByteArrayContent content = new([]);
+        content.Headers.ContentType = new(contentType);
+
+        using HttpResponseMessage response = await client.PostAsync(
+            new Uri($"/api/waitlist/{joined.Id}/accept", UriKind.Relative),
+            content,
+            ct
+        );
+
+        await ReadBookingAsync(response, ct);
+    }
+
+    [Fact]
+    public async Task AcceptWaitlistOffer_NonEmptyNonJsonBody_ReturnsUnsupportedMediaType()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        int clinicId = await fixture.CreateClinicAsync(ct);
+        (HttpClient client, _) = await fixture.CreatePatientClientAsync("Wil", "Teksto", ct);
+        WaitlistEntryDto joined = await JoinAsync(client, clinicId, ct);
+        await OfferAsync(joined.Id, ct);
+        using StringContent content = new("not json");
+
+        using HttpResponseMessage response = await client.PostAsync(
+            new Uri($"/api/waitlist/{joined.Id}/accept", UriKind.Relative),
+            content,
+            ct
+        );
+
+        Assert.Equal(HttpStatusCode.UnsupportedMediaType, response.StatusCode);
+        Assert.Equal(WaitlistStatus.Offered, (await FindEntryAsync(joined.Id, ct)).Status);
+    }
+
     [Theory]
     [InlineData(false, "waitlist:1:638000000000000000")]
     [InlineData(false, "WAITLIST:anything")]
@@ -490,6 +693,32 @@ public sealed class WaitlistEndpointTests(BookingEndpointTestFixture fixture)
         ))!;
 
         Assert.Equal(["Stays, Sam"], entries.Select(e => e.PatientFullName));
+    }
+
+    private sealed class ShiftableClock : TimeProvider
+    {
+        public TimeSpan Shift { get; set; }
+
+        public override DateTimeOffset GetUtcNow() => System.GetUtcNow() + Shift;
+    }
+
+    // Delegates to the real classifier and acts once the last booking attempt has failed.
+    private sealed class ExpiringClassifier(IPersistenceErrorClassifier inner, Action onThirdConflict)
+        : IPersistenceErrorClassifier
+    {
+        private readonly HashSet<DbUpdateException> _conflicts = [];
+
+        public int ConflictCount => _conflicts.Count;
+
+        public PersistenceConflictKind Classify(DbUpdateException exception)
+        {
+            if (_conflicts.Add(exception) && _conflicts.Count == 3)
+            {
+                onThirdConflict();
+            }
+
+            return inner.Classify(exception);
+        }
     }
 
     private async Task ChangeAccountAsync(string userId, string state, CancellationToken ct)

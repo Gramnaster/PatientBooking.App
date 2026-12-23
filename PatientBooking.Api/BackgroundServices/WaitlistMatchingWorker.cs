@@ -305,7 +305,7 @@ public sealed class WaitlistMatchingWorker(
     }
 
     // Serializes settlements on the shared channel and lets the consumer wait for its running handlers.
-    private sealed class DeliveryGate : IDisposable
+    internal sealed class DeliveryGate : IDisposable
     {
         // Only entered handlers and the consumer touch this, so it is safe to dispose after the drain.
         private readonly SemaphoreSlim _settling = new(1, 1);

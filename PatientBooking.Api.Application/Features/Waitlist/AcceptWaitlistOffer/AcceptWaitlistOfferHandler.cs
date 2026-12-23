@@ -15,7 +15,11 @@ public sealed class AcceptWaitlistOfferHandler(
     TimeProvider clock
 )
 {
-    public async Task<Outcome<GetBookingDto>> HandleAsync(int entryId, CancellationToken ct)
+    public async Task<Outcome<GetBookingDto>> HandleAsync(
+        int entryId,
+        AcceptWaitlistOfferDto? dto,
+        CancellationToken ct
+    )
     {
         Patient? patient = await currentPatient.FindAsync(ct);
         if (patient is null)
@@ -30,6 +34,17 @@ public sealed class AcceptWaitlistOfferHandler(
         if (entry is null)
         {
             return WaitlistErrors.NotFound(entryId);
+        }
+
+        // The patient may be looking at an earlier offer than the one now on the entry.
+        if (
+            dto?.OfferExpiresAtUtc is { } seen &&
+            entry is { Status: WaitlistStatus.Offered or WaitlistStatus.Claimed, OfferExpiresAtUtc: { } stored } && ToMillisecond(
+                seen
+            ) != ToMillisecond(stored)
+        )
+        {
+            return WaitlistErrors.OfferChanged;
         }
 
         // A claimed entry goes on to placement, where the offer's key replays the booking it produced.
@@ -61,8 +76,37 @@ public sealed class AcceptWaitlistOfferHandler(
             await ReturnToWaitingIfTakenAsync(entry.Id, offerExpiry, ct);
         }
 
+        // The offer can also be replaced between the read above and the claim.
+        if (
+            dto?.OfferExpiresAtUtc is not null &&
+            placed.Value is AppError lost && lost == WaitlistErrors.InvalidStatusTransition && await IsOfferReplacedAsync(
+                entry.Id,
+                slotStart,
+                offerExpiry,
+                ct
+            )
+        )
+        {
+            return WaitlistErrors.OfferChanged;
+        }
+
         return placed;
     }
+
+    private Task<bool> IsOfferReplacedAsync(
+        int entryId,
+        DateTimeOffset slotStart,
+        DateTimeOffset offerExpiry,
+        CancellationToken ct
+    ) =>
+        patientBookingDbContext.WaitlistEntries.AnyAsync(
+            e => e.Id == entryId && (e.Status == WaitlistStatus.Offered || e.Status == WaitlistStatus.Claimed) &&
+                (e.OfferExpiresAtUtc != offerExpiry || e.OfferedSlotStartUtc != slotStart),
+            ct
+        );
+
+    // A JavaScript Date keeps only milliseconds.
+    private static long ToMillisecond(DateTimeOffset value) => value.UtcTicks / TimeSpan.TicksPerMillisecond;
 
     // SlotUnavailable also covers exhausted retries, so the offer is only withdrawn when a booking really holds the slot.
     private async Task ReturnToWaitingIfTakenAsync(int entryId, DateTimeOffset offerExpiry, CancellationToken ct)

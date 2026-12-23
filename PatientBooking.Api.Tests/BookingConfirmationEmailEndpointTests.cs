@@ -89,4 +89,43 @@ public sealed class BookingConfirmationEmailEndpointTests(BookingEndpointTestFix
         Assert.Contains("&lt;C&gt;, A&amp;B", envelope.HtmlBody, StringComparison.Ordinal);
         Assert.DoesNotContain("<C>", envelope.HtmlBody, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public async Task CreateBookingAsync_UnconfirmedEmail_BooksWithoutQueuingConfirmation()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        (HttpClient client, string userId, string patientEmail) = await fixture.CreatePatientClientWithEmailAsync(
+            "Una",
+            "Confirmed",
+            ct
+        );
+        await using PatientBookingDbContext db = fixture.CreateRawDbContext();
+        await db
+            .Users
+            .Where(u => u.Id == userId)
+            .ExecuteUpdateAsync(s => s.SetProperty(u => u.EmailConfirmed, false), ct);
+
+        using HttpRequestMessage request = new(HttpMethod.Post, "/api/Booking")
+        {
+            Content = JsonContent.Create(new CreateBookingDto
+            {
+                ClinicId = fixture.ClinicId,
+                AppointmentStartUtc = new DateTimeOffset(
+                    TimeProvider.System.GetUtcNow().UtcDateTime.Date.AddDays(41).AddHours(10),
+                    TimeSpan.Zero
+                ),
+            }),
+        };
+        request.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
+        using HttpResponseMessage response = await client.SendAsync(request, ct);
+
+        response.EnsureSuccessStatusCode();
+        // Registration queues its own mail to this address, so match the kind.
+        Assert.False(
+            await db.EmailOutboxMessages.AnyAsync(
+                m => m.Recipient == patientEmail && m.Kind == "BookingConfirmation",
+                ct
+            )
+        );
+    }
 }

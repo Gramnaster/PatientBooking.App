@@ -223,15 +223,15 @@ public sealed class BookingPlacement(
         await patientBookingDbContext.SaveChangesAsync(ct);
 
         GetBookingDto created = await ProjectByIdAsync(booking.Id, ct);
-        var recipient = await patientBookingDbContext
-            .Patients
-            .Where(p => p.Id == request.PatientId)
-            .Select(p => new { p.UserId, p.User!.Email })
-            .FirstAsync(ct);
+        PatientMailRecipient recipient = await PatientMailRecipient.FindAsync(
+            patientBookingDbContext.Patients,
+            request.PatientId,
+            ct
+        );
 
-        if (!string.IsNullOrWhiteSpace(recipient.Email))
+        if (recipient.MailAddress is { } email)
         {
-            await EnqueueConfirmationAsync(recipient.Email, created, ct);
+            await EnqueueConfirmationAsync(email, created, ct);
             await patientBookingDbContext.SaveChangesAsync(ct);
         }
 

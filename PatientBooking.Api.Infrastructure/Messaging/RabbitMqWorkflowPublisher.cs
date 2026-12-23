@@ -78,9 +78,12 @@ public sealed class RabbitMqWorkflowPublisher(
             logger.WorkflowPublishFailed(ex, message.Id, message.Destination);
 
             // A nack or a return leaves the channel open; anything else says nothing about the message.
-            return ex is PublishException && channel is { IsOpen: true }
-                ? WorkflowPublishResult.Rejected
-                : WorkflowPublishResult.BrokerUnavailable;
+            if (ex is not PublishException publishFailure || channel is not { IsOpen: true })
+            {
+                return WorkflowPublishResult.BrokerUnavailable;
+            }
+
+            return publishFailure.IsReturn ? WorkflowPublishResult.Rejected : WorkflowPublishResult.Nacked;
         }
         finally
         {

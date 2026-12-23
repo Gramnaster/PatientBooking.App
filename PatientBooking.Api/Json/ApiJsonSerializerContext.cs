@@ -29,6 +29,7 @@ using PatientBooking.Api.Application.Features.Clinics.UpdateOperatingHours;
 using PatientBooking.Api.Application.Features.Employees.Common;
 using PatientBooking.Api.Application.Features.Employees.CreateEmployee;
 using PatientBooking.Api.Application.Features.Employees.UpdateEmployee;
+using PatientBooking.Api.Application.Features.Waitlist.AcceptWaitlistOffer;
 using PatientBooking.Api.Application.Features.Waitlist.Common;
 using PatientBooking.Api.Application.Features.Waitlist.JoinWaitlist;
 using PatientBooking.Api.Application.Features.Waitlist.ListClinicWaitlist;
@@ -61,6 +62,7 @@ namespace PatientBooking.Api.Json;
 [JsonSerializable(typeof(CreateEmployeeDto))]
 [JsonSerializable(typeof(UpdateEmployeeDto))]
 [JsonSerializable(typeof(JoinWaitlistDto))]
+[JsonSerializable(typeof(AcceptWaitlistOfferDto))]
 // Responses
 [JsonSerializable(typeof(LoginResponseDto))]
 [JsonSerializable(typeof(PasskeyChallengeResponseDto))]

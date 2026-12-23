@@ -109,6 +109,11 @@ Sent to the patient after a freed slot is offered to them. Accept it with
 slot, so an accept can still return `409 bookings.slot-unavailable`. The offer is also emailed and listed in
 `GET /api/waitlist/mine`, which covers a client that was offline when the event was sent.
 
+The accept call takes an optional body, `{ "offerExpiresAtUtc": "..." }`. When the value differs from the
+open offer's, it returns `409 waitlist.offer-changed` and books nothing. Both sides are truncated to the
+millisecond before comparing, so a value that went through a millisecond date type such as the JavaScript
+`Date` still matches.
+
 | # | Field | Type |
 |---|---|---|
 | 0 | `waitlistEntryId` | int |

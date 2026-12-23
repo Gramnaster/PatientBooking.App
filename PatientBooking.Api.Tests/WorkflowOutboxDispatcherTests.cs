@@ -254,6 +254,66 @@ public sealed class WorkflowOutboxDispatcherTests(MessagingTestFixture fixture)
     }
 
     [Fact]
+    public async Task ExecuteAsync_NackedRowsAhead_CountNoAttemptAndDoNotStarveOtherRows()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        await fixture.ResetWorkflowQueuesAsync(ct);
+        await using ServiceProvider provider = fixture.CreateServiceProvider();
+        var publisher = provider.GetRequiredService<IWorkflowCommandPublisher>();
+        var dispatcher = provider.GetRequiredService<WorkflowOutboxDispatcher>();
+        Guid[] blocked = [];
+        Guid[] dispatched = [];
+        await fixture.CapQueueAsync(WorkflowTopology.MatchingQueueName, ct);
+        try
+        {
+            // The policy takes a moment to reach the queue.
+            Assert.True(
+                await WaitUntilAsync(
+                    async () => await publisher.PublishAsync(NewSlotOpened(Clock.GetUtcNow()), ct) ==
+                        WorkflowPublishResult.Nacked,
+                    ct
+                ),
+                "The full queue never nacked a publish."
+            );
+
+            blocked = await SeedAsync(25, ct);
+            DateTimeOffset now = Clock.GetUtcNow();
+            // Goes to the expiry queue, which the cap does not cover. A lapsed offer would skip to the capped one.
+            OutboxMessage elsewhere = WorkflowMessages.OfferMade(new OfferExpiry(44, now.AddHours(1)), now);
+            await using (PatientBookingDbContext db = fixture.CreateRawDbContext())
+            {
+                db.OutboxMessages.Add(elsewhere);
+                await db.SaveChangesAsync(ct);
+            }
+
+            dispatched = [elsewhere.Id];
+            await dispatcher.StartAsync(ct);
+
+            Assert.True(await WaitForDispatchAsync(dispatched, ct), "Nacked rows starved the one behind them.");
+            Assert.True(
+                await WaitUntilAsync(
+                    async () => !await AnyAsync(blocked, m => m.NextAttemptAtUtc == null || m.LastError == null, ct),
+                    ct
+                ),
+                "A nacked row was not deferred."
+            );
+            Assert.False(await AnyAsync(blocked, m => m.DispatchAttempts > 0 || m.DispatchedAtUtc != null, ct));
+            // The checks above also pass for rows that no longer exist.
+            await using PatientBookingDbContext check = fixture.CreateRawDbContext();
+            Assert.Equal(25, await check.OutboxMessages.CountAsync(m => blocked.Contains(m.Id), ct));
+        }
+        finally
+        {
+            await dispatcher.StopAsync(CancellationToken.None);
+            // Deleted before the cap lifts, so its dead-lettered message cannot reach a later test.
+            await fixture.DeleteOfferExpiryQueueAsync(CancellationToken.None);
+            await fixture.UncapQueueAsync(CancellationToken.None);
+            await DeleteAsync([.. blocked, .. dispatched]);
+            await fixture.ResetWorkflowQueuesAsync(CancellationToken.None);
+        }
+    }
+
+    [Fact]
     public async Task PublishAsync_OfferMadeAlreadyExpired_ReachesMatchingQueueWithoutWaitingTtl()
     {
         CancellationToken ct = TestContext.Current.CancellationToken;

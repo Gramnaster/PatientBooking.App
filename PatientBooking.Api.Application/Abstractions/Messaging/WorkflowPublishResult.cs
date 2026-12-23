@@ -7,6 +7,9 @@ public enum WorkflowPublishResult
     // Nothing is known to be wrong with the message.
     BrokerUnavailable,
 
-    // The broker nacked or returned this message.
+    // The broker answered with basic.nack, for example on a full queue. It says nothing lasting about the message.
+    Nacked,
+
+    // The broker returned this message as unroutable.
     Rejected,
 }

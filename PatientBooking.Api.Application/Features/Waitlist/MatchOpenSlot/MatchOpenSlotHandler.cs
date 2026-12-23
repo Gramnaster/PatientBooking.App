@@ -7,6 +7,7 @@ using Microsoft.Extensions.Options;
 using PatientBooking.Api.Application.Abstractions.Messaging;
 using PatientBooking.Api.Application.Abstractions.Persistence;
 using PatientBooking.Api.Application.Abstractions.Realtime;
+using PatientBooking.Api.Application.Features.Bookings.Common;
 using PatientBooking.Api.Application.Features.Waitlist.Common;
 using PatientBooking.Api.Application.Messaging;
 using PatientBooking.Api.Common.Models.Config;
@@ -137,29 +138,14 @@ public sealed class MatchOpenSlotHandler(
         CancellationToken ct
     )
     {
-        var recipient = await patientBookingDbContext
-            .Patients
-            .Where(p => p.Id == entry.PatientId)
-            .Select(
-                p =>
-                    new
-                    {
-                        p.UserId,
-                        p.User!.Email,
-                        p.User.FirstName,
-                        p.User.LastName,
-                        p.User.EmailConfirmed,
-                        PatientDeletedAtUtc = p.DeletedAtUtc,
-                        UserDeletedAtUtc = p.User.DeletedAtUtc,
-                    }
-            )
-            .FirstAsync(ct);
+        PatientMailRecipient recipient = await PatientMailRecipient.FindAsync(
+            patientBookingDbContext.Patients,
+            entry.PatientId,
+            ct
+        );
 
         // A soft delete can commit after the store picked the entry.
-        if (
-            recipient is { EmailConfirmed: true, PatientDeletedAtUtc: null, UserDeletedAtUtc: null } &&
-            !string.IsNullOrWhiteSpace(recipient.Email)
-        )
+        if (recipient.MailAddress is { } email)
         {
             string clinicName = await patientBookingDbContext
                 .Clinics
@@ -167,14 +153,7 @@ public sealed class MatchOpenSlotHandler(
                 .Select(c => c.Name)
                 .FirstAsync(ct);
             await patientBookingDbContext.EmailOutboxMessages.AddAsync(
-                CreateEmail(
-                    recipient.Email,
-                    $"{recipient.LastName}, {recipient.FirstName}",
-                    clinicName,
-                    entry,
-                    expiresAt,
-                    now
-                ),
+                CreateEmail(email, $"{recipient.LastName}, {recipient.FirstName}", clinicName, entry, expiresAt, now),
                 ct
             );
         }

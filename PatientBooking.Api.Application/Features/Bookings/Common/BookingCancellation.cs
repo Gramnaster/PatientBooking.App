@@ -33,29 +33,13 @@ public sealed class BookingCancellation(
             return cancelled;
         }
 
-        var recipient = await patientBookingDbContext
-            .Patients
-            .Where(p => p.Id == booking.PatientId)
-            .Select(
-                p =>
-                    new
-                    {
-                        p.UserId,
-                        p.User!.Email,
-                        p.User.FirstName,
-                        p.User.LastName,
-                        p.User.EmailConfirmed,
-                        p.DeletedAtUtc,
-                        UserDeletedAtUtc = p.User.DeletedAtUtc,
-                    }
-            )
-            .FirstAsync(ct);
+        PatientMailRecipient recipient = await PatientMailRecipient.FindAsync(
+            patientBookingDbContext.Patients,
+            booking.PatientId,
+            ct
+        );
 
-        // A closed or unverified account gets no mail carrying patient details.
-        if (
-            recipient is { DeletedAtUtc: null, UserDeletedAtUtc: null, EmailConfirmed: true } &&
-            !string.IsNullOrWhiteSpace(recipient.Email)
-        )
+        if (recipient.MailAddress is { } email)
         {
             string clinicName = await patientBookingDbContext
                 .Clinics
@@ -63,7 +47,7 @@ public sealed class BookingCancellation(
                 .Select(c => c.Name)
                 .FirstAsync(ct);
             await patientBookingDbContext.EmailOutboxMessages.AddAsync(
-                CreateEmail(recipient.Email, $"{recipient.LastName}, {recipient.FirstName}", clinicName, booking, now),
+                CreateEmail(email, $"{recipient.LastName}, {recipient.FirstName}", clinicName, booking, now),
                 ct
             );
         }

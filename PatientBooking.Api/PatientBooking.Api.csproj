@@ -36,6 +36,10 @@
 	</ItemGroup>
 
 	<ItemGroup>
+	  <InternalsVisibleTo Include="PatientBooking.Api.Tests" />
+	</ItemGroup>
+
+	<ItemGroup>
 	  <ProjectReference Include="..\PatientBooking.Api.Application\PatientBooking.Api.Application.csproj" />
 	  <ProjectReference Include="..\PatientBooking.Api.Infrastructure\PatientBooking.Api.Infrastructure.csproj" />
 	  <ProjectReference Include="..\PatientBooking.ServiceDefaults\PatientBooking.ServiceDefaults.csproj" />
