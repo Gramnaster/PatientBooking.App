@@ -89,14 +89,14 @@ Design: [ADR 014](../decisions/014-rabbitmq-waitlist-and-outbox-separation.md). 
 | Build | Release and Debug, 0 warnings, 0 errors |
 | Format | `dotnet format --verify-no-changes` exit 0 |
 | Vulnerable packages | 0 |
-| OpenAPI | 3.2.0, 55 operations, 43 schemas, 0 unapproved breaking changes |
+| OpenAPI | 3.2.0, 55 operations, 44 schemas, 0 unapproved breaking changes |
 | Endpoint map | 55 routes, 0 unmarked |
 | Migration | `20261222160124_AddWaitlistAndWorkflowOutbox`, additive, no pending model changes |
-| Full suite | 523/523, 0 failed, 0 skipped (after the review fixes) |
+| Full suite | 535/535, 0 failed, 0 skipped (after the follow-up fixes) |
 | Compose files | both pass `docker compose config` with placeholder variables |
-| Commit | `bc8c692`, review fixes `0d91f3c` |
-| CI run | `51300265386`: `build` (523/523) and `deploy-staging` passed. `deploy-production` waits for JP's approval |
-| Image | `ghcr.io/gramnaster/patientbooking-api@sha256:b61ad9fe8ab812d32cab4ce4f141756d3dce282a97e7b0bf6b23d3dda278d0cf` |
+| Commit | `bc8c692`, review fixes `0d91f3c`, follow-up fixes `f72d27a` |
+| CI run | `51390498958`: `build` (535/535) and `deploy-staging` passed. `deploy-production` waits for JP's approval |
+| Image | `ghcr.io/gramnaster/patientbooking-api@sha256:02c6cbd32493cec9eb0187cb65e94df30456b58ee472300dc6319e1d8ab888a1` |
 | Staging smoke (on `bc8c692`, not repeated) | `/health/ready` 200, `/api/clinic` 200, unauthenticated `/api/waitlist/mine` 401, OpenAPI 3.2.0 with 55 operations |
 | Staging migration | Applied (`inferred`: the staging API starts only after the migrator exits 0) |
 
@@ -118,14 +118,18 @@ prefix is reserved. A concurrent double accept returns the same booking, and the
 The matching worker serializes settlements and drains before closing. Only a broker outage stops the dispatcher,
 and a row rejected 20 times is quarantined.
 
+**Follow-up fixes (`f72d27a`):** a broker nack no longer counts toward quarantine. The row is deferred 30 seconds and
+only an unroutable message counts. Accept takes an optional `offerExpiresAtUtc` and returns
+`409 waitlist.offer-changed` when the open offer differs. Staff-created booking confirmations skip unconfirmed and
+deleted accounts, so an unconfirmed walk-in gets no confirmation email. Tests now cover the exhausted-claim branch
+and the delivery gate.
+
 **Known gaps:**
 
-- A broker nack on an open channel counts as a rejection, so sustained nacks can quarantine healthy outbox rows
-  after about 8 minutes (`inferred`). Quarantined rows need a manual database reset.
-- Accept does not send which offer the patient saw, so a delayed click can accept a newer offer.
-- Staff-created booking confirmations can still reach unconfirmed or soft-deleted user accounts.
-- Worker drain, settlement serialization, and the exhausted-claim branch have no dedicated tests.
-
+- Email eligibility is checked when the message is queued. A queued email still sends if the account is deleted
+  before delivery.
+- A very large nacked backlog could still delay healthy outbox rows (`inferred`).
+- The delivery gate tests do not prove that the consumer drains before it disposes its channel.
 - An offer does not hold the slot. If someone books it first, accept returns `409 bookings.slot-unavailable`.
 - A re-offer covers the window that was offered, so time left over from a longer freed slot is not offered again.
 - A freed window that is partly rebooked, or overlaps a live offer, is not offered. It stays bookable.
