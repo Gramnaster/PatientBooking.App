@@ -69,6 +69,8 @@ public static class ServiceDefaultsExtensions
                     .AddSource("Microsoft.AspNetCore.SignalR.Server")
                     // RabbitMQ.Client 7.x emits native publish and consume spans.
                     .AddSource("RabbitMQ.Client.Publisher", "RabbitMQ.Client.Subscriber")
+                    // Outbox dispatch and waitlist matching (WorkflowTelemetry).
+                    .AddSource("PatientBooking.Workflows")
                     .AddHttpClientInstrumentation()
                     .AddNpgsql()
             )

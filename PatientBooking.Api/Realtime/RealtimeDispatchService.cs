@@ -60,6 +60,18 @@ internal sealed class RealtimeDispatchService(
         {
             await SendAsync(() => Staff(board.ClinicId).ClinicBoardUpdated(board), ct);
         }
+
+        if (item.WaitlistOffer is { } offer)
+        {
+            var message = new WaitlistOfferReceivedEvent(
+                offer.WaitlistEntryId,
+                offer.ClinicId,
+                offer.SlotStartUtc,
+                offer.SlotEndUtc,
+                offer.OfferExpiresAtUtc
+            );
+            await SendAsync(() => hub.Clients.User(offer.PatientUserId).WaitlistOfferReceived(message), ct);
+        }
     }
 
     // Each destination fails or times out alone, so the next one still gets its event.

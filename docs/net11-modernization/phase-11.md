@@ -62,7 +62,7 @@ See [../net11-modernization-handoff.md](../net11-modernization-handoff.md) for e
      3. Real RabbitMQ TTL/DLX cascade (`OfferTtl = 1500ms`): Patient A ignores offer -> `waitlist-offer-expiry` dead-letters after 1.5 s -> Patient A marked `Expired` -> Patient B automatically receives offer (email + SignalR).
      4. **Deterministic PG-trigger race test (zero `Task.Delay` flakiness):** attach a temporary `BEFORE INSERT` trigger on `OutboxMessages` (`NEW."NextAttemptAtUtc" := now() + interval '1 day'`) to hold `SlotOpened`/`OfferExpired` deterministically while racing accept-vs-expiry and cancel-vs-offer HTTP calls, then drop the trigger and release rows; assert `xmin` + PK-locked inbox guarantee exactly one outcome (`Claimed` or `Expired`) and zero double-offers.
      5. Malformed message on `waitlist-matching` dead-letters immediately to `waitlist-matching.failed`.
-   - Write ADR `012` (`012-rabbitmq-waitlist-and-outbox-separation.md`); update RabbitMQ docs, `docs/deployment.md`, and `AGENTS.md`.
+   - Write ADR `014` (`014-rabbitmq-waitlist-and-outbox-separation.md`); update RabbitMQ docs, `docs/deployment.md`, and `AGENTS.md`.
 
 ## 4. Verification Gate (Phase 11)
 1. `dotnet build PatientBooking.App.slnx -c Release` -> **0 warnings / 0 errors**.
@@ -76,4 +76,43 @@ See [../net11-modernization-handoff.md](../net11-modernization-handoff.md) for e
 ---
 
 ## Completed Implementation & Empirical Results (filled at Phase 11 close-out)
-- *Pending Phase 11 execution.*
+**Shipped:** the slot waitlist (join, clinic list, own list, accept, leave), offers that expire, the workflow
+outbox and inbox, the `WaitlistOfferReceived` hub event, and a cancellation email from both cancel routes.
+Design: [ADR 014](../decisions/014-rabbitmq-waitlist-and-outbox-separation.md). Client contract:
+[realtime.md](../realtime.md). Deploy runbook:
+[deployment.md](../deployment.md#phase-11-waitlist-and-workflow-outbox).
+
+**Results (`measured` unless marked):**
+
+| Check | Result |
+|---|---|
+| Build | Release and Debug, 0 warnings, 0 errors |
+| Format | `dotnet format --verify-no-changes` exit 0 |
+| Vulnerable packages | 0 |
+| OpenAPI | 3.2.0, 55 operations, 43 schemas, 0 unapproved breaking changes |
+| Endpoint map | 55 routes, 0 unmarked |
+| Migration | `20261222160124_AddWaitlistAndWorkflowOutbox`, additive, no pending model changes |
+| Full suite | 504/504, 0 failed, 0 skipped, 15m 36s (one process) |
+| Compose files | both pass `docker compose config` with placeholder variables |
+| Commit, CI, staging | recorded after the push |
+
+Not run: `aspire start` and `docker build` on the dev PC (the local TLS proxy breaks them), any dispatch latency
+measurement (the under 50 ms target is unverified), and the failed-queue replay on a live broker.
+
+**Where the code differs from the plan above:** decisions D1 to D12 in [phase-11-tasks.md](phase-11-tasks.md), plus:
+
+- One heartbeat loop pulses the dispatcher workers, instead of a special worker 0.
+- Payload bytes come from `Encoding.UTF8.GetBytes`, not `RecyclableMemoryStreamManager`. The payloads are small.
+- Race tests hold a row lock instead of installing a PostgreSQL trigger.
+- An offer email is dropped if its offer has already expired.
+
+**Known gaps:**
+
+- An offer does not hold the slot. If someone books it first, accept returns `409 bookings.slot-unavailable`.
+- A re-offer covers the window that was offered, so time left over from a longer freed slot is not offered again.
+- A freed window that is partly rebooked, or overlaps a live offer, is not offered. It stays bookable.
+- Hard-deleting a patient who holds a live offer means that slot is not offered to the next patient.
+- A patient who is locked out when a slot is matched is skipped for that slot.
+- If a blocking booking is cancelled between accept's overlap check and the entry's return to `Waiting`, the slot
+  can stay unmatched (`inferred`).
+- `InboxMessageConsumers` rows are never purged. Dispatched outbox rows are, after 7 days.

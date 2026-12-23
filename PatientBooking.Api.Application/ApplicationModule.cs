@@ -50,6 +50,13 @@ using PatientBooking.Api.Application.Features.Employees.DeleteEmployee;
 using PatientBooking.Api.Application.Features.Employees.GetEmployee;
 using PatientBooking.Api.Application.Features.Employees.ListEmployees;
 using PatientBooking.Api.Application.Features.Employees.UpdateEmployee;
+using PatientBooking.Api.Application.Features.Waitlist.AcceptWaitlistOffer;
+using PatientBooking.Api.Application.Features.Waitlist.ExpireWaitlistOffer;
+using PatientBooking.Api.Application.Features.Waitlist.JoinWaitlist;
+using PatientBooking.Api.Application.Features.Waitlist.LeaveWaitlist;
+using PatientBooking.Api.Application.Features.Waitlist.ListClinicWaitlist;
+using PatientBooking.Api.Application.Features.Waitlist.ListMyWaitlist;
+using PatientBooking.Api.Application.Features.Waitlist.MatchOpenSlot;
 
 namespace PatientBooking.Api.Application;
 
@@ -63,6 +70,7 @@ public static class ApplicationModule
         AddBookings(services);
         AddClinics(services);
         AddEmployees(services);
+        AddWaitlist(services);
 
         // One call registers every IValidator<T> in this assembly; ValidationFilter resolves them.
         services.AddValidatorsFromAssemblyContaining(typeof(ApplicationModule));
@@ -107,6 +115,7 @@ public static class ApplicationModule
     {
         services.AddScoped<CurrentPatientLookup>();
         services.AddScoped<BookingPlacement>();
+        services.AddScoped<BookingCancellation>();
         services.AddScoped<BookingRealtimePublisher>();
         services.AddScoped<BookingTransition>();
 
@@ -144,5 +153,16 @@ public static class ApplicationModule
         services.AddScoped<CreateEmployeeHandler>();
         services.AddScoped<UpdateEmployeeHandler>();
         services.AddScoped<DeleteEmployeeHandler>();
+    }
+
+    private static void AddWaitlist(IServiceCollection services)
+    {
+        services.AddScoped<JoinWaitlistHandler>();
+        services.AddScoped<LeaveWaitlistHandler>();
+        services.AddScoped<AcceptWaitlistOfferHandler>();
+        services.AddScoped<ListMyWaitlistHandler>();
+        services.AddScoped<ListClinicWaitlistHandler>();
+        services.AddScoped<MatchOpenSlotHandler>();
+        services.AddScoped<ExpireWaitlistOfferHandler>();
     }
 }

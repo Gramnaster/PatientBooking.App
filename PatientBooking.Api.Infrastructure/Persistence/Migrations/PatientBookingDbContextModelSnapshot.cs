@@ -18,7 +18,7 @@ partial class PatientBookingDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261222010724_AddBookingLifecycleAndRangeExclusion";
+    public override string LastMigrationId => "20261222160124_AddWaitlistAndWorkflowOutbox";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -614,6 +614,82 @@ partial class PatientBookingDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("Employees");
             });
 
+        modelBuilder.Entity("PatientBooking.Api.Domain.InboxMessageConsumer", b =>
+            {
+                b.Property<Guid>("MessageId")
+                    .HasColumnType("uuid");
+
+                b.Property<string>("ConsumerName")
+                    .HasMaxLength(100)
+                    .HasColumnType("character varying(100)");
+
+                b.Property<DateTimeOffset>("ProcessedAtUtc")
+                    .HasColumnType("timestamp with time zone");
+
+                b.HasKey("MessageId", "ConsumerName");
+
+                b.ToTable("InboxMessageConsumers");
+            });
+
+        modelBuilder.Entity("PatientBooking.Api.Domain.OutboxMessage", b =>
+            {
+                b.Property<Guid>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("uuid");
+
+                b.Property<DateTimeOffset>("CreatedAtUtc")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<string>("Destination")
+                    .IsRequired()
+                    .HasColumnType("text");
+
+                b.Property<int>("DispatchAttempts")
+                    .HasColumnType("integer");
+
+                b.Property<DateTimeOffset?>("DispatchedAtUtc")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<string>("EventType")
+                    .IsRequired()
+                    .HasColumnType("text");
+
+                b.Property<string>("LastError")
+                    .HasColumnType("text");
+
+                b.Property<string>("MessageKey")
+                    .IsRequired()
+                    .HasColumnType("text");
+
+                b.Property<DateTimeOffset?>("NextAttemptAtUtc")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<string>("Payload")
+                    .IsRequired()
+                    .HasColumnType("text");
+
+                b.Property<int>("SchemaVersion")
+                    .HasColumnType("integer");
+
+                b.Property<string>("TraceParent")
+                    .HasColumnType("text");
+
+                b.Property<string>("Transport")
+                    .IsRequired()
+                    .HasMaxLength(32)
+                    .HasColumnType("character varying(32)");
+
+                b.HasKey("Id");
+
+                b.HasIndex("CreatedAtUtc")
+                    .HasFilter("\"DispatchedAtUtc\" IS NULL");
+
+                b.HasIndex("DispatchedAtUtc")
+                    .HasFilter("\"DispatchedAtUtc\" IS NOT NULL");
+
+                b.ToTable("OutboxMessages");
+            });
+
         modelBuilder.Entity("PatientBooking.Api.Domain.Patient", b =>
             {
                 var id = b.Property<int>("Id")
@@ -717,6 +793,66 @@ partial class PatientBookingDbContextModelSnapshot : ModelSnapshot
                 b.HasKey("Id");
 
                 b.ToTable("SentEmailNotifications");
+            });
+
+        modelBuilder.Entity("PatientBooking.Api.Domain.WaitlistEntry", b =>
+            {
+                var id = b.Property<int>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("integer");
+
+                NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(id);
+
+                b.Property<int>("ClinicId")
+                    .HasColumnType("integer");
+
+                b.Property<DateTimeOffset>("CreatedAtUtc")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<int>("DurationMinutes")
+                    .HasColumnType("integer");
+
+                b.Property<DateTimeOffset?>("OfferExpiresAtUtc")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<DateTimeOffset?>("OfferedSlotEndUtc")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<DateTimeOffset?>("OfferedSlotStartUtc")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<int>("PatientId")
+                    .HasColumnType("integer");
+
+                b.Property<DateOnly>("PreferredDateUtc")
+                    .HasColumnType("date");
+
+                b.Property<string>("Status")
+                    .IsRequired()
+                    .HasMaxLength(32)
+                    .HasColumnType("character varying(32)");
+
+                b.Property<uint>("xmin")
+                    .IsConcurrencyToken()
+                    .ValueGeneratedOnAddOrUpdate()
+                    .HasColumnType("xid")
+                    .HasColumnName("xmin");
+
+                b.HasKey("Id");
+
+                b.HasIndex("PatientId");
+
+                b.HasIndex("ClinicId", "PatientId", "PreferredDateUtc")
+                    .IsUnique()
+                    .HasFilter("\"Status\" IN ('Waiting', 'Offered')");
+
+                b.HasIndex("ClinicId", "PreferredDateUtc", "CreatedAtUtc", "Id")
+                    .HasFilter("\"Status\" = 'Waiting'");
+
+                b.ToTable("WaitlistEntries", t =>
+                    {
+                        t.HasCheckConstraint("CK_WaitlistEntries_OfferedHasSlot", "\"Status\" <> 'Offered' OR (\"OfferedSlotStartUtc\" IS NOT NULL AND \"OfferedSlotEndUtc\" IS NOT NULL AND \"OfferExpiresAtUtc\" IS NOT NULL)");
+                    });
             });
 
         modelBuilder.Entity("Microsoft.AspNetCore.Identity.IdentityRoleClaim<string>", b =>
@@ -874,6 +1010,25 @@ partial class PatientBookingDbContextModelSnapshot : ModelSnapshot
                     .IsRequired();
 
                 b.Navigation("User");
+            });
+
+        modelBuilder.Entity("PatientBooking.Api.Domain.WaitlistEntry", b =>
+            {
+                b.HasOne("PatientBooking.Api.Domain.Clinic", "Clinic")
+                    .WithMany()
+                    .HasForeignKey("ClinicId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("PatientBooking.Api.Domain.Patient", "Patient")
+                    .WithMany()
+                    .HasForeignKey("PatientId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.Navigation("Clinic");
+
+                b.Navigation("Patient");
             });
 
         modelBuilder.Entity("PatientBooking.Api.Domain.Booking", b =>

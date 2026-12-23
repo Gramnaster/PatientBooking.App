@@ -25,6 +25,9 @@ public class PatientBookingDbContext(
     public DbSet<BookingLineItem> BookingLineItems { get; set; } = null!;
     public DbSet<EmailOutboxMessage> EmailOutboxMessages { get; set; } = null!;
     public DbSet<SentEmailNotification> SentEmailNotifications { get; set; } = null!;
+    public DbSet<WaitlistEntry> WaitlistEntries { get; set; } = null!;
+    public DbSet<OutboxMessage> OutboxMessages { get; set; } = null!;
+    public DbSet<InboxMessageConsumer> InboxMessageConsumers { get; set; } = null!;
 
     protected override void OnModelCreating(ModelBuilder builder)
     {

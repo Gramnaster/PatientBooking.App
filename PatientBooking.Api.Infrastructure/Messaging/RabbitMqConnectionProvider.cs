@@ -20,7 +20,11 @@ public sealed class RabbitMqConnectionProvider(
     private IConnection? _connection;
     private DateTimeOffset? _lastFailureUtc;
 
-    public async Task<IChannel?> TryOpenChannelAsync(CancellationToken ct, bool publisherConfirms = false)
+    public async Task<IChannel?> TryOpenChannelAsync(
+        CancellationToken ct,
+        bool publisherConfirms = false,
+        ushort? consumerDispatchConcurrency = null
+    )
     {
         IConnection? connection = await GetOrConnectAsync(ct);
         if (connection is null)
@@ -30,12 +34,12 @@ public sealed class RabbitMqConnectionProvider(
 
         try
         {
-            CreateChannelOptions? options = publisherConfirms
+            CreateChannelOptions? options = publisherConfirms || consumerDispatchConcurrency is not null
                 ? new CreateChannelOptions(
-                    publisherConfirmationsEnabled: true,
-                    publisherConfirmationTrackingEnabled: true,
+                    publisherConfirmationsEnabled: publisherConfirms,
+                    publisherConfirmationTrackingEnabled: publisherConfirms,
                     outstandingPublisherConfirmationsRateLimiter: null,
-                    consumerDispatchConcurrency: null
+                    consumerDispatchConcurrency: consumerDispatchConcurrency
                 )
                 : null;
 

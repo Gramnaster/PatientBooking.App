@@ -8,7 +8,8 @@ namespace PatientBooking.Api.Realtime;
 internal sealed record RealtimeDispatchItem(
     BookingStateChangedNotification? StateChanged = null,
     IReadOnlyList<QueuePositionNotification>? QueuePositions = null,
-    ClinicBoardUpdatedEvent? BoardUpdated = null
+    ClinicBoardUpdatedEvent? BoardUpdated = null,
+    WaitlistOfferNotification? WaitlistOffer = null
 )
 {
     [JsonIgnore]

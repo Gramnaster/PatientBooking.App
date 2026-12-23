@@ -9,4 +9,5 @@ public enum PersistenceConflictKind
     BookingNumberConflict = 3,
     FirstTimeBookingConflict = 4,
     Deadlock = 5,
+    ActiveWaitlistEntryConflict = 6,
 }

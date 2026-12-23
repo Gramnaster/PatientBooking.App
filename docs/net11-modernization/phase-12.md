@@ -53,7 +53,7 @@ See [../net11-modernization-handoff.md](../net11-modernization-handoff.md) for e
      4. SLA breach triggers `ClinicSlaAlertDto` to `admins` over SignalR MessagePack from `sla-monitor`.
      5. **Offset-0 Replay test:** truncate `ClinicDailyMetrics` and `ProcessedKafkaEvent` (`analytics-projector`), seek consumer group to `Offset.Beginning`, replay `patientbooking.booking-events`, and assert exact bit-for-bit metric equality.
      6. Broker-down resilience: HTTP booking succeeds while Kafka is down, outbox retains rows, and dispatcher flushes on recovery.
-   - Write ADR `013` (`013-kafka-cloudevents-json-and-replay.md`); update `AGENTS.md`, `docs/deployment.md`, and `docs/net11-modernization-handoff.md`.
+   - Write ADR `015` (`015-kafka-cloudevents-json-and-replay.md`); update `AGENTS.md`, `docs/deployment.md`, and `docs/net11-modernization-handoff.md`.
 
 ## 4. Verification Gate (Phase 12)
 1. `dotnet build PatientBooking.App.slnx -c Release` -> **0 warnings / 0 errors**.

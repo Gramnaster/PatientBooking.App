@@ -19,7 +19,8 @@ email delivery.
   `ResendConfirmationHandler` (the resend-confirmation slice),
   `SendPasswordResetCodeAsync`/`SendPasswordResetLinkAsync`, and
   `SendLoginNotificationAsync` were deliberately left unchanged; only booking and
-  registration confirmation go through the outbox.
+  registration confirmation go through the outbox. Phase 11 (2026-12) added two more kinds to the same
+  outbox: `BookingCancellation` and `WaitlistOffer`.
 - **Employee registration (`CreateEmployeeHandler`) sends no email at
   all today** - not synchronously, not through any outbox. This was true before this
   change and is still true after it; employee-invitation email work is explicitly out
@@ -67,6 +68,24 @@ rebuild per-feature logic, and it must stay that way. `EmailOutboxMessage` and
 is the shared, non-domain-specific field used to look up "was this email queued" (by
 recipient, optionally combined with `Kind` when more than one email kind might target
 the same recipient).
+
+### The waitlist workflow is a different pipeline (Phase 11)
+
+Waitlist commands do not use `EmailOutboxMessages` or `email-delivery`. They go from `OutboxMessages` through
+`WorkflowOutboxDispatcher` to the `patientbooking.workflows` exchange, and `WaitlistMatchingWorker` consumes
+them. See [ADR 014](../decisions/014-rabbitmq-waitlist-and-outbox-separation.md). The two differ in ways that
+matter when you change either:
+
+| | Email | Workflow |
+|---|---|---|
+| Wake-up | 5 s poll | signal after commit, plus a 5 s heartbeat |
+| Several replicas | rows are not leased | rows are claimed with `FOR UPDATE SKIP LOCKED` |
+| Retry limit and dead-lettering | broker policy, 3 attempts | queue arguments, 10 attempts |
+| Deduplication | `SentEmailNotifications`, written after sending | `InboxMessageConsumers`, claimed first in the transaction |
+
+The emails the workflow causes are ordinary email rows. `BookingCancellation` is staged by
+`BookingCancellation.CancelAsync`, and `WaitlistOffer` by `MatchOpenSlotHandler` with `ExpiresAtUtc` set to the
+offer's expiry, so an offer email that is late is dropped instead of sent.
 
 ### What was removed in this consolidation
 

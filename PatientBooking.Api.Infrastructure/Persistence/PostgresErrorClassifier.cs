@@ -27,6 +27,8 @@ internal sealed class PostgresErrorClassifier : IPersistenceErrorClassifier
                 PersistenceConflictKind.BookingNumberConflict,
             (PostgresErrorCodes.UniqueViolation, "IX_Bookings_PatientId_ClinicId") =>
                 PersistenceConflictKind.FirstTimeBookingConflict,
+            (PostgresErrorCodes.UniqueViolation, "IX_WaitlistEntries_ClinicId_PatientId_PreferredDateUtc") =>
+                PersistenceConflictKind.ActiveWaitlistEntryConflict,
             (PostgresErrorCodes.DeadlockDetected, _) => PersistenceConflictKind.Deadlock,
             _ => PersistenceConflictKind.None,
         };

@@ -12,4 +12,6 @@ public interface IClinicOperationsClient
     Task QueuePositionUpdated(QueuePositionUpdatedEvent message);
 
     Task ClinicBoardUpdated(ClinicBoardUpdatedEvent message);
+
+    Task WaitlistOfferReceived(WaitlistOfferReceivedEvent message);
 }

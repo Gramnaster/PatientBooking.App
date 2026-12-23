@@ -307,6 +307,71 @@ Rolling back the image alone does not work after the migration, for the reasons 
 migration's `Down` discards the lifecycle data (status, end times, and timestamps), and it fails if a
 no-show and a rebooking share one start time. Restoring the backup is the other way back.
 
+## Phase 11: waitlist and workflow outbox
+
+Phase 11 adds the slot waitlist and the migration `AddWaitlistAndWorkflowOutbox`. Design:
+[ADR 014](decisions/014-rabbitmq-waitlist-and-outbox-separation.md).
+
+### Migration
+
+The migration only adds tables (`WaitlistEntries`, `OutboxMessages`, `InboxMessageConsumers`) and their
+indexes. It changes no existing table, so the previous image keeps working on the migrated schema (`inferred`).
+
+1. Take a `pg_dump` backup, see
+   [Backup and restore rehearsal](#backup-and-restore-rehearsal-postgresql-18).
+2. Apply the migration by hand on the new image (see "Apply migrations"):
+
+   ```sh
+   cd /app && dotnet PatientBooking.Api.dll --migrate
+   ```
+
+Until step 2 runs on the new image, booking cancellation and every waitlist route fail with `42P01`
+(undefined table), and the workflow dispatcher logs errors. `/health/ready` checks connectivity only, so it
+will not warn you. Running the migration first, with the `tools`-profile migrator on the target digest, avoids
+that window. Staging applies it automatically.
+
+To roll back, set `API_IMAGE` to the previous digest and leave the new tables in place.
+
+### Queues
+
+The API declares its workflow topology itself, arguments included, so there is no `rabbitmqctl` step. The
+`email-delivery-retry-limit` policy below is still required for email and does not match these queues.
+
+| Queue | Purpose |
+|---|---|
+| `waitlist-matching` | freed slots and expired offers waiting to be processed, 10 delivery attempts |
+| `waitlist-offer-expiry` | live offers, held until `Waitlist:OfferTtl` passes. It has no consumer, which is expected |
+| `waitlist-matching.failed` | malformed messages and messages that used up their attempts |
+
+Nothing consumes `waitlist-matching.failed`. Look at it after an incident with the management UI's **Get
+messages** (ack mode "Nack message requeue true"). After fixing the cause, republish a message to the
+`patientbooking.workflows` exchange with its original `message_id`, body, and first routing key (from
+`x-death`), then remove it from the failed queue. The inbox drops it if it was already processed. This replay
+has not been rehearsed on a live broker.
+
+### Changing the offer lifetime
+
+`Waitlist__OfferTtl` defaults to `00:15:00` and accepts 1 second to 1 day. The value is also the delay queue's
+`x-message-ttl`, which cannot change on an existing queue. The API's declaration then fails with
+`PRECONDITION_FAILED`, and offers stop while bookings and email keep working. To change it:
+
+1. Stop the API. Messages already in the delay queue still expire into `waitlist-matching`.
+2. Wait for `waitlist-offer-expiry` to reach 0 messages (at most the old lifetime). From the `rabbitmq` terminal:
+
+   ```sh
+   rabbitmqctl list_queues name messages
+   ```
+
+3. Once it shows 0, delete the queue, set `Waitlist__OfferTtl` on the `api` service, and start the API, which
+   declares it again. The delete removes any message still inside, and RabbitMQ rejects `--if-empty` on a quorum
+   queue (`measured` on 4.3.4), so step 2 is the only safeguard:
+
+   ```sh
+   rabbitmqctl delete_queue waitlist-offer-expiry
+   ```
+
+The root `docker-compose.yml` does not map `Waitlist__OfferTtl`, so add it there first.
+
 ## Local Aspire AppHost versus what Dokploy deploys
 
 `PatientBooking.AppHost` (Aspire 17) runs the stack on a developer machine only: `aspire start --apphost

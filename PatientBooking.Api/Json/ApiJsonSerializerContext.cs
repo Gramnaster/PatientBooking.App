@@ -29,6 +29,9 @@ using PatientBooking.Api.Application.Features.Clinics.UpdateOperatingHours;
 using PatientBooking.Api.Application.Features.Employees.Common;
 using PatientBooking.Api.Application.Features.Employees.CreateEmployee;
 using PatientBooking.Api.Application.Features.Employees.UpdateEmployee;
+using PatientBooking.Api.Application.Features.Waitlist.Common;
+using PatientBooking.Api.Application.Features.Waitlist.JoinWaitlist;
+using PatientBooking.Api.Application.Features.Waitlist.ListClinicWaitlist;
 using PatientBooking.Api.Common.Enums;
 
 namespace PatientBooking.Api.Json;
@@ -57,6 +60,7 @@ namespace PatientBooking.Api.Json;
 [JsonSerializable(typeof(IReadOnlyList<UpdateClinicOperatingHoursDto>))]
 [JsonSerializable(typeof(CreateEmployeeDto))]
 [JsonSerializable(typeof(UpdateEmployeeDto))]
+[JsonSerializable(typeof(JoinWaitlistDto))]
 // Responses
 [JsonSerializable(typeof(LoginResponseDto))]
 [JsonSerializable(typeof(PasskeyChallengeResponseDto))]
@@ -83,6 +87,13 @@ namespace PatientBooking.Api.Json;
 [JsonSerializable(typeof(GetEmployeeDto))]
 [JsonSerializable(typeof(IReadOnlyList<GetEmployeeDto>))]
 [JsonSerializable(typeof(List<GetEmployeeDto>))]
+[JsonSerializable(typeof(WaitlistEntryDto))]
+[JsonSerializable(typeof(IReadOnlyList<WaitlistEntryDto>))]
+[JsonSerializable(typeof(List<WaitlistEntryDto>))]
+[JsonSerializable(typeof(ClinicWaitlistEntryDto))]
+[JsonSerializable(typeof(IReadOnlyList<ClinicWaitlistEntryDto>))]
+[JsonSerializable(typeof(List<ClinicWaitlistEntryDto>))]
+[JsonSerializable(typeof(WaitlistStatus))]
 // Error bodies
 [JsonSerializable(typeof(ProblemDetails))]
 [JsonSerializable(typeof(HttpValidationProblemDetails))]

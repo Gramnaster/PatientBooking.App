@@ -72,6 +72,7 @@ public static class InfrastructureModule
         }
 
         services.AddScoped<IPatientBookingDbContext>(sp => sp.GetRequiredService<PatientBookingDbContext>());
+        services.AddScoped<IWaitlistMatchingStore, WaitlistMatchingStore>();
         services.AddSingleton<IPersistenceErrorClassifier, PostgresErrorClassifier>();
 
         AddSettings(services, isBuildTimeTooling);
@@ -94,7 +95,7 @@ public static class InfrastructureModule
     }
 
     // Pool and prepare defaults apply only when the connection string leaves them unset, so explicit values win.
-    // NoResetOnClose is safe: no code sets session state (SET, temp tables, advisory locks) on a pooled connection.
+    // NoResetOnClose is safe: no code sets session state (SET, temp tables, session-level advisory locks) on a pooled connection.
     private static NpgsqlDataSource CreateDataSource(IConfiguration configuration)
     {
         NpgsqlDataSourceBuilder dataSourceBuilder = new(GetConnectionString(configuration));
@@ -140,12 +141,22 @@ public static class InfrastructureModule
             .AddOptions<LookupProtectionSettings>()
             .BindConfiguration("LookupProtection")
             .ValidateDataAnnotations();
+        var waitlistBuilder = services
+            .AddOptions<WaitlistOptions>()
+            .BindConfiguration("Waitlist")
+            .ValidateDataAnnotations();
+        var workflowBuilder = services
+            .AddOptions<WorkflowMessagingOptions>()
+            .BindConfiguration("WorkflowMessaging")
+            .ValidateDataAnnotations();
 
         if (!isBuildTimeTooling)
         {
             emailBuilder.ValidateOnStart();
             rabbitBuilder.ValidateOnStart();
             lookupBuilder.ValidateOnStart();
+            waitlistBuilder.ValidateOnStart();
+            workflowBuilder.ValidateOnStart();
         }
 
         // Optional: an empty ClientId makes every Google ID token fail audience validation.
@@ -192,6 +203,9 @@ public static class InfrastructureModule
 
         services.AddSingleton<RabbitMqConnectionProvider>();
         services.AddSingleton<IEmailEventPublisher, RabbitMqEmailPublisher>();
+        services.AddSingleton<IWorkflowCommandPublisher, RabbitMqWorkflowPublisher>();
+        services.AddSingleton<OutboxWakeUp>();
+        services.AddSingleton<IOutboxWakeUp>(sp => sp.GetRequiredService<OutboxWakeUp>());
     }
 
     private static void AddIdentityAdapters(IServiceCollection services)

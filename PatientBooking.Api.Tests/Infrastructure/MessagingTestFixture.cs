@@ -45,6 +45,9 @@ public sealed class MessagingTestFixture : IAsyncLifetime
     private const int SmtpPort = 25;
     private const int SmtpWebPort = 80;
 
+    // One value for the whole collection, because the expiry queue's TTL cannot change once declared.
+    public static readonly TimeSpan OfferTtl = TimeSpan.FromMilliseconds(1500);
+
     // A fixed host port survives the Stop/Start of the outage test; a Docker-assigned ephemeral port would change.
     private readonly PostgreSqlContainer databaseContainer = new PostgreSqlBuilder("postgres:18.7-alpine")
         .WithPortBinding(GetFreeTcpPort(), PostgreSqlBuilder.PostgreSqlPort)
@@ -56,7 +59,9 @@ public sealed class MessagingTestFixture : IAsyncLifetime
     private readonly RabbitMqContainer rabbitContainer = new RabbitMqBuilder("rabbitmq:4.3.4-management-alpine")
         .WithUsername(RabbitMqUser)
         .WithPassword(RabbitMqPassword)
-        .WithPortBinding(RabbitMqManagementPort, true)
+        // Fixed host ports, for the same reason as PostgreSQL: the broker outage test stops and starts this container.
+        .WithPortBinding(GetFreeTcpPort(), RabbitMqBuilder.RabbitMqPort)
+        .WithPortBinding(GetFreeTcpPort(), RabbitMqManagementPort)
         .Build();
 
     private readonly IContainer smtpContainer = new ContainerBuilder("rnwood/smtp4dev")
@@ -147,6 +152,60 @@ public sealed class MessagingTestFixture : IAsyncLifetime
         dataSource.Clear();
     }
 
+    public Task StopBrokerAsync(CancellationToken ct) => rabbitContainer.StopAsync(ct);
+
+    public Task StartBrokerAsync(CancellationToken ct) => rabbitContainer.StartAsync(ct);
+
+    // Declares the workflow topology and empties the matching queue, so a test sees only its own messages.
+    public async Task ResetWorkflowQueuesAsync(CancellationToken ct)
+    {
+        ConnectionFactory factory = BuildConnectionFactory();
+        await using IConnection connection = await factory.CreateConnectionAsync(ct);
+        await using IChannel channel = await connection.CreateChannelAsync(cancellationToken: ct);
+        await WorkflowTopology.DeclareAsync(channel, OfferTtl, ct);
+        await channel.QueuePurgeAsync(WorkflowTopology.MatchingQueueName, ct);
+        await channel.QueuePurgeAsync(WorkflowTopology.MatchingFailedQueueName, ct);
+    }
+
+    // Removes and returns everything ready in the queue as (message id, body) pairs, in queue order.
+    public async Task<List<(string? MessageId, string Body)>> DrainQueueAsync(string queue, CancellationToken ct)
+    {
+        ConnectionFactory factory = BuildConnectionFactory();
+        await using IConnection connection = await factory.CreateConnectionAsync(ct);
+        await using IChannel channel = await connection.CreateChannelAsync(cancellationToken: ct);
+
+        List<(string? MessageId, string Body)> messages = [];
+        while (await channel.BasicGetAsync(queue, autoAck: true, ct) is { } result)
+        {
+            messages.Add((result.BasicProperties.MessageId, Encoding.UTF8.GetString(result.Body.Span)));
+        }
+
+        return messages;
+    }
+
+    // Publishes straight to the workflow exchange, bypassing the outbox, to drive the waitlist worker's delivery handling.
+    public async Task PublishRawWorkflowAsync(string routingKey, string? messageId, string body, CancellationToken ct)
+    {
+        ConnectionFactory factory = BuildConnectionFactory();
+        await using IConnection connection = await factory.CreateConnectionAsync(ct);
+        await using IChannel channel = await connection.CreateChannelAsync(cancellationToken: ct);
+
+        BasicProperties properties = new() { Persistent = true };
+        if (messageId is not null)
+        {
+            properties.MessageId = messageId;
+        }
+
+        await channel.BasicPublishAsync(
+            WorkflowTopology.ExchangeName,
+            routingKey,
+            mandatory: true,
+            properties,
+            Encoding.UTF8.GetBytes(body),
+            ct
+        );
+    }
+
     private static int GetFreeTcpPort()
     {
         using TcpListener listener = new(IPAddress.Loopback, 0);
@@ -232,6 +291,14 @@ public sealed class MessagingTestFixture : IAsyncLifetime
 
         services.AddSingleton<EmailDeliveryConsumer>();
         services.AddSingleton<EmailOutboxDispatcher>();
+
+        services.AddSingleton(dataSource);
+        services.Configure<WaitlistOptions>(o => o.OfferTtl = OfferTtl);
+        services.AddOptions<WorkflowMessagingOptions>();
+        services.AddSingleton<IWorkflowCommandPublisher, RabbitMqWorkflowPublisher>();
+        services.AddSingleton<OutboxWakeUp>();
+        services.AddSingleton<IOutboxWakeUp>(sp => sp.GetRequiredService<OutboxWakeUp>());
+        services.AddSingleton<WorkflowOutboxDispatcher>();
 
         return services.BuildServiceProvider();
     }

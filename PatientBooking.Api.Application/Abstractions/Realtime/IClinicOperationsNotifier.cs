@@ -8,4 +8,6 @@ public interface IClinicOperationsNotifier
     void PublishQueuePositionsUpdated(IReadOnlyList<QueuePositionNotification> positions);
 
     void PublishClinicBoardDirty(int clinicId, DateOnly boardDate);
+
+    void PublishWaitlistOffer(WaitlistOfferNotification notification);
 }

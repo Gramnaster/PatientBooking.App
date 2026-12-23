@@ -3488,6 +3488,401 @@
           }
         ]
       }
+    },
+    "/api/waitlist/{entryId}/accept": {
+      "post": {
+        "tags": [
+          "Waitlist"
+        ],
+        "summary": "Accepts an offered slot and books it.",
+        "description": "Books the slot offered to the authenticated Patient. An offer does not hold the slot, so another booking can take it first. The patient then returns to the waitlist with the same place in line. Repeating the call returns the same booking. Returns 400 for an invalid entry id, 401 when unauthenticated, 403 without a Patient profile (bookings.patient-profile-missing), 404 when the entry does not exist or belongs to another patient (waitlist.not-found), and 409 when the offer has expired (waitlist.offer-expired), no offer is open (waitlist.invalid-status-transition), the slot is taken (bookings.slot-unavailable), or the clinic is now closed at that time (bookings.clinic-closed).",
+        "operationId": "AcceptWaitlistOffer",
+        "parameters": [
+          {
+            "name": "entryId",
+            "in": "path",
+            "description": "Waitlist entry identifier.",
+            "required": true,
+            "schema": {
+              "pattern": "^-?(?:0|[1-9]\\d*)$",
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GetBookingDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "Bearer": [ ]
+          }
+        ]
+      }
+    },
+    "/api/clinic/{clinicId}/waitlist": {
+      "post": {
+        "tags": [
+          "Waitlist"
+        ],
+        "summary": "Joins a clinic's waitlist for one date.",
+        "description": "Adds the authenticated Patient to the clinic's waitlist for a UTC date. When a slot opens that day, the earliest matching patient receives a time-limited offer. Returns 400 on validation errors, 401 when unauthenticated, 403 without a Patient profile (bookings.patient-profile-missing), 404 when the clinic does not exist (clinics.not-found), and 409 when already waiting for that clinic and date (waitlist.already-joined).",
+        "operationId": "JoinWaitlist",
+        "parameters": [
+          {
+            "name": "clinicId",
+            "in": "path",
+            "description": "Identifier of the clinic to wait for.",
+            "required": true,
+            "schema": {
+              "pattern": "^-?(?:0|[1-9]\\d*)$",
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "Preferred UTC date and appointment length.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JoinWaitlistDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WaitlistEntryDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpValidationProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "Bearer": [ ]
+          }
+        ]
+      },
+      "get": {
+        "tags": [
+          "Waitlist"
+        ],
+        "summary": "Lists a clinic's active waitlist, earliest first.",
+        "description": "Lists the waiting and offered entries for today and later dates. Accessible to Admins for any clinic or Employees for their assigned clinic. Returns 400 for an invalid clinic id, 401 when unauthenticated, and 403 when lacking Admin or clinic Employee access.",
+        "operationId": "ListClinicWaitlist",
+        "parameters": [
+          {
+            "name": "clinicId",
+            "in": "path",
+            "description": "Identifier of the clinic whose waitlist to list.",
+            "required": true,
+            "schema": {
+              "pattern": "^-?(?:0|[1-9]\\d*)$",
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ClinicWaitlistEntryDto"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "Bearer": [ ]
+          }
+        ]
+      }
+    },
+    "/api/waitlist/{entryId}": {
+      "delete": {
+        "tags": [
+          "Waitlist"
+        ],
+        "summary": "Leaves the waitlist, declining any open offer.",
+        "description": "Cancels one of the authenticated Patient's own waitlist entries. A slot already offered to the caller goes to the next matching patient. Returns 400 for an invalid entry id, 401 when unauthenticated, 403 without a Patient profile (bookings.patient-profile-missing), 404 when the entry does not exist or belongs to another patient (waitlist.not-found), and 409 when the entry is already finished (waitlist.invalid-status-transition).",
+        "operationId": "LeaveWaitlist",
+        "parameters": [
+          {
+            "name": "entryId",
+            "in": "path",
+            "description": "Waitlist entry identifier.",
+            "required": true,
+            "schema": {
+              "pattern": "^-?(?:0|[1-9]\\d*)$",
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "Bearer": [ ]
+          }
+        ]
+      }
+    },
+    "/api/waitlist/mine": {
+      "get": {
+        "tags": [
+          "Waitlist"
+        ],
+        "summary": "Lists the caller's own active waitlist entries.",
+        "description": "Lists the authenticated Patient's waiting and offered entries for today and later dates, ordered by preferred date. Returns 401 when unauthenticated and 403 without a Patient profile (bookings.patient-profile-missing).",
+        "operationId": "ListMyWaitlist",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/WaitlistEntryDto"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "Bearer": [ ]
+          }
+        ]
+      }
     }
   },
   "components": {
@@ -3707,6 +4102,93 @@
           }
         },
         "description": "One booking on a clinic's daily board. Carries no patient details."
+      },
+      "ClinicWaitlistEntryDto": {
+        "required": [
+          "id",
+          "patientId",
+          "patientFullName",
+          "preferredDateUtc",
+          "durationMinutes",
+          "status",
+          "offeredSlotStartUtc",
+          "offeredSlotEndUtc",
+          "offerExpiresAtUtc",
+          "createdAtUtc"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "description": "Waitlist entry identifier.",
+            "format": "int32"
+          },
+          "patientId": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "description": "The waiting patient's identifier.",
+            "format": "int32"
+          },
+          "patientFullName": {
+            "type": "string",
+            "description": "Full display name of the waiting patient."
+          },
+          "preferredDateUtc": {
+            "type": "string",
+            "description": "UTC date the patient wants an appointment on.",
+            "format": "date"
+          },
+          "durationMinutes": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "description": "Appointment length the patient needs, in minutes.",
+            "format": "int32"
+          },
+          "status": {
+            "description": "Where the entry is in the waitlist lifecycle.",
+            "$ref": "#/components/schemas/WaitlistStatus"
+          },
+          "offeredSlotStartUtc": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Start of the offered slot, or null when no slot is offered.",
+            "format": "date-time"
+          },
+          "offeredSlotEndUtc": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "End of the offered slot, or null when no slot is offered.",
+            "format": "date-time"
+          },
+          "offerExpiresAtUtc": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "When the offer stops being acceptable, or null when no slot is offered.",
+            "format": "date-time"
+          },
+          "createdAtUtc": {
+            "type": "string",
+            "description": "When the patient joined. Earlier entries are offered slots first.",
+            "format": "date-time"
+          }
+        },
+        "description": "A clinic's waitlist entry as shown to its staff."
       },
       "CreateBookingDto": {
         "required": [
@@ -4153,6 +4635,30 @@
         },
         "description": "RFC 9457 validation error payload carrying field-level `errors` and `code: \"validation-failed\"`."
       },
+      "JoinWaitlistDto": {
+        "required": [
+          "preferredDateUtc"
+        ],
+        "type": "object",
+        "properties": {
+          "preferredDateUtc": {
+            "type": "string",
+            "description": "UTC date the patient wants an appointment on, today or later.",
+            "format": "date"
+          },
+          "durationMinutes": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "null",
+              "integer",
+              "string"
+            ],
+            "description": "Appointment length in minutes, 15 to 120 in steps of 15. Defaults to 30 when omitted.",
+            "format": "int32"
+          }
+        },
+        "description": "Request payload for a patient joining a clinic's waitlist."
+      },
       "LineItemType": {
         "enum": [
           "None",
@@ -4586,6 +5092,103 @@
           }
         },
         "description": "Request payload for updating an existing employee's clinic assignment."
+      },
+      "WaitlistEntryDto": {
+        "required": [
+          "id",
+          "clinicId",
+          "clinicName",
+          "preferredDateUtc",
+          "durationMinutes",
+          "status",
+          "offeredSlotStartUtc",
+          "offeredSlotEndUtc",
+          "offerExpiresAtUtc",
+          "createdAtUtc"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "description": "Waitlist entry identifier, used to accept an offer or leave the waitlist.",
+            "format": "int32"
+          },
+          "clinicId": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "description": "Clinic the patient is waiting for.",
+            "format": "int32"
+          },
+          "clinicName": {
+            "type": "string",
+            "description": "Name of that clinic."
+          },
+          "preferredDateUtc": {
+            "type": "string",
+            "description": "UTC date the patient wants an appointment on.",
+            "format": "date"
+          },
+          "durationMinutes": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "description": "Appointment length the patient needs, in minutes.",
+            "format": "int32"
+          },
+          "status": {
+            "description": "Where the entry is in the waitlist lifecycle.",
+            "$ref": "#/components/schemas/WaitlistStatus"
+          },
+          "offeredSlotStartUtc": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Start of the offered slot, or null when no slot is offered.",
+            "format": "date-time"
+          },
+          "offeredSlotEndUtc": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "End of the offered slot, or null when no slot is offered.",
+            "format": "date-time"
+          },
+          "offerExpiresAtUtc": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "When the offer stops being acceptable, or null when no slot is offered.",
+            "format": "date-time"
+          },
+          "createdAtUtc": {
+            "type": "string",
+            "description": "When the patient joined. Earlier entries are offered slots first.",
+            "format": "date-time"
+          }
+        },
+        "description": "A patient's own place on a clinic's waitlist."
+      },
+      "WaitlistStatus": {
+        "enum": [
+          "Waiting",
+          "Offered",
+          "Claimed",
+          "Expired",
+          "Cancelled"
+        ],
+        "description": "Tracks a patient's place on a clinic's waitlist."
       }
     },
     "securitySchemes": {
@@ -4611,6 +5214,9 @@
     },
     {
       "name": "Employees"
+    },
+    {
+      "name": "Waitlist"
     }
   ]
 }

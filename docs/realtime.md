@@ -1,6 +1,7 @@
 # Realtime clinic operations (`/hubs/clinic-ops`)
 
-The API pushes booking lifecycle changes, queue positions, and live clinic boards over one SignalR hub.
+The API pushes booking lifecycle changes, queue positions, waitlist offers, and live clinic boards over one
+SignalR hub.
 The hub is not part of the OpenAPI document, so this page is its contract. Events are hints: they are not
 stored or replayed, and the REST API and the database stay the source of truth. Design record:
 [ADR 013](decisions/013-partial-gist-slots-and-signalr11-messagepack.md).
@@ -58,7 +59,7 @@ The server decides group membership from the database, not from token claims.
 |---|---|---|
 | Admin | `admins` | staff events for every clinic |
 | Employee | `clinic:{clinicId}` | staff events for their clinic |
-| Patient | none, addressed by user id (the `sub` claim) | events about their own bookings |
+| Patient | none, addressed by user id (the `sub` claim) | events about their own bookings and waitlist offers |
 
 An admin who is also an employee joins only `admins`. A staff member who is also the booking's patient
 receives `BookingStateChanged` twice, once through each audience, so handlers must be idempotent.
@@ -100,6 +101,21 @@ Sent to staff when a clinic's board for a date changes.
 |---|---|---|
 | 0 | `clinicId` | int |
 | 1 | `date` | DateOnly |
+
+### `WaitlistOfferReceived`
+
+Sent to the patient after a freed slot is offered to them. Accept it with
+`POST /api/waitlist/{waitlistEntryId}/accept` before `offerExpiresAtUtc`. An offer does not reserve the
+slot, so an accept can still return `409 bookings.slot-unavailable`. The offer is also emailed and listed in
+`GET /api/waitlist/mine`, which covers a client that was offline when the event was sent.
+
+| # | Field | Type |
+|---|---|---|
+| 0 | `waitlistEntryId` | int |
+| 1 | `clinicId` | int |
+| 2 | `slotStartUtc` | DateTimeOffset |
+| 3 | `slotEndUtc` | DateTimeOffset |
+| 4 | `offerExpiresAtUtc` | DateTimeOffset |
 
 ## Board stream: `StreamClinicBoard`
 
@@ -213,6 +229,7 @@ await using HubConnection connection = new HubConnectionBuilder()
 connection.On<BookingStateChangedEvent>("BookingStateChanged", OnBookingChanged);
 connection.On<QueuePositionUpdatedEvent>("QueuePositionUpdated", OnQueuePosition);
 connection.On<ClinicBoardUpdatedEvent>("ClinicBoardUpdated", OnBoardChanged);
+connection.On<WaitlistOfferReceivedEvent>("WaitlistOfferReceived", OnWaitlistOffer);
 
 await connection.StartAsync(ct);
 

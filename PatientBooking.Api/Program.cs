@@ -258,6 +258,8 @@ try
     {
         builder.Services.AddHostedService<EmailDeliveryConsumer>();
         builder.Services.AddHostedService<EmailOutboxDispatcher>();
+        builder.Services.AddHostedService<WorkflowOutboxDispatcher>();
+        builder.Services.AddHostedService<WaitlistMatchingWorker>();
     }
 
     builder.Services.AddExceptionHandler<GlobalExceptionHandler>();

@@ -16,6 +16,9 @@ public interface IPatientBookingDbContext
     DbSet<RefreshToken> RefreshTokens { get; }
     DbSet<Booking> Bookings { get; }
     DbSet<EmailOutboxMessage> EmailOutboxMessages { get; }
+    DbSet<WaitlistEntry> WaitlistEntries { get; }
+    DbSet<OutboxMessage> OutboxMessages { get; }
+    DbSet<InboxMessageConsumer> InboxMessageConsumers { get; }
 
     DatabaseFacade Database { get; }
     ChangeTracker ChangeTracker { get; }
