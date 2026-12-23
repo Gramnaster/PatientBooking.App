@@ -40,6 +40,11 @@ public static class BookingErrors
         "The clinic is closed at the requested appointment time. Try again the next day."
     );
 
+    public static BadRequestError InvalidIdempotencyKey { get; } = new(
+        "bookings.invalid-idempotency-key",
+        "Idempotency keys starting with `waitlist:` are reserved."
+    );
+
     public static BadRequestError AppointmentInPast { get; } = new(
         "bookings.appointment-in-past",
         "Appointment time must be in the future."

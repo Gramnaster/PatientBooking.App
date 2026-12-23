@@ -33,6 +33,13 @@ public class OutboxMessage
     // For a message staged now that must not go out before a given time.
     public void DelayUntil(DateTimeOffset dueAtUtc) => NextAttemptAtUtc = dueAtUtc;
 
+    // For an unreachable broker: no attempt is counted, so an outage never quarantines a healthy row.
+    public void DeferDispatch(string error, DateTimeOffset nextAttemptAtUtc)
+    {
+        LastError = error;
+        NextAttemptAtUtc = nextAttemptAtUtc;
+    }
+
     public void RecordDispatchFailure(string error, DateTimeOffset nextAttemptAtUtc)
     {
         DispatchAttempts++;

@@ -74,6 +74,8 @@ public sealed class WorkflowOutboxDispatcherTests(MessagingTestFixture fixture)
                     "The outage was never recorded on a row."
                 );
                 Assert.False(await AnyAsync(ids, m => m.DispatchedAtUtc != null, ct));
+                // An outage defers rows without counting an attempt toward quarantine.
+                Assert.False(await AnyAsync(ids, m => m.DispatchAttempts > 0, ct));
             }
             finally
             {
@@ -187,7 +189,7 @@ public sealed class WorkflowOutboxDispatcherTests(MessagingTestFixture fixture)
         OutboxMessage message = WorkflowMessages.OfferMade(new OfferExpiry(42, now + MessagingTestFixture.OfferTtl), now);
 
         long start = Clock.GetTimestamp();
-        Assert.True(await publisher.PublishAsync(message, ct));
+        Assert.Equal(WorkflowPublishResult.Confirmed, await publisher.PublishAsync(message, ct));
 
         List<(string? MessageId, string Body)> expired = [];
         Assert.True(
@@ -203,6 +205,152 @@ public sealed class WorkflowOutboxDispatcherTests(MessagingTestFixture fixture)
         );
         Assert.True(Clock.GetElapsedTime(start) >= MessagingTestFixture.OfferTtl);
         Assert.Equal((message.Id.ToString(), message.Payload), Assert.Single(expired));
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_ManyUnroutableRowsAhead_DoesNotStallTheBatchAndQuarantines()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        await fixture.ResetWorkflowQueuesAsync(ct);
+        DateTimeOffset now = Clock.GetUtcNow();
+        OutboxMessage[] unroutable =
+        [
+            .. Enumerable.Range(0, 10).Select(_ => NewRow("no.such.queue", now.AddMinutes(-1))),
+        ];
+        // One failure short of the quarantine cap of 20.
+        for (int i = 0; i < 19; i++)
+        {
+            unroutable[0].RecordDispatchFailure("seeded", now.AddMinutes(-1));
+        }
+
+        OutboxMessage healthy = NewSlotOpened(now);
+        await using (PatientBookingDbContext db = fixture.CreateRawDbContext())
+        {
+            db.OutboxMessages.AddRange([.. unroutable, healthy]);
+            await db.SaveChangesAsync(ct);
+        }
+
+        Guid[] unroutableIds = [.. unroutable.Select(m => m.Id)];
+        await using ServiceProvider provider = fixture.CreateServiceProvider();
+        var dispatcher = provider.GetRequiredService<WorkflowOutboxDispatcher>();
+        long start = Clock.GetTimestamp();
+        await dispatcher.StartAsync(ct);
+        try
+        {
+            Assert.True(await WaitForDispatchAsync([healthy.Id], ct), "Failing rows blocked the one behind them.");
+
+            // Stopping at each failure would need a 5 second poll per unroutable row.
+            Assert.True(Clock.GetElapsedTime(start) < TimeSpan.FromSeconds(20), "The batch stalled.");
+            await using PatientBookingDbContext db = fixture.CreateRawDbContext();
+            OutboxMessage parked = await db.OutboxMessages.AsNoTracking().SingleAsync(m => m.Id == unroutableIds[0], ct);
+            Assert.Equal(20, parked.DispatchAttempts);
+            Assert.True(parked.NextAttemptAtUtc > now.AddYears(100), "The exhausted row was not quarantined.");
+        }
+        finally
+        {
+            await dispatcher.StopAsync(CancellationToken.None);
+            await DeleteAsync(unroutableIds);
+        }
+    }
+
+    [Fact]
+    public async Task PublishAsync_OfferMadeAlreadyExpired_ReachesMatchingQueueWithoutWaitingTtl()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        await fixture.ResetWorkflowQueuesAsync(ct);
+        await using ServiceProvider provider = fixture.CreateServiceProvider();
+        var publisher = provider.GetRequiredService<IWorkflowCommandPublisher>();
+        DateTimeOffset now = Clock.GetUtcNow();
+
+        // Warms the connection so it stays outside the measured part.
+        Assert.Equal(WorkflowPublishResult.Confirmed, await publisher.PublishAsync(NewSlotOpened(now), ct));
+        Assert.True(
+            await WaitUntilAsync(
+                async () => (await fixture.DrainQueueAsync(WorkflowTopology.MatchingQueueName, ct)).Count > 0,
+                ct
+            )
+        );
+        OutboxMessage message = WorkflowMessages.OfferMade(new OfferExpiry(43, now.AddSeconds(-1)), now);
+
+        long start = Clock.GetTimestamp();
+        Assert.Equal(WorkflowPublishResult.Confirmed, await publisher.PublishAsync(message, ct));
+
+        List<(string? MessageId, string Body)> expired = [];
+        Assert.True(
+            await WaitUntilAsync(
+                async () =>
+                {
+                    expired = await fixture.DrainQueueAsync(WorkflowTopology.MatchingQueueName, ct);
+                    return expired.Count > 0;
+                },
+                ct
+            ),
+            "The expiry never reached the matching queue."
+        );
+        Assert.True(Clock.GetElapsedTime(start) < MessagingTestFixture.OfferTtl, "The expiry waited a full TTL.");
+        Assert.Equal(message.Id.ToString(), Assert.Single(expired).MessageId);
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_OnStart_PurgesOnlyRowsDispatchedOverSevenDaysAgo()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        await fixture.ResetWorkflowQueuesAsync(ct);
+        DateTimeOffset now = Clock.GetUtcNow();
+        OutboxMessage old = NewRow(WorkflowRoutingKeys.SlotOpened, now.AddDays(-9), now.AddDays(-8));
+        OutboxMessage recent = NewRow(WorkflowRoutingKeys.SlotOpened, now.AddDays(-9), now.AddDays(-6));
+        OutboxMessage pending = NewRow(WorkflowRoutingKeys.SlotOpened, now.AddDays(-9));
+        pending.DelayUntil(now.AddHours(1));
+        await using (PatientBookingDbContext db = fixture.CreateRawDbContext())
+        {
+            db.OutboxMessages.AddRange(old, recent, pending);
+            await db.SaveChangesAsync(ct);
+        }
+
+        await using ServiceProvider provider = fixture.CreateServiceProvider();
+        var dispatcher = provider.GetRequiredService<WorkflowOutboxDispatcher>();
+        await dispatcher.StartAsync(ct);
+        try
+        {
+            Assert.True(
+                await WaitUntilAsync(async () => !await AnyAsync([old.Id], _ => true, ct), ct),
+                "The old dispatched row was not purged."
+            );
+            await using PatientBookingDbContext db = fixture.CreateRawDbContext();
+            Assert.Equal(
+                2,
+                await db.OutboxMessages.CountAsync(m => m.Id == recent.Id || m.Id == pending.Id, ct)
+            );
+        }
+        finally
+        {
+            await dispatcher.StopAsync(CancellationToken.None);
+            await DeleteAsync([old.Id, recent.Id, pending.Id]);
+        }
+    }
+
+    private static OutboxMessage NewRow(
+        string destination,
+        DateTimeOffset createdAtUtc,
+        DateTimeOffset? dispatchedAtUtc = null
+    ) =>
+        new()
+        {
+            Id = Guid.CreateVersion7(),
+            Transport = OutboxTransport.RabbitMq,
+            Destination = destination,
+            MessageKey = "1",
+            EventType = destination,
+            Payload = "{}",
+            CreatedAtUtc = createdAtUtc,
+            DispatchedAtUtc = dispatchedAtUtc,
+        };
+
+    // The collection shares this table, so leftover rows would disturb later tests.
+    private async Task DeleteAsync(Guid[] ids)
+    {
+        await using PatientBookingDbContext db = fixture.CreateRawDbContext();
+        await db.OutboxMessages.Where(m => ids.Contains(m.Id)).ExecuteDeleteAsync(CancellationToken.None);
     }
 
     private static OutboxMessage NewSlotOpened(DateTimeOffset now) =>

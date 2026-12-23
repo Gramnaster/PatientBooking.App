@@ -13,6 +13,7 @@ public sealed class ListClinicWaitlistHandler(IPatientBookingDbContext patientBo
             .WaitlistEntries
             .AsNoTracking()
             .Where(e => e.ClinicId == clinicId)
+            .Where(e => e.Patient!.DeletedAtUtc == null && e.Patient.User!.DeletedAtUtc == null)
             .WhereActive(clock.GetUtcNow())
             .OrderBy(e => e.CreatedAtUtc)
             .ThenBy(e => e.Id)

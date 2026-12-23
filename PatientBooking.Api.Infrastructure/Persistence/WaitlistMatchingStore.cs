@@ -33,6 +33,37 @@ internal sealed class WaitlistMatchingStore(PatientBookingDbContext db) : IWaitl
         return db.Database.ExecuteSqlAsync($"SELECT pg_advisory_xact_lock(hashtextextended({key}, 0))", ct);
     }
 
+    // Raw SQL skips LINQ translation, so these predicates spell out the stored status names.
+    public async Task<bool> HasOverlappingBookingOrOfferAsync(
+        int clinicId,
+        DateTimeOffset slotStartUtc,
+        DateTimeOffset slotEndUtc,
+        DateTimeOffset now,
+        CancellationToken ct
+    )
+    {
+        List<bool> result = await db
+            .Database
+            .SqlQuery<bool>(
+                $"""
+                SELECT (
+                    EXISTS (
+                        SELECT 1 FROM "Bookings"
+                        WHERE "ClinicId" = {clinicId} AND "DeletedAtUtc" IS NULL AND "Status" <> 'NoShow'
+                          AND "AppointmentStartUtc" < {slotEndUtc} AND "AppointmentEndUtc" > {slotStartUtc}
+                    )
+                    OR EXISTS (
+                        SELECT 1 FROM "WaitlistEntries"
+                        WHERE "ClinicId" = {clinicId} AND "Status" = 'Offered' AND "OfferExpiresAtUtc" > {now}
+                          AND "OfferedSlotStartUtc" < {slotEndUtc} AND "OfferedSlotEndUtc" > {slotStartUtc}
+                    )
+                ) AS "Value"
+                """
+            )
+            .ToListAsync(ct);
+        return result is [true];
+    }
+
     public async Task<WaitlistEntry?> FindOldestWaitingAsync(
         int clinicId,
         DateOnly dateUtc,

@@ -126,6 +126,16 @@ public sealed class WaitlistWorkflowTests(MessagingTestFixture fixture) : IAsync
         int bookingId = await BookAsync(booker, clinicId);
         int firstEntry = await JoinAsync(first, clinicId);
         int secondEntry = await JoinAsync(second, clinicId);
+
+        // More patients keep an offer live past the email dispatcher's 5 s poll, so one email is delivered.
+        List<SignalRAccount> queue = [first, second];
+        for (int i = 0; i < 6; i++)
+        {
+            SignalRAccount later = await host.CreatePatientAsync(Ct);
+            await JoinAsync(later, clinicId);
+            queue.Add(later);
+        }
+
         await using HubProbe probe = await ConnectAsync(second);
 
         await CancelAsync(booker, bookingId);
@@ -145,12 +155,18 @@ public sealed class WaitlistWorkflowTests(MessagingTestFixture fixture) : IAsync
             await db.EmailOutboxMessages.CountAsync(m => m.Kind == "WaitlistOffer" && m.Recipient == second.Email, Ct)
         );
         Assert.True(
-            await WaitUntilAsync(
-                async () => await fixture.GetEmailCountAsync(first.Email, Ct) + await fixture.GetEmailCountAsync(
-                    second.Email,
-                    Ct
-                ) > 0
-            ),
+            await WaitUntilAsync(async () =>
+            {
+                foreach (SignalRAccount patient in queue)
+                {
+                    if (await fixture.GetEmailCountAsync(patient.Email, Ct) > 0)
+                    {
+                        return true;
+                    }
+                }
+
+                return false;
+            }),
             "No offer email was delivered."
         );
     }
@@ -309,6 +325,70 @@ public sealed class WaitlistWorkflowTests(MessagingTestFixture fixture) : IAsync
             await WaitUntilAsync(async () => await StatusAsync(entryId) != WaitlistStatus.Waiting),
             "The worker stopped after the malformed messages."
         );
+    }
+
+    [Fact]
+    public async Task SlotOpened_UnconfirmedPatient_OffersWithoutStagingEmail()
+    {
+        int clinicId = await host.CreateClinicAsync(Ct);
+        SignalRAccount patient = await host.CreatePatientAsync(Ct);
+        int entryId = await JoinAsync(patient, clinicId);
+        await using (PatientBookingDbContext db = fixture.CreateRawDbContext())
+        {
+            await db
+                .Users
+                .Where(u => u.Id == patient.UserId)
+                .ExecuteUpdateAsync(s => s.SetProperty(u => u.EmailConfirmed, false), Ct);
+        }
+
+        await PublishSlotOpenedAsync(Guid.NewGuid().ToString(), clinicId);
+
+        Assert.True(
+            await WaitUntilAsync(async () => await StatusAsync(entryId) != WaitlistStatus.Waiting),
+            "The slot was never offered."
+        );
+        await using PatientBookingDbContext check = fixture.CreateRawDbContext();
+        Assert.False(
+            await check.EmailOutboxMessages.AnyAsync(m => m.Kind == "WaitlistOffer" && m.Recipient == patient.Email, Ct)
+        );
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SlotOpened_SlotAlreadyBookedOrOffered_LeavesPatientWaiting(bool offered)
+    {
+        int clinicId = await host.CreateClinicAsync(Ct);
+        SignalRAccount holder = await host.CreatePatientAsync(Ct);
+        SignalRAccount waiter = await host.CreatePatientAsync(Ct);
+        if (offered)
+        {
+            int holderEntry = await JoinAsync(holder, clinicId);
+            await using PatientBookingDbContext db = fixture.CreateRawDbContext();
+            WaitlistEntry entry = await db.WaitlistEntries.SingleAsync(e => e.Id == holderEntry, Ct);
+            DateTimeOffset now = Clock.GetUtcNow();
+            Assert.IsType<Common.Results.Success>(entry.OfferSlot(SlotStart, now.AddMinutes(15), now).Value);
+            await db.SaveChangesAsync(Ct);
+        }
+        else
+        {
+            await BookAsync(holder, clinicId);
+        }
+
+        int entryId = await JoinAsync(waiter, clinicId);
+        var messageId = Guid.NewGuid();
+        await PublishSlotOpenedAsync(messageId.ToString(), clinicId);
+
+        // The inbox row commits with the matching decision, so the decision is final once it shows.
+        Assert.True(
+            await WaitUntilAsync(async () =>
+            {
+                await using PatientBookingDbContext db = fixture.CreateRawDbContext();
+                return await db.InboxMessageConsumers.AnyAsync(m => m.MessageId == messageId, Ct);
+            }),
+            "The message was never processed."
+        );
+        Assert.Equal(WaitlistStatus.Waiting, await StatusAsync(entryId));
     }
 
     private static async Task<int> BookAsync(SignalRAccount patient, int clinicId)

@@ -11,6 +11,15 @@ public interface IWaitlistMatchingStore
     // Serializes matching for one clinic and day until the transaction ends.
     Task LockClinicDateAsync(int clinicId, DateOnly dateUtc, CancellationToken ct);
 
+    // One statement, so an accept cannot commit between the booking check and the offer check.
+    Task<bool> HasOverlappingBookingOrOfferAsync(
+        int clinicId,
+        DateTimeOffset slotStartUtc,
+        DateTimeOffset slotEndUtc,
+        DateTimeOffset now,
+        CancellationToken ct
+    );
+
     // Returns the oldest waiting entry that fits, tracked and row-locked.
     Task<WaitlistEntry?> FindOldestWaitingAsync(
         int clinicId,

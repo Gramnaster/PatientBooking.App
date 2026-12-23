@@ -24,7 +24,11 @@ public sealed class WorkflowOutboxDispatcher(
 {
     private const int BatchSize = 20;
     private const int PurgeBatchSize = 1000;
+    private const int QuarantineAttempts = 20;
     private const string PublishFailedError = "Publish was not confirmed by the broker.";
+
+    // Longer than the fallback poll, so a row that keeps failing this way cannot head every batch.
+    private static readonly TimeSpan UnavailableDelay = TimeSpan.FromSeconds(10);
 
     private static readonly TimeSpan FallbackInterval = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan PurgeInterval = TimeSpan.FromMinutes(5);
@@ -80,7 +84,7 @@ public sealed class WorkflowOutboxDispatcher(
         }
     }
 
-    // True when the batch was full and every row went out, so more rows are probably waiting.
+    // True when the batch was full and the broker answered for every row, so more rows are probably waiting.
     private async Task<bool> DispatchBatchAsync(CancellationToken ct)
     {
         await using AsyncServiceScope scope = scopeFactory.CreateAsyncScope();
@@ -109,20 +113,7 @@ public sealed class WorkflowOutboxDispatcher(
         }
 
         List<Guid> confirmed = new(claimed.Count);
-        foreach (OutboxMessage message in claimed)
-        {
-            if (!await publisher.PublishAsync(message, ct))
-            {
-                // Usually the broker is down. The rest stay due now, so they all go out as soon as it returns.
-                message.RecordDispatchFailure(
-                    PublishFailedError,
-                    clock.GetUtcNow() + Backoff(message.DispatchAttempts)
-                );
-                break;
-            }
-
-            confirmed.Add(message.Id);
-        }
+        bool isBrokerAvailable = await PublishClaimedAsync(claimed, confirmed, ct);
 
         if (confirmed.Count > 0)
         {
@@ -142,7 +133,48 @@ public sealed class WorkflowOutboxDispatcher(
         await db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
 
-        return confirmed.Count == BatchSize;
+        return isBrokerAvailable && claimed.Count == BatchSize;
+    }
+
+    // False when the broker stopped answering. Failures are recorded on the tracked rows.
+    private async Task<bool> PublishClaimedAsync(
+        List<OutboxMessage> claimed,
+        List<Guid> confirmed,
+        CancellationToken ct
+    )
+    {
+        foreach (OutboxMessage message in claimed)
+        {
+            switch (await publisher.PublishAsync(message, ct))
+            {
+                case WorkflowPublishResult.Confirmed:
+                    confirmed.Add(message.Id);
+                    break;
+                case WorkflowPublishResult.Rejected:
+                    RecordRejection(message);
+                    break;
+                default:
+                    // The rest stay due now, so they all go out as soon as the broker returns.
+                    message.DeferDispatch(PublishFailedError, clock.GetUtcNow() + UnavailableDelay);
+                    return false;
+            }
+        }
+
+        return true;
+    }
+
+    // A row the broker keeps refusing is parked for good; an operator resets NextAttemptAtUtc to replay it.
+    private void RecordRejection(OutboxMessage message)
+    {
+        bool isExhausted = message.DispatchAttempts + 1 >= QuarantineAttempts;
+        message.RecordDispatchFailure(
+            PublishFailedError,
+            isExhausted ? DateTimeOffset.MaxValue : clock.GetUtcNow() + Backoff(message.DispatchAttempts)
+        );
+        if (isExhausted)
+        {
+            logger.WorkflowOutboxRowQuarantined(message.Id, message.Destination, message.DispatchAttempts);
+        }
     }
 
     private static TimeSpan Backoff(int previousAttempts)

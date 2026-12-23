@@ -48,7 +48,13 @@ public sealed class AcceptWaitlistOfferHandler(
             CultureInfo.InvariantCulture,
             $"waitlist:{entry.Id}:{offerExpiry.UtcTicks}"
         );
-        Outcome<GetBookingDto> placed = await placement.PlaceOfferAsync(entry, slotStart, idempotencyKey, ct);
+        Outcome<GetBookingDto> placed = await placement.PlaceOfferAsync(
+            entry,
+            slotStart,
+            offerExpiry,
+            idempotencyKey,
+            ct
+        );
 
         if (placed.Value is AppError error && error == BookingErrors.SlotUnavailable)
         {

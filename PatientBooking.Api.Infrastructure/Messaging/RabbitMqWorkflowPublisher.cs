@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Text;
+using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using PatientBooking.Api.Application.Abstractions.Messaging;
@@ -8,6 +9,7 @@ using PatientBooking.Api.Application.Messaging;
 using PatientBooking.Api.Common.Models.Config;
 using PatientBooking.Api.Domain;
 using RabbitMQ.Client;
+using RabbitMQ.Client.Exceptions;
 
 namespace PatientBooking.Api.Infrastructure.Messaging;
 
@@ -25,7 +27,7 @@ public sealed class RabbitMqWorkflowPublisher(
 
     private readonly ConcurrentBag<IChannel> _idleChannels = [];
 
-    public async Task<bool> PublishAsync(OutboxMessage message, CancellationToken ct)
+    public async Task<WorkflowPublishResult> PublishAsync(OutboxMessage message, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(message);
 
@@ -45,7 +47,7 @@ public sealed class RabbitMqWorkflowPublisher(
             if (channel is null)
             {
                 logger.WorkflowPublishSkipped(message.Id);
-                return false;
+                return WorkflowPublishResult.BrokerUnavailable;
             }
 
             BasicProperties properties = new()
@@ -60,7 +62,7 @@ public sealed class RabbitMqWorkflowPublisher(
             // Tracked confirms: this returns after the broker's ack and throws on a nack or an unroutable message.
             await channel.BasicPublishAsync(
                 WorkflowTopology.ExchangeName,
-                message.Destination,
+                ResolveRoutingKey(message),
                 mandatory: true,
                 properties,
                 Encoding.UTF8.GetBytes(message.Payload),
@@ -68,13 +70,17 @@ public sealed class RabbitMqWorkflowPublisher(
             );
 
             isReusable = true;
-            return true;
+            return WorkflowPublishResult.Confirmed;
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
             activity?.SetStatus(ActivityStatusCode.Error);
             logger.WorkflowPublishFailed(ex, message.Id, message.Destination);
-            return false;
+
+            // A nack or a return leaves the channel open; anything else says nothing about the message.
+            return ex is PublishException && channel is { IsOpen: true }
+                ? WorkflowPublishResult.Rejected
+                : WorkflowPublishResult.BrokerUnavailable;
         }
         finally
         {
@@ -95,6 +101,28 @@ public sealed class RabbitMqWorkflowPublisher(
         while (_idleChannels.TryTake(out IChannel? channel))
         {
             await channel.DisposeAsync();
+        }
+    }
+
+    // An offer that lapsed while unpublished skips the delay queue, which would give it a fresh window.
+    private string ResolveRoutingKey(OutboxMessage message)
+    {
+        if (!string.Equals(message.Destination, WorkflowRoutingKeys.OfferMade, StringComparison.Ordinal))
+        {
+            return message.Destination;
+        }
+
+        try
+        {
+            OfferExpiry? expiry = JsonSerializer.Deserialize(message.Payload, WorkflowJsonContext.Default.OfferExpiry);
+            return expiry is not null && expiry.OfferExpiresAtUtc <= clock.GetUtcNow()
+                ? WorkflowRoutingKeys.OfferExpired
+                : message.Destination;
+        }
+        catch (JsonException)
+        {
+            // The consumer dead-letters a malformed payload.
+            return message.Destination;
         }
     }
 

@@ -9,7 +9,6 @@ using PatientBooking.Api.Application.Abstractions.Persistence;
 using PatientBooking.Api.Application.Abstractions.Realtime;
 using PatientBooking.Api.Application.Features.Waitlist.Common;
 using PatientBooking.Api.Application.Messaging;
-using PatientBooking.Api.Common.Enums;
 using PatientBooking.Api.Common.Models.Config;
 using PatientBooking.Api.Common.Results;
 using PatientBooking.Api.Domain;
@@ -121,17 +120,13 @@ public sealed class MatchOpenSlotHandler(
             return false;
         }
 
-        bool isBooked = await patientBookingDbContext.Bookings.AnyAsync(
-            b => b.ClinicId == slot.ClinicId && b.DeletedAtUtc ==
-                null && b.Status != BookingStatus.NoShow && b.AppointmentStartUtc < slot.SlotEndUtc && b.AppointmentEndUtc > slot.SlotStartUtc,
+        return !await matchingStore.HasOverlappingBookingOrOfferAsync(
+            slot.ClinicId,
+            slot.SlotStartUtc,
+            slot.SlotEndUtc,
+            now,
             ct
         );
-        return !isBooked &&
-            !await patientBookingDbContext.WaitlistEntries.AnyAsync(
-                e => e.ClinicId == slot.ClinicId && e.Status == WaitlistStatus.Offered && e.OfferExpiresAtUtc >
-                    now && e.OfferedSlotStartUtc < slot.SlotEndUtc && e.OfferedSlotEndUtc > slot.SlotStartUtc,
-                ct
-            );
     }
 
     // Returns the patient's user id, which routes the realtime event.
@@ -145,10 +140,26 @@ public sealed class MatchOpenSlotHandler(
         var recipient = await patientBookingDbContext
             .Patients
             .Where(p => p.Id == entry.PatientId)
-            .Select(p => new { p.UserId, p.User!.Email, p.User.FirstName, p.User.LastName })
+            .Select(
+                p =>
+                    new
+                    {
+                        p.UserId,
+                        p.User!.Email,
+                        p.User.FirstName,
+                        p.User.LastName,
+                        p.User.EmailConfirmed,
+                        PatientDeletedAtUtc = p.DeletedAtUtc,
+                        UserDeletedAtUtc = p.User.DeletedAtUtc,
+                    }
+            )
             .FirstAsync(ct);
 
-        if (!string.IsNullOrWhiteSpace(recipient.Email))
+        // A soft delete can commit after the store picked the entry.
+        if (
+            recipient is { EmailConfirmed: true, PatientDeletedAtUtc: null, UserDeletedAtUtc: null } &&
+            !string.IsNullOrWhiteSpace(recipient.Email)
+        )
         {
             string clinicName = await patientBookingDbContext
                 .Clinics

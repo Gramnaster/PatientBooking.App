@@ -22,6 +22,9 @@ public sealed class BookingPlacement(
 {
     private const int MaxBookingNumberAttempts = 3;
 
+    // Client keys must not collide with the ones waitlist offers generate.
+    private const string ReservedKeyPrefix = "waitlist:";
+
     public Task<Outcome<GetBookingDto>> PlaceAsync(
         int clinicId,
         int patientId,
@@ -29,24 +32,33 @@ public sealed class BookingPlacement(
         string idempotencyKey,
         int? durationMinutes,
         CancellationToken ct
-    ) =>
-        PlaceCoreAsync(
+    )
+    {
+        if (idempotencyKey?.StartsWith(ReservedKeyPrefix, StringComparison.OrdinalIgnoreCase) == true)
+        {
+            return Task.FromResult<Outcome<GetBookingDto>>(BookingErrors.InvalidIdempotencyKey);
+        }
+
+        return PlaceCoreAsync(
             new PlacementRequest(
                 clinicId,
                 patientId,
                 // Normalize so DayOfWeek/TimeOfDay checks aren't skewed by the client's Offset.
                 appointmentStartUtc.ToUniversalTime(),
                 durationMinutes ?? Booking.DefaultDurationMinutes,
-                idempotencyKey,
-                WaitlistEntryId: null
+                idempotencyKey!,
+                WaitlistEntryId: null,
+                ExpectedOfferExpiryUtc: null
             ),
             ct
         );
+    }
 
     // Books an offered slot and marks the waitlist entry claimed in the same transaction.
     public Task<Outcome<GetBookingDto>> PlaceOfferAsync(
         WaitlistEntry entry,
         DateTimeOffset slotStartUtc,
+        DateTimeOffset expectedOfferExpiryUtc,
         string idempotencyKey,
         CancellationToken ct
     )
@@ -59,7 +71,8 @@ public sealed class BookingPlacement(
             slotStartUtc,
             entry.DurationMinutes,
             idempotencyKey,
-            entry.Id
+            entry.Id,
+            expectedOfferExpiryUtc
         );
         return PlaceCoreAsync(request, ct);
     }
@@ -103,6 +116,7 @@ public sealed class BookingPlacement(
         CancellationToken ct
     )
     {
+        bool isClaimLost = false;
         for (int attempt = 0; attempt < MaxBookingNumberAttempts; attempt++)
         {
             try
@@ -115,6 +129,7 @@ public sealed class BookingPlacement(
             {
                 // The failed transaction is already disposed; an aborted one would reject this lookup (25P02).
                 patientBookingDbContext.ChangeTracker.Clear();
+                isClaimLost = ex is DbUpdateConcurrencyException;
 
                 // PostgreSQL checks indexes in OID order, so a same-key replay can surface as any conflict.
                 GetBookingDto? replayed = await FindByIdempotencyKeyAsync(
@@ -141,18 +156,54 @@ public sealed class BookingPlacement(
             }
         }
 
-        return BookingErrors.SlotUnavailable;
+        return request.WaitlistEntryId is { } entryId
+            ? await ResolveExhaustedOfferAsync(request, entryId, isClaimLost, ct)
+            : BookingErrors.SlotUnavailable;
+    }
+
+    // A double click may have booked it meanwhile; an offer no longer claimable reports why, not a taken slot.
+    private async Task<Outcome<GetBookingDto>> ResolveExhaustedOfferAsync(
+        PlacementRequest request,
+        int entryId,
+        bool isClaimLost,
+        CancellationToken ct
+    )
+    {
+        GetBookingDto? replayed = await FindByIdempotencyKeyAsync(
+            request.IdempotencyKey,
+            request.PatientId,
+            request.ClinicId,
+            ct
+        );
+        if (replayed is not null)
+        {
+            return new Success<GetBookingDto>(replayed);
+        }
+
+        AppError? notClaimable = await ClaimEntryAsync(entryId, request, ct);
+        // Drops an unsaved claim, so nothing persists and the caller reads the stored entry.
+        patientBookingDbContext.ChangeTracker.Clear();
+        return notClaimable ?? (isClaimLost ? WaitlistErrors.InvalidStatusTransition : BookingErrors.SlotUnavailable);
     }
 
     // Booking and outbox row commit together; any exception disposes the transaction and rolls both back.
     private async Task<Outcome<GetBookingDto>> InsertAsync(PlacementRequest request, CancellationToken ct)
     {
         // Runs again on every attempt, because a retry clears the tracker. Saved with the booking below.
-        if (
-            request.WaitlistEntryId is { } entryId &&
-            await ClaimEntryAsync(entryId, request.PatientId, ct) is { } notClaimable
-        )
+        if (request.WaitlistEntryId is { } entryId && await ClaimEntryAsync(entryId, request, ct) is { } notClaimable)
         {
+            // The other half of a double click may have claimed it and booked already.
+            GetBookingDto? replayed = await FindByIdempotencyKeyAsync(
+                request.IdempotencyKey,
+                request.PatientId,
+                request.ClinicId,
+                ct
+            );
+            if (replayed is not null)
+            {
+                return new Success<GetBookingDto>(replayed);
+            }
+
             return notClaimable;
         }
 
@@ -201,13 +252,26 @@ public sealed class BookingPlacement(
     }
 
     // Null when the tracked entry is now claimed; otherwise the failure to return.
-    private async Task<AppError?> ClaimEntryAsync(int entryId, int patientId, CancellationToken ct)
+    private async Task<AppError?> ClaimEntryAsync(int entryId, PlacementRequest request, CancellationToken ct)
     {
         WaitlistEntry? entry = await patientBookingDbContext.WaitlistEntries.FirstOrDefaultAsync(
-            e => e.Id == entryId && e.PatientId == patientId,
+            e => e.Id == entryId && e.PatientId == request.PatientId,
             ct
         );
-        return entry is null ? WaitlistErrors.NotFound(entryId) : entry.Accept(clock.GetUtcNow()).Value as AppError;
+        if (entry is null)
+        {
+            return WaitlistErrors.NotFound(entryId);
+        }
+
+        // The entry may have moved on to a newer offer than the one this request is booking.
+        if (
+            entry.OfferExpiresAtUtc != request.ExpectedOfferExpiryUtc || entry.OfferedSlotStartUtc != request.AppointmentStartUtc
+        )
+        {
+            return WaitlistErrors.InvalidStatusTransition;
+        }
+
+        return entry.Accept(clock.GetUtcNow()).Value as AppError;
     }
 
     private Task<GetBookingDto?> FindByIdempotencyKeyAsync(
@@ -359,6 +423,7 @@ public sealed class BookingPlacement(
         DateTimeOffset AppointmentStartUtc,
         int DurationMinutes,
         string IdempotencyKey,
-        int? WaitlistEntryId
+        int? WaitlistEntryId,
+        DateTimeOffset? ExpectedOfferExpiryUtc
     );
 }
