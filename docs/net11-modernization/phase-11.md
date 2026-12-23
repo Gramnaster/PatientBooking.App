@@ -94,7 +94,13 @@ Design: [ADR 014](../decisions/014-rabbitmq-waitlist-and-outbox-separation.md). 
 | Migration | `20261222160124_AddWaitlistAndWorkflowOutbox`, additive, no pending model changes |
 | Full suite | 504/504, 0 failed, 0 skipped, 15m 36s (one process) |
 | Compose files | both pass `docker compose config` with placeholder variables |
-| Commit, CI, staging | recorded after the push |
+| Commit | `bc8c692` |
+| CI run | `51242192319`: `build` (504/504) and `deploy-staging` passed on attempt 1. `deploy-production` waits for JP's approval |
+| Image | `ghcr.io/gramnaster/patientbooking-api@sha256:e894dcea3699a7a12615a9de691f4f806c028d89fa3ad2a78b448a4261dd8cf9` |
+| Staging smoke | `/health/ready` 200, `/api/clinic` 200, unauthenticated `/api/waitlist/mine` 401, OpenAPI 3.2.0 with 55 operations |
+| Staging migration | Applied (`inferred`: the staging API starts only after the migrator exits 0) |
+
+The waitlist flow was not exercised with a signed-in user on staging.
 
 Not run: `aspire start` and `docker build` on the dev PC (the local TLS proxy breaks them), any dispatch latency
 measurement (the under 50 ms target is unverified), and the failed-queue replay on a live broker.
