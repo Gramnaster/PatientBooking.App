@@ -95,7 +95,8 @@ Design: [ADR 014](../decisions/014-rabbitmq-waitlist-and-outbox-separation.md). 
 | Full suite | 535/535, 0 failed, 0 skipped (after the follow-up fixes) |
 | Compose files | both pass `docker compose config` with placeholder variables |
 | Commit | `bc8c692`, review fixes `0d91f3c`, follow-up fixes `f72d27a` |
-| CI run | `51390498958`: `build` (535/535) and `deploy-staging` passed. `deploy-production` waits for JP's approval |
+| CI run | `51390498958`: `build` (535/535) and `deploy-staging` passed. `deploy-production` passed (2026-12-23, approved by JP) |
+| Production migration | Applied by hand on 2026-12-24 after a `pg_dump` backup, confirmed in `__EFMigrationsHistory`. It ran after the deploy, so waitlist and cancellation routes had no tables in between |
 | Image | `ghcr.io/gramnaster/patientbooking-api@sha256:02c6cbd32493cec9eb0187cb65e94df30456b58ee472300dc6319e1d8ab888a1` |
 | Staging smoke (on `bc8c692`, not repeated) | `/health/ready` 200, `/api/clinic` 200, unauthenticated `/api/waitlist/mine` 401, OpenAPI 3.2.0 with 55 operations |
 | Staging migration | Applied (`inferred`: the staging API starts only after the migrator exits 0) |
