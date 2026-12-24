@@ -125,6 +125,10 @@ only an unroutable message counts. Accept takes an optional `offerExpiresAtUtc` 
 deleted accounts, so an unconfirmed walk-in gets no confirmation email. Tests now cover the exhausted-claim branch
 and the delivery gate.
 
+**After close-out (2026-12-24):** JP moved the signed-in staging waitlist smoke test into
+[Phase 12](phase-12-tasks.md) (Task 13). Staging and production email moved from SendGrid, whose trial had ended, to
+Resend; a resend-confirmation request returned 204 with no mail errors on both.
+
 **Known gaps:**
 
 - Email eligibility is checked when the message is queued. A queued email still sends if the account is deleted
