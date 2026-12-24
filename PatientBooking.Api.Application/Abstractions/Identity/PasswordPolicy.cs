@@ -12,7 +12,7 @@ public static class PasswordPolicy
     public const string TooShortMessage = "Password must be at least 15 characters long.";
     public const string TooLongMessage = "Password must be at most 128 characters long.";
     public const string BreachedMessage =
-        "This password has appeared in a known data breach. Please choose a different password.";
+        "This password is on a public list of leaked passwords, so it's easy to guess. Try a different one, such as several unrelated words.";
 
     // NIST SP 800-63-4 counts Unicode code points, not UTF-16 units.
     public static int CountCodePoints(string password)
