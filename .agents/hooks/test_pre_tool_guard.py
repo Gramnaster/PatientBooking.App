@@ -14,6 +14,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stdout
 from datetime import datetime, timezone
+from fnmatch import fnmatchcase
 from pathlib import Path
 from unittest import mock
 
@@ -734,7 +735,7 @@ class ConfigAndLedgerValidationTests(unittest.TestCase):
                 self.assertNotIn(".sh", cmd.lower())
 
             perms = cl.get("permissions", {})
-            self.assertEqual(perms.get("defaultMode"), "default")
+            self.assertNotIn("defaultMode", perms, "Inherit the user's permission mode")
             self.assertIsInstance(perms.get("allow"), list)
             self.assertIsInstance(perms.get("deny"), list)
             for rule in perms.get("allow", []):
@@ -748,6 +749,28 @@ class ConfigAndLedgerValidationTests(unittest.TestCase):
                     rule.startswith("Write("),
                     f"Use Edit(...) instead of Write(...) in Claude permissions: {rule}",
                 )
+
+    def test_claude_routine_checks_do_not_require_approval(self) -> None:
+        perms = json.loads(CLAUDE_SETTINGS_JSON.read_text(encoding="utf-8"))["permissions"]
+        routine = (
+            "docker ps",
+            "docker ps --format '{{.Image}} {{.Status}}'",
+            "docker compose config --quiet",
+            "dotnet ef migrations has-pending-model-changes --project PatientBooking.Api.Infrastructure "
+            "--startup-project PatientBooking.Api",
+        )
+        sensitive = (
+            "docker system prune -a", "docker compose down -v", "docker volume rm data",
+            "docker run image", "docker exec container sh", "docker push image",
+            "dotnet ef database drop", "dotnet ef database update", "dotnet ef migrations remove",
+        )
+        for shell in ("Bash", "PowerShell"):
+            for command in routine + sensitive:
+                with self.subTest(shell=shell, command=command):
+                    call = f"{shell}({command})"
+                    self.assertEqual(any(fnmatchcase(call, rule) for rule in perms["allow"]), command in routine)
+                    self.assertEqual(any(fnmatchcase(call, rule) for rule in perms["ask"] + perms["deny"]),
+                                     command in sensitive)
 
     def test_antigravity_hook_command_executes_under_windows_cmd(self) -> None:
         ag = json.loads(AGENTS_HOOKS_JSON.read_text(encoding="utf-8"))

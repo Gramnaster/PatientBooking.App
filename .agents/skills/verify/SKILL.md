@@ -36,7 +36,7 @@ Then add the extra checks the change type needs:
 - **Model check** for entities, configurations, or `PatientBookingDbContext`:
   `dotnet ef migrations has-pending-model-changes --project PatientBooking.Api.Infrastructure --startup-project PatientBooking.Api`.
 - **Vulnerability scan** for packages (step 5).
-- **Container check** for `Dockerfile` or `docker-compose.yml`: `docker compose config`
+- **Container check** for `Dockerfile` or `docker-compose.yml`: `docker compose config --quiet`
   (with `POSTGRES_USER` and `POSTGRES_PASSWORD` set, since the file requires them).
 
 ## Phase 1: Build (critical)

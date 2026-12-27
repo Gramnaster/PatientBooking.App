@@ -11,11 +11,13 @@ These receive the hook payload as JSON on stdin:
 
 | Script | Event | Purpose |
 |---|---|---|
-| `pre-bash-guard.sh` | PreToolUse (Bash) | Blocks force pushes, `git reset --hard`, `git clean -f`, `git checkout .`, and `rm -rf` outside `bin`, `obj`, `TestResults`, `.vs`, `node_modules`, or `/tmp` |
+| `pre_tool_guard.py` | PreToolUse | Guards governance files, test assertions, and destructive commands. Mirrored in `.agents/hooks/` and invoked by `.codex/hooks.json` (`--client codex`). |
 | `post-edit-format.sh` | PostToolUse (Edit\|Write) | Queues edited `.cs` files for end-of-turn formatting (`CWM_POST_EDIT_FORMAT=edit` formats per edit, `off` disables) |
 | `stop-format.sh` | Stop | Formats the queued `.cs` files once per turn, one `dotnet format` call per project, through `format-lib.sh` |
 | `post-scaffold-restore.sh` | PostToolUse (Edit\|Write) | Runs `dotnet restore` after a `.csproj` edit |
 | `statusline.sh` / `statusline.ps1` | statusLine | Model, context use, and plan or cost |
+
+Run `python -m unittest discover -s .agents/hooks -p "test_*.py" -v` for offline hook verification. Multi-phase orchestration and cross-family reviews run natively in T3 Code (`~/.t3/workflows/phased-overhaul-auto.ts` and `delegate_task`), not through repo-local review hooks.
 
 ## Git pre-commit hooks (install by hand, once per clone)
 

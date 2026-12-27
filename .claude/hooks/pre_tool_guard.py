@@ -31,6 +31,7 @@ PROTECTED_EXACT_PATHS = frozenset(
     {
         ".agents/hooks.json",
         ".claude/settings.json",
+        ".codex/hooks.json",
         ".agents/hooks/pre_tool_guard.py",
         ".claude/hooks/pre_tool_guard.py",
         "agents.md",
@@ -45,6 +46,7 @@ PROTECTED_ANCESTOR_DIRS = frozenset(
         ".agents/hooks",
         ".claude",
         ".claude/hooks",
+        ".codex",
     }
 )
 
@@ -235,11 +237,11 @@ def _extract_client_flag(argv: list[str]) -> str:
     for idx, arg in enumerate(argv):
         if arg == "--client" and idx + 1 < len(argv):
             val = argv[idx + 1].strip().lower()
-            if val in ("antigravity", "claude"):
+            if val in ("antigravity", "claude", "codex"):
                 return val
         elif arg.startswith("--client="):
             val = arg.split("=", 1)[1].strip().lower()
-            if val in ("antigravity", "claude"):
+            if val in ("antigravity", "claude", "codex"):
                 return val
     return "claude"
 
@@ -272,6 +274,11 @@ def make_allow(client: str) -> dict[str, Any]:
 
 
 def make_ask(client: str, reason: str | None = None) -> dict[str, Any]:
+    if client == "codex":
+        return make_deny(
+            "codex",
+            reason or "Codex PreToolUse does not support 'ask'; failing closed to deny.",
+        )
     if client == "antigravity":
         out: dict[str, Any] = {"decision": "ask"}
         if reason:
@@ -1068,13 +1075,112 @@ def evaluate_antigravity(payload: dict[str, Any], repo_root: Path) -> dict[str, 
     return make_deny("antigravity", f"Unrecognized guarded tool '{tool_name}' (fail-closed).")
 
 
-def evaluate_claude(payload: dict[str, Any], repo_root: Path) -> dict[str, Any]:
+CODEX_PATCH_HEADER_RE = re.compile(
+    r"^\*\*\* (Update File|Add File|Delete File|Move to):\s*(.+?)\s*$"
+)
+
+
+def _parse_apply_patch_sections(patch_text: str) -> list[dict[str, Any]]:
+    sections: list[dict[str, Any]] = []
+    current: dict[str, Any] | None = None
+    for line in patch_text.splitlines():
+        if line in ("*** Begin Patch", "*** End Patch"):
+            continue
+        m = CODEX_PATCH_HEADER_RE.match(line)
+        if m:
+            action, raw_path = m.group(1), m.group(2)
+            if action == "Move to" and current is not None:
+                current["move_to"] = raw_path
+            else:
+                current = {"action": action, "path": raw_path, "move_to": None, "lines": []}
+                sections.append(current)
+            continue
+        if current is not None:
+            current["lines"].append(line)
+    return sections
+
+
+def _extract_patch_hunks(lines: list[str]) -> list[tuple[str, str]]:
+    hunks: list[tuple[str, str]] = []
+    old_lines: list[str] = []
+    new_lines: list[str] = []
+    in_hunk = False
+    for line in lines:
+        if line.startswith("@@"):
+            if in_hunk and (old_lines or new_lines):
+                hunks.append(("\n".join(old_lines), "\n".join(new_lines)))
+                old_lines, new_lines = [], []
+            in_hunk = True
+            continue
+        if not in_hunk:
+            continue
+        if line.startswith("-"):
+            old_lines.append(line[1:])
+        elif line.startswith("+"):
+            new_lines.append(line[1:])
+        elif line.startswith(" "):
+            old_lines.append(line[1:])
+            new_lines.append(line[1:])
+    if in_hunk and (old_lines or new_lines):
+        hunks.append(("\n".join(old_lines), "\n".join(new_lines)))
+    return hunks
+
+
+def evaluate_codex_apply_patch(
+    tool_input: dict[str, Any], repo_root: Path, payload_cwd: str | None
+) -> dict[str, Any]:
+    raw_patch = tool_input.get("patch")
+    if not isinstance(raw_patch, str):
+        raw_patch = tool_input.get("input")
+    if not isinstance(raw_patch, str) or not raw_patch.strip():
+        return make_deny("codex", "Malformed Codex apply_patch payload: missing patch text (fail-closed).")
+
+    sections = _parse_apply_patch_sections(raw_patch)
+    if not sections:
+        return make_deny("codex", "Unparseable Codex apply_patch payload: no file headers found (fail-closed).")
+
+    for sec in sections:
+        action = sec["action"]
+        targets = [sec["path"]] + ([sec["move_to"]] if sec["move_to"] else [])
+        resolved: list[tuple[Path, str]] = []
+        for raw_p in targets:
+            abs_p, rel_l = resolve_target_path(raw_p, repo_root, payload_cwd)
+            rel_d = rel_l or str(abs_p)
+            protected = check_protected_path(rel_l, abs_p, repo_root)
+            if protected:
+                return make_deny("codex", protected)
+            resolved.append((abs_p, rel_d))
+
+        abs_path, rel_display = resolved[0]
+        touches_test = any(is_test_file(rel_d.lower(), abs_p) for abs_p, rel_d in resolved)
+        if not touches_test:
+            continue
+
+        if action == "Delete File":
+            return make_deny("codex", f"Blocked deleting test file '{rel_display}' via apply_patch.")
+        if action == "Add File":
+            added = "\n".join(ln[1:] for ln in sec["lines"] if ln.startswith("+"))
+            reason = check_test_full_write(added, abs_path, rel_display, append=False)
+            if reason:
+                return make_deny("codex", reason)
+        elif action == "Update File":
+            hunks = _extract_patch_hunks(sec["lines"])
+            if not hunks:
+                return make_deny("codex", f"Blocked unverifiable apply_patch update to test file '{rel_display}' (no hunks; fail-closed).")
+            reason = check_test_edit_hunks(hunks, abs_path, rel_display, replace_all=False)
+            if reason:
+                return make_deny("codex", reason)
+
+    return make_allow("codex")
+
+
+def evaluate_claude(payload: dict[str, Any], repo_root: Path, client: str = "claude") -> dict[str, Any]:
     tool_name = payload.get("tool_name")
     tool_input = payload.get("tool_input")
     if not isinstance(tool_name, str) or not tool_name.strip():
-        return make_deny("claude", "Malformed Claude PreToolUse payload: missing tool_name.")
+        return make_deny(client, "Malformed Claude PreToolUse payload: missing tool_name.")
     if not isinstance(tool_input, dict):
-        return make_deny("claude", f"Malformed Claude PreToolUse payload for '{tool_name}': missing tool_input.")
+        return make_deny(client, f"Malformed Claude PreToolUse payload for '{tool_name}': missing tool_input.")
 
     payload_cwd = payload.get("cwd") if isinstance(payload.get("cwd"), str) else None
 
@@ -1084,81 +1190,81 @@ def evaluate_claude(payload: dict[str, Any], repo_root: Path) -> dict[str, Any]:
             command if isinstance(command, str) else "", repo_root, payload_cwd
         )
         if deny_reason:
-            return make_deny("claude", deny_reason)
-        return make_allow("claude")
+            return make_deny(client, deny_reason)
+        return make_allow(client)
 
     if tool_name in CLAUDE_EDIT_TOOLS:
         raw_path, path_err = _extract_strict_path(
             tool_name, tool_input, CLAUDE_PATH_KEY_BY_TOOL, ("file_path", "notebook_path")
         )
         if path_err or raw_path is None:
-            return make_deny("claude", path_err or "Missing file_path.")
+            return make_deny(client, path_err or "Missing file_path.")
 
         abs_path, rel_lower = resolve_target_path(raw_path, repo_root, payload_cwd)
         rel_display = rel_lower or str(abs_path)
 
         protected = check_protected_path(rel_lower, abs_path, repo_root)
         if protected:
-            return make_deny("claude", protected)
+            return make_deny(client, protected)
 
         if is_test_file(rel_lower, abs_path):
             hunks: list[tuple[str, str]] = []
             replace_all, ra_err = _require_bool_optional(tool_input, "replace_all", default=False)
             if ra_err or replace_all is None:
-                return make_deny("claude", ra_err or "Invalid replace_all flag.")
+                return make_deny(client, ra_err or "Invalid replace_all flag.")
 
             if tool_name == "MultiEdit":
                 edits = tool_input.get("edits")
                 if not isinstance(edits, list) or not edits:
-                    return make_deny("claude", "Malformed MultiEdit payload: missing non-empty edits list (fail-closed).")
+                    return make_deny(client, "Malformed MultiEdit payload: missing non-empty edits list (fail-closed).")
                 for item in edits:
                     if (
                         not isinstance(item, dict)
                         or not isinstance(item.get("old_string"), str)
                         or not isinstance(item.get("new_string"), str)
                     ):
-                        return make_deny("claude", "Malformed MultiEdit entry (fail-closed).")
+                        return make_deny(client, "Malformed MultiEdit entry (fail-closed).")
                     hunks.append((item["old_string"], item["new_string"]))
             else:
                 if not isinstance(tool_input.get("old_string"), str) or not isinstance(tool_input.get("new_string"), str):
-                    return make_deny("claude", f"Malformed Edit payload for test file '{rel_display}' (fail-closed).")
+                    return make_deny(client, f"Malformed Edit payload for test file '{rel_display}' (fail-closed).")
                 hunks.append((tool_input["old_string"], tool_input["new_string"]))
 
             test_reason = check_test_edit_hunks(hunks, abs_path, rel_display, replace_all=replace_all)
             if test_reason:
-                return make_deny("claude", test_reason)
+                return make_deny(client, test_reason)
 
-        return make_allow("claude")
+        return make_allow(client)
 
     if tool_name in CLAUDE_WRITE_TOOLS:
         raw_path, path_err = _extract_strict_path(
             tool_name, tool_input, CLAUDE_PATH_KEY_BY_TOOL, ("file_path", "notebook_path")
         )
         if path_err or raw_path is None:
-            return make_deny("claude", path_err or "Missing target path.")
+            return make_deny(client, path_err or "Missing target path.")
 
         abs_path, rel_lower = resolve_target_path(raw_path, repo_root, payload_cwd)
         rel_display = rel_lower or str(abs_path)
 
         protected = check_protected_path(rel_lower, abs_path, repo_root)
         if protected:
-            return make_deny("claude", protected)
+            return make_deny(client, protected)
 
         if tool_name == "Write":
             content = tool_input.get("content")
             if not isinstance(content, str):
-                return make_deny("claude", f"Malformed Write payload for '{rel_display}': missing content.")
+                return make_deny(client, f"Malformed Write payload for '{rel_display}': missing content.")
             if is_test_file(rel_lower, abs_path):
                 test_reason = check_test_full_write(content, abs_path, rel_display, append=False)
                 if test_reason:
-                    return make_deny("claude", test_reason)
+                    return make_deny(client, test_reason)
         elif tool_name == "NotebookEdit":
             if is_test_file(rel_lower, abs_path) and tool_input.get("edit_mode") == "delete":
-                return make_deny("claude", f"Blocked NotebookEdit delete on test file '{rel_display}'.")
+                return make_deny(client, f"Blocked NotebookEdit delete on test file '{rel_display}'.")
 
-        return make_allow("claude")
+        return make_allow(client)
 
-    return make_deny("claude", f"Unrecognized guarded tool '{tool_name}' (fail-closed).")
+    return make_deny(client, f"Unrecognized guarded tool '{tool_name}' (fail-closed).")
 
 
 def evaluate_payload(
@@ -1176,7 +1282,14 @@ def evaluate_payload(
 
     if client == "antigravity":
         return evaluate_antigravity(parsed, repo_root)
-    return evaluate_claude(parsed, repo_root)
+    if client == "codex":
+        if parsed.get("tool_name") == "apply_patch":
+            tool_input = parsed.get("tool_input")
+            if not isinstance(tool_input, dict):
+                return make_deny("codex", "Malformed Codex apply_patch payload: missing tool_input (fail-closed).")
+            return evaluate_codex_apply_patch(tool_input, repo_root, payload_cwd)
+        return evaluate_claude(parsed, repo_root, client="codex")
+    return evaluate_claude(parsed, repo_root, client="claude")
 
 
 def _read_stdin_utf8() -> str:
