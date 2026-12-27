@@ -4,4 +4,6 @@ namespace PatientBooking.Api.Application.Abstractions.Messaging;
 public interface IOutboxWakeUp
 {
     void NotifyRabbitMq();
+
+    void NotifyKafka();
 }

@@ -18,7 +18,7 @@ partial class PatientBookingDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261222160124_AddWaitlistAndWorkflowOutbox";
+    public override string LastMigrationId => "20261224123005_AddKafkaAnalyticsReadModels";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -502,6 +502,47 @@ partial class PatientBookingDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("Clinics");
             });
 
+        modelBuilder.Entity("PatientBooking.Api.Domain.ClinicDailyMetrics", b =>
+            {
+                b.Property<int>("ClinicId")
+                    .HasColumnType("integer");
+
+                b.Property<DateOnly>("DateUtc")
+                    .HasColumnType("date");
+
+                b.Property<int>("CancelledCount")
+                    .HasColumnType("integer");
+
+                b.Property<int>("CheckedInCount")
+                    .HasColumnType("integer");
+
+                b.Property<int>("CompletedCount")
+                    .HasColumnType("integer");
+
+                b.Property<decimal>("ConfirmedRevenue")
+                    .HasPrecision(18, 2)
+                    .HasColumnType("numeric(18,2)");
+
+                b.Property<int>("CreatedCount")
+                    .HasColumnType("integer");
+
+                b.Property<int>("NoShowCount")
+                    .HasColumnType("integer");
+
+                b.Property<long>("TotalWaitSeconds")
+                    .HasColumnType("bigint");
+
+                b.Property<DateTimeOffset>("UpdatedAtUtc")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<int>("WaitSampleCount")
+                    .HasColumnType("integer");
+
+                b.HasKey("ClinicId", "DateUtc");
+
+                b.ToTable("ClinicDailyMetrics");
+            });
+
         modelBuilder.Entity("PatientBooking.Api.Domain.ClinicOperatingHours", b =>
             {
                 var id = b.Property<int>("Id")
@@ -681,11 +722,11 @@ partial class PatientBookingDbContextModelSnapshot : ModelSnapshot
 
                 b.HasKey("Id");
 
-                b.HasIndex("CreatedAtUtc")
-                    .HasFilter("\"DispatchedAtUtc\" IS NULL");
-
                 b.HasIndex("DispatchedAtUtc")
                     .HasFilter("\"DispatchedAtUtc\" IS NOT NULL");
+
+                b.HasIndex("Transport", "CreatedAtUtc")
+                    .HasFilter("\"DispatchedAtUtc\" IS NULL");
 
                 b.ToTable("OutboxMessages");
             });
@@ -729,6 +770,23 @@ partial class PatientBookingDbContextModelSnapshot : ModelSnapshot
                     .IsUnique();
 
                 b.ToTable("Patients");
+            });
+
+        modelBuilder.Entity("PatientBooking.Api.Domain.ProcessedKafkaEvent", b =>
+            {
+                b.Property<string>("ConsumerGroup")
+                    .HasMaxLength(64)
+                    .HasColumnType("character varying(64)");
+
+                b.Property<Guid>("EventId")
+                    .HasColumnType("uuid");
+
+                b.Property<DateTimeOffset>("ProcessedAtUtc")
+                    .HasColumnType("timestamp with time zone");
+
+                b.HasKey("ConsumerGroup", "EventId");
+
+                b.ToTable("ProcessedKafkaEvents");
             });
 
         modelBuilder.Entity("PatientBooking.Api.Domain.RefreshToken", b =>

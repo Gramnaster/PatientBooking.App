@@ -1,7 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Hybrid;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging;
 using PatientBooking.Api.Application.Abstractions.Persistence;
 using PatientBooking.Api.Application.Features.Clinics.Common;
 using PatientBooking.Api.Common.Results;
@@ -9,11 +8,7 @@ using PatientBooking.Api.Domain;
 
 namespace PatientBooking.Api.Application.Features.Clinics.GetOperatingHours;
 
-public sealed class GetOperatingHoursHandler(
-    IServiceScopeFactory scopeFactory,
-    HybridCache cache,
-    ILogger<GetOperatingHoursHandler> logger
-)
+public sealed class GetOperatingHoursHandler(IServiceScopeFactory scopeFactory, HybridCache cache)
 {
     public async Task<Outcome<IReadOnlyList<GetClinicOperatingHoursDto>>> HandleAsync(
         int clinicId,
@@ -22,7 +17,6 @@ public sealed class GetOperatingHoursHandler(
     {
         // Only the public, non-PII hours are cached; a missing clinic is never cached.
         List<GetClinicOperatingHoursDto>? hours = await cache.GetOrCreateUnlessNullAsync(
-            logger,
             ClinicCacheKeys.OperatingHoursKey(clinicId),
             [ClinicCacheKeys.AllTag],
             (scopeFactory, clinicId),

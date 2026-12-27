@@ -10,4 +10,8 @@ public interface IClinicOperationsNotifier
     void PublishClinicBoardDirty(int clinicId, DateOnly boardDate);
 
     void PublishWaitlistOffer(WaitlistOfferNotification notification);
+
+    void PublishClinicKpiTick(ClinicKpiTickNotification notification);
+
+    void PublishClinicSlaAlert(ClinicSlaAlertNotification notification);
 }

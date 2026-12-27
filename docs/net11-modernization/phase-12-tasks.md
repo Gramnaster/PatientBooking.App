@@ -120,6 +120,36 @@ While a reviewer is unavailable, finish the code and tests, keep it uncommitted,
 | 12 | Full gate, one owner, once after fixes. The suite takes about 15 minutes, so run it in the background. Then the `critical` panel on the diff | Haiku `low`, then main | Gate green, panel complete |
 | 13 | Commit, push, verify staging. Run the waitlist smoke test (`artifacts/staging_waitlist_smoke.py`, gitignored; its one attempt got 401) and an analytics smoke. Production deploy and `--migrate` wait for JP | Main; JP for credentials and approval | Staging proven, or each gap named. If a deploy job times out on `compose.one`, re-run the failed job |
 
+## Execution record
+
+| Task | State | Evidence |
+|---|---|---|
+| 0 | Done, one gap | HEAD `ad97baf`, Docker 29.10.2, packages published, production `/health/live` and `/health/ready` both 200 (`measured`, 2026-12-24). The staging host is not named in the repo, so it was not checked. |
+| 1 | Done, one gap | Confluent.Kafka and librdkafka 2.16.0. Restore clean, 0 vulnerable packages, build 0/0, round trip 1/1, format exit 0, OpenAPI file unchanged (`measured`). Running `ldd` in the runtime image was denied by permissions, so loading there is still for the image build to prove. |
+| 2 | Done, local defaults | [phase-12-design.md](phase-12-design.md) holds the design and the Opus verdict. Astra, Neon and Opus reviewed the later code on 2026-12-24, and the findings were fixed. JP delegated D1 and D3 as local defaults on 2026-12-26 and approved both for every environment on 2026-12-27. |
+| 3 | Done, reviewed | `measured`: contract and staging tests pass within a 24-test run with the migration tests, 0 failed. Waitlist, RabbitMQ dispatcher, architecture and PostgreSQL parity tests: 133 total, 0 failed. `WaitlistWorkflowTests.CancelBooking_TwoPatientsWaiting_OffersOldestAndAcceptBooksTheSlot` failed once earlier (Conflict), then passed 10/10 and 3/3. Timing is the inferred cause, unproven. `Booking*` tests: 125/125 on the final code. |
+| 4 | Done, reviewed | `measured`: migration `20261224123005_AddKafkaAnalyticsReadModels` runs Up, Down and Up over 20,020 outbox rows, and both claim queries use the new index. No pending model changes. Debug build 0 warnings, 0 errors. Format check exit 0. SQL for JP: `artifacts/phase-12/up.sql` and `down.sql` (gitignored). `dotnet ef` needed a dummy `ConnectionStrings__PatientBookingDbConnectionString` for the process, because the local value did not parse. |
+| 5 | Done, reviewed | Dispatcher, topic provisioner and startup switch. `KafkaOutboxDispatcherTests`, `KafkaPipelineTests` and `KafkaStartupTests` pass. |
+| 6 | Done, reviewed | Projector 9/9 and the store tests pass. The two-worker test passed 300 of 300 repeats after a test readiness fix. |
+| 8 | Done, reviewed | Analytics endpoint. 56 routes, 0 unmarked. |
+| 9 | Done, one gap | JP approved the Kafka service for both Compose files on 2026-12-27. `aspire start` was not run. |
+| 10 | Done | Fault, crash, rebalance, replay and SLA scenarios pass. See [phase-12.md](phase-12.md). |
+| 11 | Done | ADR 015, deployment, realtime and phase docs. The agent-instructions wording goes to JP. |
+| 12 | Done | Builds, format and OpenAPI pass. Full suite 664 of 664 on 2026-12-26. No C# changed afterwards. |
+| 7 | Done, reviewed | `ClinicSlaMonitorWorker` and `ClinicSlaAlert`: average wait over 30 minutes in the trailing 15, one alert per clinic and window. Monitor tests 9/9, window tests 8/8. |
+| 13 | In progress | JP approved the commit and push on 2026-12-27. CI deploys staging. The production deploy, the production migration and the signed-in smoke tests wait for JP. |
+
+### Pending checks and decisions
+
+1. Done on 2026-12-27: JP approved the retention (D1), no time limit and 1 GiB per partition.
+2. Done on 2026-12-27: JP approved the SLA limit and window (D3), 30 minutes over 15 minutes.
+3. Done on 2026-12-27: JP approved the Compose change, and it is applied to both files.
+4. On a machine that can restore packages inside Docker: `docker build -t patientbooking-api:verify .`, the clean Linux SDK build and an `aspire start` smoke run.
+5. Rehearse the `docs/deployment.md` runbook on staging, including the metrics backup and restore.
+6. Done on 2026-12-26: one fully green suite run.
+7. Done on 2026-12-26: Astra and Neon reviewed the final code diff and Opus returned HANDOFF. See [phase-12.md](phase-12.md).
+8. Done on 2026-12-27: JP approved one replica.
+
 ## Stop and ask JP
 
 Deploy compose changes, production deploy, production migration, any change to an existing route or contract,

@@ -284,10 +284,25 @@ public sealed class BookingEndpointTestFixture : WebApplicationFactory<Program>,
     // e.g. confirming a name column is genuinely ciphertext. The passthrough protectors are never
     // exercised by a raw SqlQuery<T> projection, so which implementation is registered here doesn't
     // matter for that use.
-    public PatientBookingDbContext CreateRawDbContext()
+    public PatientBookingDbContext CreateRawDbContext() => CreateRawDbContext(dataSource);
+
+    // For a test that needs a database of its own on the shared server, such as a migration test.
+    public async Task<NpgsqlDataSource> CreateEmptyDatabaseAsync(CancellationToken ct)
+    {
+        string name = $"scratch_{Guid.NewGuid():N}";
+#pragma warning disable CA2100 // The name is generated above, and an identifier cannot be a parameter.
+        await using NpgsqlCommand create = dataSource.CreateCommand($"CREATE DATABASE {name}");
+#pragma warning restore CA2100
+        await create.ExecuteNonQueryAsync(ct);
+
+        NpgsqlConnectionStringBuilder settings = new(databaseContainer.GetConnectionString()) { Database = name };
+        return NpgsqlDataSource.Create(settings);
+    }
+
+    public static PatientBookingDbContext CreateRawDbContext(NpgsqlDataSource source)
     {
         DbContextOptions<PatientBookingDbContext> options = new DbContextOptionsBuilder<PatientBookingDbContext>()
-            .UseNpgsql(dataSource)
+            .UseNpgsql(source)
             .UseApplicationServiceProvider(IdentityStoreSchema.ApplicationServices)
             .Options;
         return new PatientBookingDbContext(

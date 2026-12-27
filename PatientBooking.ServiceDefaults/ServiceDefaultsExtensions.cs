@@ -71,6 +71,8 @@ public static class ServiceDefaultsExtensions
                     .AddSource("RabbitMQ.Client.Publisher", "RabbitMQ.Client.Subscriber")
                     // Outbox dispatch and waitlist matching (WorkflowTelemetry).
                     .AddSource("PatientBooking.Workflows")
+                    // Booking event relay and analytics projector (KafkaTelemetry).
+                    .AddSource("PatientBooking.Kafka")
                     .AddHttpClientInstrumentation()
                     .AddNpgsql()
             )

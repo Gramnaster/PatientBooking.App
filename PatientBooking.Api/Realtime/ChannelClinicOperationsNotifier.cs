@@ -25,6 +25,12 @@ internal sealed class ChannelClinicOperationsNotifier(
     public void PublishWaitlistOffer(WaitlistOfferNotification notification) =>
         queue.Enqueue(new RealtimeDispatchItem(WaitlistOffer: notification));
 
+    public void PublishClinicKpiTick(ClinicKpiTickNotification notification) =>
+        queue.Enqueue(new RealtimeDispatchItem(KpiTick: notification));
+
+    public void PublishClinicSlaAlert(ClinicSlaAlertNotification notification) =>
+        queue.Enqueue(new RealtimeDispatchItem(SlaAlert: notification));
+
     // Streams are invalidated here, ahead of the queue, so a dropped item cannot leave a board stale.
     public void PublishClinicBoardDirty(int clinicId, DateOnly boardDate)
     {

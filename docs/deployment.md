@@ -372,6 +372,128 @@ has not been rehearsed on a live broker.
 
 The root `docker-compose.yml` does not map `Waitlist__OfferTtl`, so add it there first.
 
+## Phase 12: Kafka booking events and clinic metrics
+
+Phase 12 adds a booking event log in Kafka, daily clinic metrics, and the migration `AddKafkaAnalyticsReadModels`. Design:
+[ADR 015](decisions/015-kafka-cloudevents-json-and-replay.md). Both Compose files run one Kafka broker with the `kafka-data`
+volume. They set the topic retention to no time limit and 1 GiB per partition. The API applies it only when it creates the
+topic, so changing the setting later does not alter an existing topic.
+
+Staging applies the migration on every deploy. In production, apply it by hand as described below.
+
+### Migration
+
+The migration adds `ClinicDailyMetrics` and `ProcessedKafkaEvents`, and replaces the pending index on `OutboxMessages`. The
+index build is not concurrent, so it blocks outbox writes, and with them booking changes, until the migration commits.
+
+1. Check the size first. With a few thousand rows the block should be brief (`inferred`):
+
+   ```sql
+   SELECT count(*) FROM "OutboxMessages";
+   ```
+
+2. Take a `pg_dump` backup, see
+   [Backup and restore rehearsal](#backup-and-restore-rehearsal-postgresql-18).
+3. Apply the migration by hand (see "Apply migrations").
+
+The new image can book without the migration, because events use the existing outbox table (`inferred`). The analytics route fails with
+`42P01` until it is applied, and `/health/ready` will not warn you. `Down` deletes the metrics and the processed event
+ids. Only events that Kafka still holds can rebuild them.
+
+### Turning Kafka on
+
+`ConnectionStrings__kafka` (for example `kafka:9092`) is the only switch. Without it the API books normally and events wait in
+`OutboxMessages`. They are sent once the setting is present. The API creates the topic `patientbooking.booking-events` with
+three partitions. `/health/ready` never checks Kafka, so look at the backlog instead:
+
+```sql
+SELECT count(*), min("CreatedAtUtc") FROM "OutboxMessages"
+WHERE "Transport" = 'Kafka' AND "DispatchedAtUtc" IS NULL;
+```
+
+The broker has no authentication, so never publish its port.
+
+The same setting starts the wait alert for admins. `ClinicSla__Window` (default `00:15:00`) and `ClinicSla__MaxAverageWait`
+(default `00:30:00`) change it, and the API refuses to start with a value out of range. The API hosts and the broker need
+synchronized clocks.
+
+### Rebuilding the metrics from offset 0
+
+This works only while Kafka still holds every event since the first one, because expired events cannot be rebuilt from
+Kafka alone. The replay was rehearsed in disposable containers with a topic that still held everything. The commands below
+have not been run on a server. Totals are partial while it runs. Run the Kafka commands in the `kafka` container and the
+SQL in the `postgres` container.
+
+1. Stop every API instance, then confirm the group has no members:
+
+   ```sh
+   /opt/kafka/bin/kafka-consumer-groups.sh --bootstrap-server localhost:9092 --describe --group analytics-projector --members
+   ```
+
+2. Read the earliest and latest offset of each partition. **Stop here if any earliest offset is not 0**, because the missing
+   events would be lost from the metrics:
+
+   ```sh
+   /opt/kafka/bin/kafka-get-offsets.sh --bootstrap-server localhost:9092 --topic patientbooking.booking-events --time earliest
+   /opt/kafka/bin/kafka-get-offsets.sh --bootstrap-server localhost:9092 --topic patientbooking.booking-events --time latest
+   ```
+
+   Stop as well if the latest offsets add up to fewer than this count:
+
+   ```sql
+   SELECT count(*) FROM "ProcessedKafkaEvents" WHERE "ConsumerGroup" = 'analytics-projector';
+   ```
+
+   A sum that is high enough does not prove that nothing is missing, because duplicate records count too. Step 6 is the
+   check that does. With an empty target database there is nothing to compare, so rely on the earliest offsets.
+
+3. Back up both tables:
+
+   ```sql
+   CREATE TABLE "ClinicDailyMetricsBackup" AS TABLE "ClinicDailyMetrics";
+   CREATE TABLE "ProcessedKafkaEventsBackup" AS
+     SELECT * FROM "ProcessedKafkaEvents" WHERE "ConsumerGroup" = 'analytics-projector';
+   ```
+
+4. Reset the group. The stored event ids still block double counting, so stopping after this step changes nothing:
+
+   ```sh
+   /opt/kafka/bin/kafka-consumer-groups.sh --bootstrap-server localhost:9092 --group analytics-projector \
+     --topic patientbooking.booking-events --reset-offsets --to-earliest --execute
+   ```
+
+5. Clear both tables in one transaction, then start the API:
+
+   ```sql
+   BEGIN;
+   DELETE FROM "ClinicDailyMetrics";
+   DELETE FROM "ProcessedKafkaEvents" WHERE "ConsumerGroup" = 'analytics-projector';
+   COMMIT;
+   ```
+
+6. When `--describe --group analytics-projector` shows zero lag, this must return 0. Then drop the two backup tables:
+
+   ```sql
+   SELECT count(*) FROM "ProcessedKafkaEventsBackup" b
+   WHERE NOT EXISTS (SELECT 1 FROM "ProcessedKafkaEvents" p
+     WHERE p."ConsumerGroup" = b."ConsumerGroup" AND p."EventId" = b."EventId");
+   ```
+
+7. If it is not 0, stop the API, repeat step 4, restore both tables in one transaction, and start the API. The restored
+   ids block the old events, and newer ones are counted:
+
+   ```sql
+   BEGIN;
+   DELETE FROM "ClinicDailyMetrics";
+   DELETE FROM "ProcessedKafkaEvents" WHERE "ConsumerGroup" = 'analytics-projector';
+   INSERT INTO "ClinicDailyMetrics" SELECT * FROM "ClinicDailyMetricsBackup";
+   INSERT INTO "ProcessedKafkaEvents" SELECT * FROM "ProcessedKafkaEventsBackup";
+   COMMIT;
+   ```
+
+If the broker loses its storage, the events of the last 7 days are still in the outbox. Clearing their `DispatchedAtUtc` sends
+them again with the same ids.
+
 ## Local Aspire AppHost versus what Dokploy deploys
 
 `PatientBooking.AppHost` (Aspire 17) runs the stack on a developer machine only: `aspire start --apphost

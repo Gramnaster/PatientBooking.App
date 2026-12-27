@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using PatientBooking.Api.Application.Features.Analytics.GetClinicAnalytics;
 using PatientBooking.Api.Application.Features.Auth.Common;
 using PatientBooking.Api.Application.Features.Auth.DeleteAccount;
 using PatientBooking.Api.Application.Features.Auth.ExternalLogin;
@@ -80,6 +81,8 @@ namespace PatientBooking.Api.Json;
 [JsonSerializable(typeof(BookingLifecycleDto))]
 [JsonSerializable(typeof(ClinicBoardDto))]
 [JsonSerializable(typeof(ClinicBoardSlotDto))]
+[JsonSerializable(typeof(ClinicAnalyticsDto))]
+[JsonSerializable(typeof(ClinicAnalyticsDayDto))]
 [JsonSerializable(typeof(BookingStatus))]
 [JsonSerializable(typeof(GetClinicDto))]
 [JsonSerializable(typeof(IReadOnlyList<GetClinicDto>))]

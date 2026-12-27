@@ -39,6 +39,9 @@ var cache = builder
     .WithImageTag("9.2.2-alpine")
     .WithArgs("--maxmemory", "128mb", "--maxmemory-policy", "allkeys-lru", "--save", "", "--appendonly", "no");
 
+// Booking event stream. No data volume, so events last at most as long as the container.
+var kafka = builder.AddKafka("kafka").WithKafkaUI();
+
 // Local unauthenticated sink: empty credentials override user-secrets to skip AUTH; its tag floats on purpose.
 var smtp4dev = builder
     .AddContainer("smtp4dev", "rnwood/smtp4dev")
@@ -63,8 +66,13 @@ WithDatabase(builder.AddDotnetProject("migrator", ApiProjectPath, options =>
 
 // No WaitFor(rabbitmq): bookings must still save while the broker is down, because the outbox retries.
 // No WaitFor(cache) either: the cache fails open to L1, and the migrator never references it.
+// No WaitFor(kafka) for the same reason as rabbitmq: events wait in the outbox.
 api
     .WithReference(cache)
+    .WithReference(kafka)
+    // Local default only (ADR 015): no age limit, at most 1 GiB per partition.
+    .WithEnvironment("Kafka__RetentionMs", "-1")
+    .WithEnvironment("Kafka__RetentionBytes", "1073741824")
     .WithEnvironment("RabbitMq__HostName", rabbitmq.GetEndpoint("tcp").Property(EndpointProperty.Host))
     .WithEnvironment("RabbitMq__Port", rabbitmq.GetEndpoint("tcp").Property(EndpointProperty.Port))
     .WithEnvironment("RabbitMq__UserName", rabbitUser)

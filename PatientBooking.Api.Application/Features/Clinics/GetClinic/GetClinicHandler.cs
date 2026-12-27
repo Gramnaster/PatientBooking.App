@@ -1,7 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Hybrid;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging;
 using PatientBooking.Api.Application.Abstractions.Persistence;
 using PatientBooking.Api.Application.Features.Clinics.Common;
 using PatientBooking.Api.Common.Results;
@@ -9,17 +8,12 @@ using PatientBooking.Api.Domain;
 
 namespace PatientBooking.Api.Application.Features.Clinics.GetClinic;
 
-public sealed class GetClinicHandler(
-    IServiceScopeFactory scopeFactory,
-    HybridCache cache,
-    ILogger<GetClinicHandler> logger
-)
+public sealed class GetClinicHandler(IServiceScopeFactory scopeFactory, HybridCache cache)
 {
     public async Task<Outcome<GetClinicDto>> HandleAsync(int clinicId, CancellationToken ct)
     {
         // Only the public, non-PII projection is cached; a missing clinic is never cached.
         GetClinicDto? clinic = await cache.GetOrCreateUnlessNullAsync(
-            logger,
             ClinicCacheKeys.ClinicKey(clinicId),
             [ClinicCacheKeys.AllTag],
             (scopeFactory, clinicId),

@@ -6,6 +6,7 @@ using System.Text.Json.Serialization;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
+using PatientBooking.Api.Application.Abstractions.Messaging;
 using PatientBooking.Api.Application.Abstractions.Persistence;
 using PatientBooking.Api.Application.Features.Bookings.Common;
 using PatientBooking.Api.Application.Features.Bookings.CreateBooking;
@@ -322,6 +323,7 @@ public sealed class WaitlistEndpointTests(BookingEndpointTestFixture fixture)
             scope.ServiceProvider.GetRequiredService<PatientBookingDbContext>(),
             classifier,
             scope.ServiceProvider.GetRequiredService<BookingRealtimePublisher>(),
+            scope.ServiceProvider.GetRequiredService<IOutboxWakeUp>(),
             clock
         );
 

@@ -10,8 +10,8 @@ public class OutboxMessageConfiguration : IEntityTypeConfiguration<OutboxMessage
     {
         builder.Property(m => m.Transport).HasConversion<string>().HasMaxLength(32);
 
-        // Pending rows only, so the dispatcher's claim stays small as history grows.
-        builder.HasIndex(m => m.CreatedAtUtc).HasFilter("\"DispatchedAtUtc\" IS NULL");
+        // Pending rows only, by transport, so unsent Kafka rows never slow the RabbitMQ claim.
+        builder.HasIndex(m => new { m.Transport, m.CreatedAtUtc, }).HasFilter("\"DispatchedAtUtc\" IS NULL");
 
         // Serves the retention purge.
         builder.HasIndex(m => m.DispatchedAtUtc).HasFilter("\"DispatchedAtUtc\" IS NOT NULL");

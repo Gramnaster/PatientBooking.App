@@ -9,7 +9,9 @@ internal sealed record RealtimeDispatchItem(
     BookingStateChangedNotification? StateChanged = null,
     IReadOnlyList<QueuePositionNotification>? QueuePositions = null,
     ClinicBoardUpdatedEvent? BoardUpdated = null,
-    WaitlistOfferNotification? WaitlistOffer = null
+    WaitlistOfferNotification? WaitlistOffer = null,
+    ClinicKpiTickNotification? KpiTick = null,
+    ClinicSlaAlertNotification? SlaAlert = null
 )
 {
     [JsonIgnore]

@@ -10,6 +10,7 @@ using Microsoft.AspNetCore.SignalR.Client;
 using Microsoft.AspNetCore.SignalR.Protocol;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using PatientBooking.Api.Application.Abstractions.Realtime;
 using PatientBooking.Api.Realtime.Contracts;
 using PatientBooking.Api.Tests.Infrastructure;
 using Xunit;
@@ -203,6 +204,117 @@ public sealed class SignalRClinicOpsTests(SignalRClinicOpsFixture fixture, ITest
             output.WriteLine($"{payload.GetType().Name}: JSON {jsonBytes} bytes, MessagePack {packBytes} bytes");
             Assert.True(packBytes < jsonBytes, $"{payload.GetType().Name}: {packBytes} is not below {jsonBytes}.");
         }
+    }
+
+    [Fact]
+    public async Task ClinicKpiTick_Published_ReachesAdminsAndThatClinicsStaffOnly()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        int clinicId = await fixture.CreateClinicAsync(ct);
+        int otherClinicId = await fixture.CreateClinicAsync(ct);
+        (SignalRAccount employee, _) = await fixture.CreateEmployeeAsync(clinicId, ct);
+        (SignalRAccount otherEmployee, _) = await fixture.CreateEmployeeAsync(otherClinicId, ct);
+        SignalRAccount adminAccount = await fixture.CreateAdminAsync(ct);
+        SignalRAccount patientAccount = await fixture.CreatePatientAsync(ct, "Zorblat", "Quixano");
+        RecordingHubProtocol jsonWire = new(new JsonHubProtocol());
+        RecordingHubProtocol packWire = new(new MessagePackHubProtocol());
+        await using HubProbe json = await HubProbe.StartAsync(Recorded(employee, jsonWire), ct);
+        await using HubProbe packed = await HubProbe.StartAsync(Recorded(employee, packWire), ct);
+        await using HubProbe admin = await HubProbe.StartAsync(
+            SignalRClinicOpsFixture.HubBuilder(fixture.HostB, () => adminAccount.Token),
+            ct
+        );
+        await using HubProbe other = await HubProbe.StartAsync(
+            SignalRClinicOpsFixture.HubBuilder(fixture.HostA, () => otherEmployee.Token),
+            ct
+        );
+        await using HubProbe patient = await HubProbe.StartAsync(
+            SignalRClinicOpsFixture.HubBuilder(fixture.HostA, () => patientAccount.Token),
+            ct
+        );
+        IClinicOperationsNotifier notifier = fixture.HostA.Services.GetRequiredService<IClinicOperationsNotifier>();
+        DateTimeOffset updatedAt = new(2026, 12, 21, 9, 30, 0, TimeSpan.Zero);
+        ClinicKpiTickNotification tick = new(
+            clinicId,
+            new DateOnly(2026, 12, 21),
+            CreatedCount: 6,
+            CheckedInCount: 5,
+            CompletedCount: 4,
+            CancelledCount: 3,
+            NoShowCount: 2,
+            TotalWaitSeconds: 45,
+            WaitSampleCount: 2,
+            ConfirmedRevenue: 95.50m,
+            updatedAt
+        );
+
+        notifier.PublishClinicKpiTick(tick);
+        notifier.PublishClinicKpiTick(tick with { ClinicId = otherClinicId, WaitSampleCount = 0, TotalWaitSeconds = 0 });
+        int bookingId = await SignalRClinicOpsFixture.BookAsync(patientAccount, clinicId, 9, ct);
+
+        ClinicKpiTickDto expected = new(clinicId, tick.DateUtc, 6, 5, 4, 3, 2, 22.5, 95.50m, updatedAt);
+        foreach (HubProbe probe in (HubProbe[])[json, packed, admin])
+        {
+            Assert.Equal(expected, await probe.NextAsync<ClinicKpiTickDto>(_ => true, ct));
+        }
+
+        ClinicKpiTickDto otherTick = await other.NextAsync<ClinicKpiTickDto>(_ => true, ct);
+        Assert.Equal(otherClinicId, otherTick.ClinicId);
+        Assert.Null(otherTick.AverageWaitSeconds);
+        Assert.DoesNotContain(await patient.ReadUntilBookingAsync(bookingId, ct), e => e is ClinicKpiTickDto);
+
+        // Money is a JSON number, and a string in MessagePack, as docs/realtime.md tells clients.
+        Assert.Contains(jsonWire.Frames, f => Encoding.UTF8.GetString(f).Contains("\"confirmedRevenue\":95.50", StringComparison.Ordinal));
+        Assert.Contains(packWire.Frames, f => Encoding.UTF8.GetString(f).Contains("95.50", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task ClinicSlaAlert_Published_ReachesAdminsOnlyInJsonAndMessagePack()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        int clinicId = await fixture.CreateClinicAsync(ct);
+        (SignalRAccount employee, _) = await fixture.CreateEmployeeAsync(clinicId, ct);
+        SignalRAccount adminAccount = await fixture.CreateAdminAsync(ct);
+        SignalRAccount patientAccount = await fixture.CreatePatientAsync(ct, "Zorblat", "Quixano");
+        RecordingHubProtocol jsonWire = new(new JsonHubProtocol());
+        RecordingHubProtocol packWire = new(new MessagePackHubProtocol());
+        await using HubProbe json = await HubProbe.StartAsync(Recorded(adminAccount, jsonWire), ct);
+        await using HubProbe packed = await HubProbe.StartAsync(Recorded(adminAccount, packWire), ct);
+        await using HubProbe otherHost = await HubProbe.StartAsync(
+            SignalRClinicOpsFixture.HubBuilder(fixture.HostB, () => adminAccount.Token),
+            ct
+        );
+        await using HubProbe staff = await HubProbe.StartAsync(
+            SignalRClinicOpsFixture.HubBuilder(fixture.HostA, () => employee.Token),
+            ct
+        );
+        await using HubProbe patient = await HubProbe.StartAsync(
+            SignalRClinicOpsFixture.HubBuilder(fixture.HostA, () => patientAccount.Token),
+            ct
+        );
+        DateTimeOffset end = new(2026, 12, 21, 9, 30, 0, TimeSpan.Zero);
+
+        fixture
+            .HostA
+            .Services
+            .GetRequiredService<IClinicOperationsNotifier>()
+            .PublishClinicSlaAlert(new ClinicSlaAlertNotification(clinicId, 1800.5, 1800, 4, end.AddMinutes(-15), end));
+        int bookingId = await SignalRClinicOpsFixture.BookAsync(patientAccount, clinicId, 9, ct);
+
+        ClinicSlaAlertDto expected = new(clinicId, 1800.5, 1800, 4, end.AddMinutes(-15), end);
+        foreach (HubProbe probe in (HubProbe[])[json, packed, otherHost])
+        {
+            Assert.Equal(expected, await probe.NextAsync<ClinicSlaAlertDto>(_ => true, ct));
+        }
+
+        Assert.DoesNotContain(await staff.ReadUntilBookingAsync(bookingId, ct), e => e is ClinicSlaAlertDto);
+        Assert.DoesNotContain(await patient.ReadUntilBookingAsync(bookingId, ct), e => e is ClinicSlaAlertDto);
+        AssertSmallerOnWire<ClinicSlaAlertDto>(jsonWire, packWire);
+        using JsonDocument body = JsonDocument.Parse(JsonSerializer.Serialize(expected, JsonSerializerOptions.Web));
+        Assert.Equal(
+            ["clinicId", "averageWaitSeconds", "thresholdSeconds", "waitSampleCount", "windowStartUtc", "windowEndUtc"],
+            body.RootElement.EnumerateObject().Select(p => p.Name)
+        );
     }
 
     [Fact]

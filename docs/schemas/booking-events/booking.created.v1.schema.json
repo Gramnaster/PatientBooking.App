@@ -1,0 +1,65 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "booking.created.v1",
+  "description": "A booking was placed. Published to the Kafka topic patientbooking.booking-events with the clinic id as the message key. Delivery is at least once: deduplicate by eventId and do not rely on order. The event carries no direct identifiers, but a booking id with a time and a fee is still pseudonymous data. This schema describes what the producer emits. Consumers must ignore properties they do not know.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "eventId",
+    "eventType",
+    "schemaVersion",
+    "occurredAtUtc",
+    "clinicId",
+    "bookingId",
+    "statusTo",
+    "durationMinutes",
+    "feeTotal"
+  ],
+  "properties": {
+    "eventId": {
+      "type": "string",
+      "format": "uuid",
+      "description": "Unique id of this event, equal to its outbox row id. Use it to drop duplicates."
+    },
+    "eventType": {
+      "type": "string",
+      "const": "booking.created.v1",
+      "description": "Type and version of this event."
+    },
+    "schemaVersion": {
+      "type": "integer",
+      "const": 1,
+      "description": "Version of the payload shape."
+    },
+    "occurredAtUtc": {
+      "type": "string",
+      "format": "date-time",
+      "description": "UTC instant the change happened, the same instant the booking stores as its creation time."
+    },
+    "clinicId": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Clinic of the booking. Its invariant text form is the Kafka message key."
+    },
+    "bookingId": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Booking the event is about."
+    },
+    "statusTo": {
+      "type": "string",
+      "const": "Scheduled",
+      "description": "Booking status after the change. A new booking has no earlier status, so statusFrom is absent."
+    },
+    "durationMinutes": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Booked duration in minutes, not how long the consultation actually takes."
+    },
+    "feeTotal": {
+      "type": "number",
+      "minimum": 0,
+      "description": "Sum of the booking line item prices in Philippine pesos (PHP), with at most two decimals."
+    }
+  }
+}

@@ -6,6 +6,106 @@
     "version": "v1"
   },
   "paths": {
+    "/api/clinic/{clinicId}/analytics": {
+      "get": {
+        "tags": [
+          "ClinicAnalytics"
+        ],
+        "summary": "Returns a clinic's booking totals for a range of days.",
+        "description": "Totals and daily figures for bookings created, checked in, completed, cancelled and missed, the average wait, and the revenue of completed bookings. Days are UTC and both ends of the range are included, up to 366 days. The figures come from booking events, so they normally trail the bookings by a few seconds, and by longer during an outage. Without event streaming they stop updating and keep the figures already recorded. Carries no patient details. Accessible to Admins for any clinic or Employees for their assigned clinic. Returns 400 for a missing, malformed, reversed or too long range (validation-failed), 401 when unauthenticated, 403 when lacking Admin or clinic Employee access, and 404 when the clinic is not found (clinics.not-found).",
+        "operationId": "GetClinicAnalytics",
+        "parameters": [
+          {
+            "name": "clinicId",
+            "in": "path",
+            "description": "Identifier of the clinic.",
+            "required": true,
+            "schema": {
+              "pattern": "^-?(?:0|[1-9]\\d*)$",
+              "type": "integer",
+              "format": "int32"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "description": "First UTC day of the range, as yyyy-MM-dd.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "description": "Last UTC day of the range, included, as yyyy-MM-dd.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClinicAnalyticsDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpValidationProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "Bearer": [ ]
+          }
+        ]
+      }
+    },
     "/api/Auth/confirm-email": {
       "get": {
         "tags": [
@@ -4006,6 +4106,206 @@
         ],
         "description": "Tracks where a booking is in its visit lifecycle."
       },
+      "ClinicAnalyticsDayDto": {
+        "required": [
+          "date",
+          "createdCount",
+          "checkedInCount",
+          "completedCount",
+          "cancelledCount",
+          "noShowCount",
+          "averageWaitSeconds",
+          "confirmedRevenue",
+          "updatedAtUtc"
+        ],
+        "type": "object",
+        "properties": {
+          "date": {
+            "type": "string",
+            "description": "UTC day.",
+            "format": "date"
+          },
+          "createdCount": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "description": "Bookings made that day.",
+            "format": "int32"
+          },
+          "checkedInCount": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "description": "Patients checked in.",
+            "format": "int32"
+          },
+          "completedCount": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "description": "Consultations completed.",
+            "format": "int32"
+          },
+          "cancelledCount": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "description": "Bookings cancelled.",
+            "format": "int32"
+          },
+          "noShowCount": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "description": "Bookings marked as no-show.",
+            "format": "int32"
+          },
+          "averageWaitSeconds": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$",
+            "type": [
+              "null",
+              "number",
+              "string"
+            ],
+            "description": "Average wait from check-in to consultation start; null when no consultation started.",
+            "format": "double"
+          },
+          "confirmedRevenue": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+            "type": [
+              "number",
+              "string"
+            ],
+            "description": "Fees of the completed bookings.",
+            "format": "double"
+          },
+          "updatedAtUtc": {
+            "type": "string",
+            "description": "Time of the newest change counted.",
+            "format": "date-time"
+          }
+        },
+        "description": "A clinic's booking totals for one UTC day. A change counts on the day it happened, not on the appointment's day."
+      },
+      "ClinicAnalyticsDto": {
+        "required": [
+          "clinicId",
+          "from",
+          "to",
+          "createdCount",
+          "checkedInCount",
+          "completedCount",
+          "cancelledCount",
+          "noShowCount",
+          "averageWaitSeconds",
+          "confirmedRevenue",
+          "days"
+        ],
+        "type": "object",
+        "properties": {
+          "clinicId": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "description": "Clinic the totals belong to.",
+            "format": "int32"
+          },
+          "from": {
+            "type": "string",
+            "description": "First UTC day of the range.",
+            "format": "date"
+          },
+          "to": {
+            "type": "string",
+            "description": "Last UTC day of the range, included.",
+            "format": "date"
+          },
+          "createdCount": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "description": "Bookings made in the range.",
+            "format": "int32"
+          },
+          "checkedInCount": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "description": "Patients checked in.",
+            "format": "int32"
+          },
+          "completedCount": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "description": "Consultations completed.",
+            "format": "int32"
+          },
+          "cancelledCount": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "description": "Bookings cancelled.",
+            "format": "int32"
+          },
+          "noShowCount": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "description": "Bookings marked as no-show.",
+            "format": "int32"
+          },
+          "averageWaitSeconds": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$",
+            "type": [
+              "null",
+              "number",
+              "string"
+            ],
+            "description": "Average wait from check-in to consultation start; null when no consultation started.",
+            "format": "double"
+          },
+          "confirmedRevenue": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+            "type": [
+              "number",
+              "string"
+            ],
+            "description": "Fees of the completed bookings.",
+            "format": "double"
+          },
+          "days": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ClinicAnalyticsDayDto"
+            },
+            "description": "One entry per UTC day that has data, oldest first."
+          }
+        },
+        "description": "A clinic's booking totals over a range of UTC days."
+      },
       "ClinicBoardDto": {
         "required": [
           "clinicId",
@@ -5239,6 +5539,9 @@
     },
     {
       "name": "Clinic"
+    },
+    {
+      "name": "ClinicAnalytics"
     },
     {
       "name": "ClinicBooking"

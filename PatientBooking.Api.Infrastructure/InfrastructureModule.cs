@@ -63,6 +63,9 @@ public static class InfrastructureModule
             services.AddSingleton<IClinicBoardReadStore>(
                 sp => new ClinicBoardReadStore(sp.GetRequiredService<NpgsqlDataSource>())
             );
+            services.AddSingleton<IClinicAnalyticsReadStore>(
+                sp => new ClinicAnalyticsReadStore(sp.GetRequiredService<NpgsqlDataSource>())
+            );
             services.AddDbContext<PatientBookingDbContext>(
                 (sp, options) => options.UseNpgsql(
                     sp.GetRequiredService<NpgsqlDataSource>(),

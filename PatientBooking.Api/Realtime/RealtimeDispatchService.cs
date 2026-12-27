@@ -72,6 +72,36 @@ internal sealed class RealtimeDispatchService(
             );
             await SendAsync(() => hub.Clients.User(offer.PatientUserId).WaitlistOfferReceived(message), ct);
         }
+
+        if (item.KpiTick is { } tick)
+        {
+            var message = new ClinicKpiTickDto(
+                tick.ClinicId,
+                tick.DateUtc,
+                tick.CreatedCount,
+                tick.CheckedInCount,
+                tick.CompletedCount,
+                tick.CancelledCount,
+                tick.NoShowCount,
+                tick.WaitSampleCount == 0 ? null : (double)tick.TotalWaitSeconds / tick.WaitSampleCount,
+                tick.ConfirmedRevenue,
+                tick.UpdatedAtUtc
+            );
+            await SendAsync(() => Staff(tick.ClinicId).ClinicKpiTick(message), ct);
+        }
+
+        if (item.SlaAlert is { } alert)
+        {
+            var message = new ClinicSlaAlertDto(
+                alert.ClinicId,
+                alert.AverageWaitSeconds,
+                alert.ThresholdSeconds,
+                alert.WaitSampleCount,
+                alert.WindowStartUtc,
+                alert.WindowEndUtc
+            );
+            await SendAsync(() => hub.Clients.Group(HubGroups.Admins).ClinicSlaAlert(message), ct);
+        }
     }
 
     // Each destination fails or times out alone, so the next one still gets its event.

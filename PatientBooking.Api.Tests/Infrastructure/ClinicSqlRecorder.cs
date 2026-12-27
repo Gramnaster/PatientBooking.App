@@ -8,8 +8,18 @@ namespace PatientBooking.Api.Tests.Infrastructure;
 public sealed class ClinicSqlRecorder : DbCommandInterceptor
 {
     private readonly ConcurrentQueue<string> commands = new();
+    private int cancelledWhileHeld;
 
-    public void Reset() => commands.Clear();
+    // While set, every asynchronous command waits here after it is counted, until the task completes or its caller cancels.
+    public Task? Hold { get; set; }
+
+    public int CancelledWhileHeld => Volatile.Read(ref cancelledWhileHeld);
+
+    public void Reset()
+    {
+        commands.Clear();
+        Volatile.Write(ref cancelledWhileHeld, 0);
+    }
 
     // Reads that selected from the Clinics table (the clinic factory queries), excluding writes and Identity reads.
     public int CountClinicSelects() =>
@@ -25,7 +35,7 @@ public sealed class ClinicSqlRecorder : DbCommandInterceptor
         return result;
     }
 
-    public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+    public override async ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
         DbCommand command,
         CommandEventData eventData,
         InterceptionResult<DbDataReader> result,
@@ -33,6 +43,19 @@ public sealed class ClinicSqlRecorder : DbCommandInterceptor
     )
     {
         commands.Enqueue(command.CommandText);
-        return ValueTask.FromResult(result);
+        if (Hold is { } hold)
+        {
+            try
+            {
+                await hold.WaitAsync(cancellationToken);
+            }
+            catch (OperationCanceledException)
+            {
+                Interlocked.Increment(ref cancelledWhileHeld);
+                throw;
+            }
+        }
+
+        return result;
     }
 }

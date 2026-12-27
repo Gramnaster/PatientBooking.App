@@ -70,7 +70,7 @@ public sealed class HealthAndOpenApiEndpointTests(BookingEndpointTestFixture fix
                     .EnumerateObject()
                     .Count(item => httpMethods.Contains(item.Name, StringComparer.Ordinal))
             );
-        Assert.Equal(55, operations);
+        Assert.Equal(56, operations);
     }
 
     [Fact]

@@ -1,6 +1,9 @@
 using Microsoft.EntityFrameworkCore;
+using PatientBooking.Api.Application.Abstractions.Messaging;
 using PatientBooking.Api.Application.Abstractions.Persistence;
 using PatientBooking.Api.Application.Abstractions.Realtime;
+using PatientBooking.Api.Application.Messaging;
+using PatientBooking.Api.Common.Enums;
 using PatientBooking.Api.Common.Results;
 using PatientBooking.Api.Domain;
 
@@ -10,6 +13,7 @@ namespace PatientBooking.Api.Application.Features.Bookings.Common;
 public sealed class BookingTransition(
     IPatientBookingDbContext patientBookingDbContext,
     BookingRealtimePublisher publisher,
+    IOutboxWakeUp outboxWakeUp,
     TimeProvider clock
 )
 {
@@ -35,13 +39,30 @@ public sealed class BookingTransition(
         }
 
         Booking booking = match.Booking;
-        Outcome applied = apply(booking, clock.GetUtcNow());
+        BookingStatus statusFrom = booking.Status;
+        DateTimeOffset now = clock.GetUtcNow();
+        Outcome applied = apply(booking, now);
         if (applied.Value is AppError error)
         {
             return error;
         }
 
+        // Line items are not loaded here, and only the completion event carries a fee.
+        decimal? feeTotal = booking.Status == BookingStatus.Completed
+            ? await patientBookingDbContext
+                .Bookings
+                .Where(b => b.Id == booking.Id)
+                .Select(b => b.LineItems.Sum(l => l.Price))
+                .FirstAsync(ct)
+            : null;
+
+        await patientBookingDbContext.OutboxMessages.AddAsync(
+            BookingEventMessages.Create(booking, statusFrom, feeTotal, now),
+            ct
+        );
         await patientBookingDbContext.SaveChangesAsync(ct);
+
+        outboxWakeUp.NotifyKafka();
         await publisher.PublishAsync(
             new BookingStateChangedNotification(
                 booking.ClinicId,

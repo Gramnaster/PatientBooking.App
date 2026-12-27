@@ -23,6 +23,8 @@ public sealed class HubProbe : IAsyncDisposable
         connection.On<QueuePositionUpdatedEvent>(nameof(IClinicOperationsClient.QueuePositionUpdated), Capture);
         connection.On<ClinicBoardUpdatedEvent>(nameof(IClinicOperationsClient.ClinicBoardUpdated), Capture);
         connection.On<WaitlistOfferReceivedEvent>(nameof(IClinicOperationsClient.WaitlistOfferReceived), Capture);
+        connection.On<ClinicKpiTickDto>(nameof(IClinicOperationsClient.ClinicKpiTick), Capture);
+        connection.On<ClinicSlaAlertDto>(nameof(IClinicOperationsClient.ClinicSlaAlert), Capture);
         connection.Closed += _ =>
         {
             closed.TrySetResult();

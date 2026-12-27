@@ -122,6 +122,60 @@ millisecond before comparing, so a value that went through a millisecond date ty
 | 3 | `slotEndUtc` | DateTimeOffset |
 | 4 | `offerExpiresAtUtc` | DateTimeOffset |
 
+### `ClinicKpiTick`
+
+Sent to staff after today's totals for a clinic change (today in UTC). It only arrives when Kafka is configured. Every
+tick carries the day's running totals, so a client can ignore a missed tick. Read
+`GET /api/clinic/{clinicId}/analytics` on connect and reconnect.
+
+Ticks can arrive out of order. For two ticks of the same clinic and day:
+
+1. Keep the one with the larger counts. Counts only grow within a day.
+2. When every count matches, keep the later `updatedAtUtc`. A consultation start changes the average wait without
+   raising any count.
+3. When the counts and `updatedAtUtc` both match but another value differs, read the HTTP endpoint again.
+   `updatedAtUtc` is the time of the newest event counted, so an event that arrives late does not move it.
+
+| # | Field | Type |
+|---|---|---|
+| 0 | `clinicId` | int |
+| 1 | `date` | DateOnly |
+| 2 | `createdCount` | int |
+| 3 | `checkedInCount` | int |
+| 4 | `completedCount` | int |
+| 5 | `cancelledCount` | int |
+| 6 | `noShowCount` | int |
+| 7 | `averageWaitSeconds` | double, null without samples |
+| 8 | `confirmedRevenue` | decimal (a number in JSON, a string in MessagePack) |
+| 9 | `updatedAtUtc` | DateTimeOffset |
+
+### `ClinicSlaAlert`
+
+Sent to admins when a clinic's average wait over the last 15 minutes exceeds 30 minutes. While the server keeps running, a
+clinic gets at most one alert in that time. Both numbers are defaults that settings can change, so show the values from the
+message. It only arrives when Kafka is configured.
+
+| # | Field | Type |
+|---|---|---|
+| 0 | `clinicId` | int |
+| 1 | `averageWaitSeconds` | double |
+| 2 | `thresholdSeconds` | double |
+| 3 | `waitSampleCount` | int, consultations in the average |
+| 4 | `windowStartUtc` | DateTimeOffset |
+| 5 | `windowEndUtc` | DateTimeOffset |
+
+The alert is a hint and can be lost, repeated or late. The server stores no alerts, so a client that was offline cannot
+fetch the ones it missed.
+
+- Ignore an alert whose `clinicId` and `windowEndUtc` you have already shown. This removes identical repeats only. After a
+  server restart, an alert for the same long wait can carry a different `windowEndUtc`.
+- Say what happened and what to do next, for example "Clinic 12: average wait 42 minutes over the last 15 minutes, from 3
+  patients. The limit is 30 minutes." Link to that clinic's board.
+- Show the sample count, because one late patient is enough to raise an alert.
+- Do not show the alert as an ongoing state. No message says that the wait is back to normal.
+- For screen readers, add the text to an existing `role="status"` region. Do not move focus, rely on colour alone or
+  remove the alert on a timer.
+
 ## Board stream: `StreamClinicBoard`
 
 `StreamClinicBoard(int clinicId, DateOnly date)` streams `ClinicBoardSnapshotDto` values to admins and to

@@ -72,6 +72,37 @@ services:
       retries: 10
       start_period: 5s
 
+  # Booking event log (ADR 015). Internal-only: no published port, no authentication, reached by service name.
+  # The api runs without it: events wait in the outbox.
+  kafka:
+    image: apache/kafka:4.4.0
+    restart: unless-stopped
+    mem_limit: 1g
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://localhost:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      # The api creates its topic with explicit settings, so a typo never creates one with defaults.
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      KAFKA_HEAP_OPTS: -Xmx512M -Xms256M
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 > /dev/null 2>&1"]
+      interval: 30s
+      timeout: 15s
+      retries: 5
+      start_period: 30s
+
   # Named api-staging, not api: both stacks join the external dokploy-network, where the service name
   # is a DNS alias, so two services called api would load-balance production traffic onto staging.
   api-staging:
@@ -91,6 +122,9 @@ services:
       # service_started: a cache outage must not block startup (HybridCache falls back to L1).
       valkey:
         condition: service_started
+      # service_started: the api books and keeps events in the outbox while Kafka is down.
+      kafka:
+        condition: service_started
     environment:
       ASPNETCORE_ENVIRONMENT: Production
       ConnectionStrings__PatientBookingDbConnectionString: "Host=postgres;Port=5432;Database=PatientBookingDb;Username=${POSTGRES_USER};Password=${POSTGRES_PASSWORD}"
@@ -109,6 +143,10 @@ services:
       RabbitMq__Password: ${RABBITMQ_PASSWORD}
       RabbitMq__VirtualHost: /
       ConnectionStrings__cache: "valkey:6379,password=${VALKEY_PASSWORD:?set VALKEY_PASSWORD}"
+      ConnectionStrings__kafka: "kafka:9092"
+      # No time limit, 1 GiB per partition (ADR 015, D1). Applied only when the topic is created.
+      Kafka__RetentionMs: "-1"
+      Kafka__RetentionBytes: "1073741824"
       # CIDR of Dokploy's Traefik network; only these peers may supply X-Forwarded-* headers.
       ForwardedHeaders__TrustedProxies__0: ${TRUSTED_PROXY_CIDR:?set TRUSTED_PROXY_CIDR}
       AdminSeed__Email: ${ADMIN_SEED_EMAIL:-}
@@ -148,6 +186,7 @@ volumes:
   postgres-data:
   api-keys:
   rabbitmq-data:
+  kafka-data:
 
 networks:
   dokploy-network:

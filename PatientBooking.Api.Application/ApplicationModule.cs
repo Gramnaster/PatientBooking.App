@@ -1,5 +1,6 @@
 using FluentValidation;
 using Microsoft.Extensions.DependencyInjection;
+using PatientBooking.Api.Application.Features.Analytics.GetClinicAnalytics;
 using PatientBooking.Api.Application.Features.Auth.Common;
 using PatientBooking.Api.Application.Features.Auth.ConfirmEmail;
 using PatientBooking.Api.Application.Features.Auth.DeleteAccount;
@@ -71,6 +72,7 @@ public static class ApplicationModule
         AddClinics(services);
         AddEmployees(services);
         AddWaitlist(services);
+        AddAnalytics(services);
 
         // One call registers every IValidator<T> in this assembly; ValidationFilter resolves them.
         services.AddValidatorsFromAssemblyContaining(typeof(ApplicationModule));
@@ -145,6 +147,8 @@ public static class ApplicationModule
         services.AddScoped<GetOperatingHoursHandler>();
         services.AddScoped<UpdateOperatingHoursHandler>();
     }
+
+    private static void AddAnalytics(IServiceCollection services) => services.AddScoped<GetClinicAnalyticsHandler>();
 
     private static void AddEmployees(IServiceCollection services)
     {

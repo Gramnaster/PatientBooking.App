@@ -28,6 +28,8 @@ public class PatientBookingDbContext(
     public DbSet<WaitlistEntry> WaitlistEntries { get; set; } = null!;
     public DbSet<OutboxMessage> OutboxMessages { get; set; } = null!;
     public DbSet<InboxMessageConsumer> InboxMessageConsumers { get; set; } = null!;
+    public DbSet<ClinicDailyMetrics> ClinicDailyMetrics { get; set; } = null!;
+    public DbSet<ProcessedKafkaEvent> ProcessedKafkaEvents { get; set; } = null!;
 
     protected override void OnModelCreating(ModelBuilder builder)
     {

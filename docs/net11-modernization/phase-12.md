@@ -68,4 +68,104 @@ See [../net11-modernization-handoff.md](../net11-modernization-handoff.md) for e
 ---
 
 ## Completed Implementation & Empirical Results (filled at Phase 12 close-out)
-- *Pending Phase 12 execution.*
+Recorded 2026-12-26 on uncommitted code over `ad97baf`. The pipeline is built and tested locally. On 2026-12-27 JP approved
+D1 (retention), D3 (SLA), one replica and the Kafka service in both Compose files (ADR 015). The production deploy and
+migration need JP's separate approval. Raw output is in `artifacts/phase-12/evidence/` (gitignored).
+
+### What was built
+
+- Six booking events, staged in the booking's own transaction, with JSON Schemas in `docs/schemas/booking-events/`.
+- `KafkaOutboxDispatcher` relays them to Kafka. `ClinicAnalyticsProjectorWorker` projects them into `ClinicDailyMetrics`,
+  and staff receive a `ClinicKpiTick` after the commit.
+- `GET /api/clinic/{clinicId}/analytics` is the authoritative read and the only new route.
+- `ClinicSlaMonitorWorker` sends Admins one `ClinicSlaAlert` per clinic and 15-minute window when the average wait in it is
+  over 30 minutes. Both numbers are settings (`ClinicSla`). The alert has no personal data and works over JSON and MessagePack.
+- The replay rehearsal refuses, before it writes anything, when a partition no longer starts at offset 0 or the topic holds
+  fewer records than the claimed event ids. Passing does not prove the history is complete: duplicate records can hide a gap,
+  and an empty target has no claims to compare with.
+- The AppHost and both Compose files set the topic to no time limit and 1 GiB per partition.
+- A Phase 9 cache defect found by the suite is fixed: a clinic that came back could still answer 404 for up to 2 minutes.
+- Migration `AddKafkaAnalyticsReadModels` adds two tables and replaces the pending index on `OutboxMessages`. The swap
+  locks that table until the migration commits, so booking changes can pause.
+- Without `ConnectionStrings:kafka` nothing is sent or projected. Each booking change still writes an outbox row that
+  stays unsent and is not purged, and completing a booking runs one extra fee query.
+
+### Changes from the plan
+
+[phase-12-tasks.md](phase-12-tasks.md) overrides the sections above.
+
+- `Confluent.Kafka` is used directly, not `Aspire.Confluent.Kafka` (ADR 015).
+- No `Dapper.AOT`. The endpoint reads through an Npgsql read store.
+- The SLA is a live alert only. No breach is stored in `ClinicDailyMetrics` or returned by the endpoint.
+- A full rebuild works only while Kafka still holds every event, and 1 GiB per partition can end that.
+
+### Invariants
+
+| Invariant | Code | Tests |
+|---|---|---|
+| A committed booking change produces its event | `BookingPlacement`, `BookingCancellation`, `BookingTransition`, `KafkaOutboxDispatcher` | `BookingEventStagingTests`, `KafkaOutboxDispatcherTests`, `KafkaPipelineTests` |
+| A rolled-back change shows nothing | Event row in the same transaction, notify after commit | `BookingEventStagingTests`, `SignalRClinicOpsResilienceTests.RolledBackBooking_SendsNoHubEvent` |
+| Claim and projection commit or roll back together | `ClinicMetricsProjectionStore.ApplyAsync` | `ClinicMetricsProjectionStoreTests`, projector test with a failing database |
+| Offsets follow the database commit, and redelivery changes nothing | `ClinicAnalyticsProjectorWorker.ProjectAsync`, `CommitOffsets` | Projector tests: failing tick, two workers, failing database |
+| A failed tick cannot undo, stop or repeat the projection | Tick sent after `ApplyAsync` | Projector test with a failing tick and a restart |
+| Ticks may be lost, HTTP is authoritative | `docs/realtime.md` | `ClinicAnalyticsEndpointTests` |
+| While the monitor keeps running, one alert per clinic and window, none at exactly the limit. A restart can repeat, delay or lose one (ADR 015) | `ClinicWaitWindow`, `ClinicSlaMonitorWorker` | `ClinicWaitWindowTests`, `ClinicSlaMonitorWorkerTests`, `SignalRClinicOpsTests` |
+| No rebuild when a partition start is missing or records are fewer than claims | `ReplayRehearsal` | `AnalyticsReplayRehearsalTests` |
+
+`read_committed` does not apply, because no Kafka transactions are used.
+
+### Verification (`measured`)
+
+| Check | Result |
+|---|---|
+| Debug and Release builds | 0 warnings, 0 errors each |
+| `dotnet format --verify-no-changes` | Exit 0 |
+| `check_openapi.py` | Passed: 56 operations, 46 schemas |
+| Endpoint map | 56 routes, 0 unmarked |
+| Anti-pattern scan | 0 high, 0 AP009 |
+| Pending model changes | None |
+| Full test suite, one run on the final code | **664 of 664 passed** in 18m 07s |
+| Injected faults: self-assigned partitions, ignored claims, skipped offset commit | Each made its test fail, then was reverted and compared by hash |
+| Two-worker projector test, 300 repeats | 300 passed. Only clinic cache code and its tests changed afterwards. |
+| Injected SLA monitor faults, 5 kinds | Each made at least one test fail, then was reverted and compared by hash |
+| Replay rehearsal | Seeded, fully retained topic rebuilt to equal metrics. The unsafe target was refused. |
+| Docker volumes around the last suite run | 100 before, 100 after. Other projects run containers on this PC. |
+
+**Failures found and fixed**
+
+- **Stale 404 (product defect, Phase 9).** `ClinicOutputCachePolicyTests.GetClinic_NotFoundThenAppears_IsVisibleImmediately`
+  failed once in a full run. The "do not store" flags were added with `|=` to a value that starts as null, so they were never
+  set. Every not-found read was cached and then removed, and the removal could run before HybridCache's background Valkey
+  write. The flags are now set and the removal is gone. `ClinicNotFoundCachingTests` failed on the old code and passes now.
+- **Kafka topic readiness (test).** The first 300 repeats had 5 failures. The Kafka client reported an unknown partition
+  before its metadata listed the new topic. The wait now treats that like a partition whose leader is still starting.
+- **Cancelled first caller (test).** `ClinicCacheStampedeTests` counted 2 queries when the first caller was cancelled while
+  alone. The repeat query is correct then, so the test now makes sure the others have joined first.
+- **Commit fault hit the wrong commits (test).** The interceptor also failed the outbox dispatchers' commits.
+- One `ValkeyOutage` failure in an early run had a taken host port, probably from a parallel test process (`inferred`).
+
+### Closing review (2026-12-26)
+
+Astra and Neon both reviewed the final code diff. Opus returned HANDOFF with no blocking code defect. Its corrections to this
+file, ADR 015, `docs/realtime.md` and lesson 91 were applied afterwards. No code changed after the review.
+
+Known limits:
+
+- The topic is created with one replica everywhere, and an outbox row counts as sent once the broker acknowledges it. Losing
+  that replica loses those events. JP accepted this on 2026-12-27.
+- The default SLA limits are active wherever Kafka is configured.
+- The SLA monitor commits offsets when it alerts or when the topic is idle for 20 ms. A long unbroken stream delays the commit.
+- The dispatcher checks the payload's event id against the row, but not the topic, clinic key or event type. The only writer
+  builds them all from the same booking.
+- The Kafka consumers hold thread pool threads while they wait. The cost was not measured.
+
+Two simultaneous changes to one booking cannot both stage an event, because `Booking` has an `xmin` concurrency token and
+the event is saved in the same transaction (`inferred` from the configuration, no direct test).
+
+### Not verified
+
+- Not-found clinic reads that overlap, and a cache server that throws during one. The tests cover sequential reads.
+- `aspire start` smoke run, `docker build` and the clean Linux SDK build. Package restore inside Docker fails on this PC.
+- The `docs/deployment.md` runbook for this phase, including the metrics backup and restore.
+- Staging, production, and the signed-in waitlist and analytics smoke tests, at the time of this commit.
+- A commit refused by a real broker. A test that throws before the commit leaves the same uncommitted offset.

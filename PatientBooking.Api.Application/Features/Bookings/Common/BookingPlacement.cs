@@ -3,6 +3,7 @@ using System.Net;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
+using PatientBooking.Api.Application.Abstractions.Messaging;
 using PatientBooking.Api.Application.Abstractions.Persistence;
 using PatientBooking.Api.Application.Abstractions.Realtime;
 using PatientBooking.Api.Application.Messaging;
@@ -12,11 +13,12 @@ using PatientBooking.Api.Domain;
 namespace PatientBooking.Api.Application.Features.Bookings.Common;
 
 // Booking creation shared by the patient and clinic-staff slices: idempotency, slot checks,
-// booking-number allocation, and the confirmation outbox row in one transaction.
+// booking-number allocation, and the outbox rows in one transaction.
 public sealed class BookingPlacement(
     IPatientBookingDbContext patientBookingDbContext,
     IPersistenceErrorClassifier errorClassifier,
     BookingRealtimePublisher publisher,
+    IOutboxWakeUp outboxWakeUp,
     TimeProvider clock
 )
 {
@@ -186,7 +188,7 @@ public sealed class BookingPlacement(
         return notClaimable ?? (isClaimLost ? WaitlistErrors.InvalidStatusTransition : BookingErrors.SlotUnavailable);
     }
 
-    // Booking and outbox row commit together; any exception disposes the transaction and rolls both back.
+    // Booking and outbox rows commit together; any exception disposes the transaction and rolls all of them back.
     private async Task<Outcome<GetBookingDto>> InsertAsync(PlacementRequest request, CancellationToken ct)
     {
         // Runs again on every attempt, because a retry clears the tracker. Saved with the booking below.
@@ -232,12 +234,19 @@ public sealed class BookingPlacement(
         if (recipient.MailAddress is { } email)
         {
             await EnqueueConfirmationAsync(email, created, ct);
-            await patientBookingDbContext.SaveChangesAsync(ct);
         }
+
+        // Added after the first save, which assigns the booking id the event carries.
+        await patientBookingDbContext.OutboxMessages.AddAsync(
+            BookingEventMessages.Create(booking, statusFrom: null, created.TotalPrice, booking.CreatedAtUtc!.Value),
+            ct
+        );
+        await patientBookingDbContext.SaveChangesAsync(ct);
 
         await transaction.CommitAsync(ct);
 
         // Only a committed insert publishes. An idempotent replay created nothing.
+        outboxWakeUp.NotifyKafka();
         await publisher.PublishAsync(
             new BookingStateChangedNotification(
                 booking.ClinicId,

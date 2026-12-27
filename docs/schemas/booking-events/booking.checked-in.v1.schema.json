@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "booking.checked-in.v1",
+  "description": "The patient of a booking checked in at the clinic. Published to the Kafka topic patientbooking.booking-events with the clinic id as the message key. Delivery is at least once: deduplicate by eventId and do not rely on order. The event carries no direct identifiers, but a booking id with a time is still pseudonymous data. This schema describes what the producer emits. Consumers must ignore properties they do not know.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "eventId",
+    "eventType",
+    "schemaVersion",
+    "occurredAtUtc",
+    "clinicId",
+    "bookingId",
+    "statusFrom",
+    "statusTo"
+  ],
+  "properties": {
+    "eventId": {
+      "type": "string",
+      "format": "uuid",
+      "description": "Unique id of this event, equal to its outbox row id. Use it to drop duplicates."
+    },
+    "eventType": {
+      "type": "string",
+      "const": "booking.checked-in.v1",
+      "description": "Type and version of this event."
+    },
+    "schemaVersion": {
+      "type": "integer",
+      "const": 1,
+      "description": "Version of the payload shape."
+    },
+    "occurredAtUtc": {
+      "type": "string",
+      "format": "date-time",
+      "description": "UTC instant the change happened, the same instant the booking stores as its check-in time."
+    },
+    "clinicId": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Clinic of the booking. Its invariant text form is the Kafka message key."
+    },
+    "bookingId": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Booking the event is about."
+    },
+    "statusFrom": {
+      "type": "string",
+      "const": "Scheduled",
+      "description": "Booking status before the change."
+    },
+    "statusTo": {
+      "type": "string",
+      "const": "CheckedIn",
+      "description": "Booking status after the change."
+    }
+  }
+}

@@ -14,4 +14,8 @@ public interface IClinicOperationsClient
     Task ClinicBoardUpdated(ClinicBoardUpdatedEvent message);
 
     Task WaitlistOfferReceived(WaitlistOfferReceivedEvent message);
+
+    Task ClinicKpiTick(ClinicKpiTickDto message);
+
+    Task ClinicSlaAlert(ClinicSlaAlertDto message);
 }

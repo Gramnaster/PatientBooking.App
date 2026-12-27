@@ -262,6 +262,9 @@ try
         builder.Services.AddHostedService<WaitlistMatchingWorker>();
     }
 
+    // Outbox → Kafka booking events, only when ConnectionStrings:kafka is set
+    builder.AddKafka(isBuildTimeOpenApi, migrateOnly);
+
     builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
 
     // Partitioned by client IP - must stay after UseForwardedHeaders so RemoteIpAddress is real, not Traefik's.

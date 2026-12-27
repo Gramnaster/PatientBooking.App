@@ -6,12 +6,13 @@ using PatientBooking.Api.Application.Abstractions.Messaging;
 using PatientBooking.Api.Application.Abstractions.Persistence;
 using PatientBooking.Api.Application.Abstractions.Realtime;
 using PatientBooking.Api.Application.Messaging;
+using PatientBooking.Api.Common.Enums;
 using PatientBooking.Api.Common.Results;
 using PatientBooking.Api.Domain;
 
 namespace PatientBooking.Api.Application.Features.Bookings.Common;
 
-// Shared by the patient and staff cancel slices: the cancel, its email, and the freed slot commit together.
+// Shared by the patient and staff cancel slices: the cancel, its email, its event, and the freed slot commit together.
 public sealed class BookingCancellation(
     IPatientBookingDbContext patientBookingDbContext,
     BookingRealtimePublisher publisher,
@@ -25,6 +26,8 @@ public sealed class BookingCancellation(
         ArgumentNullException.ThrowIfNull(booking);
 
         DateTimeOffset now = clock.GetUtcNow();
+
+        BookingStatus statusFrom = booking.Status;
 
         // The booking enforces the 6-hour notice rule for patients and staff alike.
         Outcome cancelled = booking.Cancel(now);
@@ -54,9 +57,14 @@ public sealed class BookingCancellation(
 
         SlotOpened slot = new(booking.ClinicId, booking.AppointmentStartUtc, booking.AppointmentEndUtc);
         await patientBookingDbContext.OutboxMessages.AddAsync(WorkflowMessages.SlotOpened(slot, now), ct);
+        await patientBookingDbContext.OutboxMessages.AddAsync(
+            BookingEventMessages.Create(booking, statusFrom, feeTotal: null, now),
+            ct
+        );
         await patientBookingDbContext.SaveChangesAsync(ct);
 
         outboxWakeUp.NotifyRabbitMq();
+        outboxWakeUp.NotifyKafka();
         await publisher.PublishAsync(
             new BookingStateChangedNotification(
                 booking.ClinicId,
