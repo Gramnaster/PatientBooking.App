@@ -69,8 +69,8 @@ See [../net11-modernization-handoff.md](../net11-modernization-handoff.md) for e
 
 ## Completed Implementation & Empirical Results (filled at Phase 12 close-out)
 Recorded 2026-12-26 on uncommitted code over `ad97baf`. The pipeline is built and tested locally. On 2026-12-27 JP approved
-D1 (retention), D3 (SLA), one replica and the Kafka service in both Compose files (ADR 015). The production deploy and
-migration need JP's separate approval. Raw output is in `artifacts/phase-12/evidence/` (gitignored).
+D1 (retention), D3 (SLA), one replica and the Kafka service in both Compose files (ADR 015). The same day `b9c693e` went live
+on staging and production (CI run `52077627788`) and JP had the production migration applied. Raw output is in `artifacts/phase-12/evidence/` (gitignored).
 
 ### What was built
 
@@ -167,5 +167,6 @@ the event is saved in the same transaction (`inferred` from the configuration, n
 - Not-found clinic reads that overlap, and a cache server that throws during one. The tests cover sequential reads.
 - `aspire start` smoke run, `docker build` and the clean Linux SDK build. Package restore inside Docker fails on this PC.
 - The `docs/deployment.md` runbook for this phase, including the metrics backup and restore.
-- Staging, production, and the signed-in waitlist and analytics smoke tests, at the time of this commit.
+- The signed-in waitlist smoke test on staging, which needs a patient login. The analytics smoke passed there on 2026-12-27.
+- A real booking event through Kafka on production. The topic and consumer are up, but no booking has been made since the deploy.
 - A commit refused by a real broker. A test that throws before the commit leaves the same uncommitted offset.

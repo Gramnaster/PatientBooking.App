@@ -1,6 +1,7 @@
 # Phase 13 - Black-Box Conformance Suite, Release Container Hardening (`PublishReadyToRun`), `k6` Full-Stack Load Gate & `IndustrialHinterlands.App` Transfer Playbook
 
 See [../net11-modernization-handoff.md](../net11-modernization-handoff.md) for environment, frozen baselines, hard rules, and carried-forward lessons.
+The execution plan is [phase-13-tasks.md](phase-13-tasks.md). Where the two disagree, that file wins.
 
 ## 1. Context & Settled Decisions
 - **Why a dedicated Phase 13 finale (instead of overloading Phase 12):**
@@ -29,14 +30,14 @@ See [../net11-modernization-handoff.md](../net11-modernization-handoff.md) for e
 
 2. **Release Container Hardening & Runtime Benchmark (`Dockerfile`, CI, `AGENTS.md`):**
    - Update `Dockerfile` to restore and publish with `--use-current-runtime -p:PublishReadyToRun=true` (keeping `TreatWarningsAsErrors` and full analyzer build clean, non-root runtime user, and `api-keys` mode 700 intact).
-   - Evaluate `InvariantGlobalization=true` empirically against all 56 endpoints, `Npgsql`, `PersonalDataProtector`, and tests (remembering clinic ICU collation runs inside PostgreSQL 18, not .NET). Enable only if 100% of unit, integration, and conformance tests pass with zero formatting/culture regressions; otherwise record the exact blocking dependency in ADR `014`.
+   - Evaluate `InvariantGlobalization=true` empirically against all 56 endpoints, `Npgsql`, `PersonalDataProtector`, and tests (remembering clinic ICU collation runs inside PostgreSQL 18, not .NET). Enable only if 100% of unit, integration, and conformance tests pass with zero formatting/culture regressions; otherwise record the exact blocking dependency in ADR `016`.
    - Measure and record Release container deltas: image size (MiB), container cold start to `/health/ready` `200` (ms), and idle RSS (MiB) before vs after `PublishReadyToRun=true`.
    - Add `scripts/CheckDotNetCoverage.cs` (`#:property PublishAot=false`, `#:property ImplicitUsings=enable`, `#:property Nullable=enable`) and wire a non-flaky line-coverage summary step into `.github/workflows/ci-cd.yml` (excluding `Migrations/` and `obj/`).
    - Audit whether nested `AGENTS.md` files (e.g. `PatientBooking.Api.Tests/AGENTS.md`) reduce root `AGENTS.md` size while keeping every invariant discoverable.
 
 3. **Full-Stack `k6` Load, Latency, Catch-Up & Memory Gate (`perf/k6/`):**
    - Add repeatable `k6` harness under `perf/k6/`:
-     - `clinic-reads.js`: fixed-rate read workload exercising `HybridCache` L1/L2 cached clinic catalog, schedules, and `Dapper.AOT` + `NpgsqlBatch` clinic boards (`p95 < 10 ms` locally, `0%` errors).
+     - `clinic-reads.js`: fixed-rate read workload exercising `HybridCache` L1/L2 cached clinic catalog, schedules, and raw `Npgsql` clinic boards (`p95 < 10 ms` locally, `0%` errors).
      - `booking-lifecycle.js`: steady-state mixed workload (reads, Passkey/password auth, `Idempotency-Key` booking creation, check-in, completion, cancellation -> RabbitMQ waitlist -> Kafka analytics) followed by a high-VU peak burst (`0%` 5xx, bounded p95/p99), plus post-burst measurement of outbox/saga catch-up seconds until all `OutboxMessages` drain.
      - `signalr-fanout.js`: concurrent SignalR MessagePack clients verifying live push latency does not degrade HTTP write ack times.
    - Run `k6` against the complete 5-service Release Compose stack (`postgres:18.7-alpine` + `valkey:9.2.2-alpine` + `rabbitmq:4.3.4` + `apache/kafka:4.4.0` + `api`) and collect:
@@ -55,9 +56,9 @@ See [../net11-modernization-handoff.md](../net11-modernization-handoff.md) for e
 |:--|:--|:--|
 | `.NET 11` `runtime-async=on` + `CentralPackageTransitivePinningEnabled=true` + `.ShortCircuit()` probes + `AddNpgsqlInstrumentation()` + `PublishReadyToRun=true` | **Yes (Immediate)** | Add to `api/Directory.Build.props`, `api/Directory.Packages.props`, `Dockerfile`, `HealthEndpoints.cs`, `ApiModule.cs`. |
 | C# 15 `union` + `closed` errors + PG `40001`/`40P01` -> `409` + routing 404/405 `ProblemDetails` | **Yes (Immediate)** | Keep frozen 28-code wire contract identical; switch internal `Result`/`Error` and centralize PG conflict handling. |
-| `TngTech.ArchUnitNET` (core) + static SQL boundary scanner + DFS `.csproj` check + `CsCheck` + `Verify.XunitV3` + `BenchmarkDotNet` | **Yes (Immediate)** | Fuzz the hand-written JSON Patch applier, prototype guards, and cursor codec; enforce layer and SQL boundaries mechanically. |
+| `TngTech.ArchUnitNET` (core) + static SQL boundary scanner + DFS `.csproj` check + `CsCheck` + plain xUnit `GoldenFile.cs` + `BenchmarkDotNet` | **Yes (Immediate)** | Fuzz the hand-written JSON Patch applier, prototype guards, and cursor codec; enforce layer and SQL boundaries mechanically. |
 | `Aspire 17` + `Aspire.Hosting.JavaScript` `17.0.2` (`AddViteApp().WithPnpm()`) | **Yes (Local Dev Only)** | One-command Postgres + API + React/Vite/pnpm + OTel Dashboard locally; keep `compose.yaml` + `cloudflared` untouched for VPS prod. |
-| `postgres:18.7-alpine` + `NoResetOnClose = true` (after session-state audit) + tuned `MaxAutoPrepare` + `SqlFilters.Where(...)` + `Guid.CreateVersion7()` + `NpgsqlBatch` + `unnest(...)` batch SQL + `Dapper.AOT` + `EF.CompileAsyncQuery` + `RecyclableMemoryStream` + HTTP `JsonSerializerContext` | **Yes (P2 / G4 Protected Saves)** | Collapses `NodeSaveStore`'s 7 SQL round trips to 2 (targeting `< 10 ms` PATCH), removes ~1.5 `DISCARD ALL` calls/req, and eliminates the 9.5 MB LOH spike on 512 KiB JSONB patches. |
+| `postgres:18.7-alpine` + `NoResetOnClose = true` (after session-state audit) + tuned `MaxAutoPrepare` + `SqlFilters.Where(...)` + `Guid.CreateVersion7()` + `NpgsqlBatch` + `unnest(...)` batch SQL + raw `Npgsql` reads + `RecyclableMemoryStream` + HTTP `JsonSerializerContext` | **Yes (P2 / G4 Protected Saves)** | Collapses `NodeSaveStore`'s 7 SQL round trips to 2 (targeting `< 10 ms` PATCH), removes ~1.5 `DISCARD ALL` calls/req, and eliminates the 9.5 MB LOH spike on 512 KiB JSONB patches. |
 | Release pooled DB connection before CPU/HTTP work + `AfterCommit` outbox pulse on `email_jobs` | **Yes (P2 / G2)** | Prevents pool starvation during OAuth/Turnstile/hashing calls and eliminates 2-second wake misses on `email_jobs`. |
 | `TrustedProxies` CIDR allowlist + `Microsoft.Extensions.Http.Resilience` `11.1.0` + `AllowsCachingPolicies => true` invariant | **Yes (G2 External Logins)** | Hardens IP rate limiting behind `cloudflared`, protects Google/Facebook/X/Yahoo OAuth callbacks and Turnstile, and prevents per-request auth-policy rebuilds. |
 | `.NET 11` Passkeys (`IdentitySchemaVersions.Version3`) + optional TOTP 2FA + NIST SP 800-63-4 passwords | **Yes (G2 / Auth Upgrade)** | Keep same-origin `HttpOnly` cookie + PostgreSQL `ITicketStore` + backend OAuth 2.1/OIDC PKCE social login (skip self-hosted OAuth server). Add `.NET 11` Passkeys via cookie-native `SignInManager`, optional TOTP authenticator 2FA (for password accounts / GMs), and 15+ char passphrase policy with static breached-password denylist (zero composition rules). |
@@ -72,13 +73,13 @@ See [../net11-modernization-handoff.md](../net11-modernization-handoff.md) for e
 1. `dotnet build PatientBooking.App.slnx -c Release` -> **0 warnings / 0 errors**.
 2. `dotnet format PatientBooking.App.slnx --verify-no-changes` -> exit `0`.
 3. `dotnet ef migrations has-pending-model-changes --project PatientBooking.Api.Infrastructure --startup-project PatientBooking.Api` -> no changes.
-4. `dotnet test PatientBooking.App.slnx` -> all unit, integration, `ArchUnitNET`, static SQL/DFS, `CsCheck`, `Verify.XunitV3`, JSON Schema/zero-PII, and `PatientBooking.ConformanceTests` green (report MTP counts).
+4. `dotnet test PatientBooking.App.slnx` -> all unit, integration, `ArchUnitNET`, static SQL/DFS, `CsCheck`, `GoldenFile.cs` snapshots, JSON Schema/zero-PII, and `PatientBooking.ConformanceTests` green (report MTP counts).
 5. `dotnet run scripts/CheckDotNetCoverage.cs -- <resultsDir>` -> clean merged Cobertura summary matching CI gate.
 6. Navigator: `get_endpoint_map` -> **56** `minimal-api` routes, **0 unmarked auth**; `detect_antipatterns` -> 0 high, 0 `AP009`.
 7. `/openapi/v1.json` -> SHA-256 identical to Phase 12 baseline (`3.2.0`, 56 operations); stop `PatientBooking.Api.exe`.
-8. `docker build` with `PublishReadyToRun=true` succeeds; cold-start ms, image size MiB, and idle RSS recorded vs pre-R2R baseline.
+8. The Release image builds with `PublishReadyToRun=true` in GitHub Actions and runs on staging. A local `docker build` cannot restore packages behind this PC's TLS proxy (`NU1301`), so report it as blocked. Cold-start ms, image size MiB, and idle RSS recorded vs pre-R2R baseline.
 9. `k6` full-stack load run + `pg_stat_statements` + `docker stats` against the 5-service Release Compose stack pass latency/error thresholds and stay **<= 2.5 GiB** combined steady-state RAM; JP approves any final `Dockerfile` / `docker-compose.yml` diff.
-10. Clean Linux `dotnet/sdk:11.0` container restore/format/Release build passes 0/0; pure LF everywhere; `.claude/skills/` == `.agents/skills/`; 0 discard arms; 0 vulnerable packages.
+10. Clean Linux restore/format/Release build passes 0/0 in GitHub Actions (blocked locally, as in item 8); pure LF everywhere; `.claude/skills/` == `.agents/skills/`; 0 discard arms; 0 vulnerable packages.
 
 ---
 

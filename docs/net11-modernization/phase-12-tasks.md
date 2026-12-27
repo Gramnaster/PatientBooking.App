@@ -137,7 +137,7 @@ While a reviewer is unavailable, finish the code and tests, keep it uncommitted,
 | 11 | Done | ADR 015, deployment, realtime and phase docs. The agent-instructions wording goes to JP. |
 | 12 | Done | Builds, format and OpenAPI pass. Full suite 664 of 664 on 2026-12-26. No C# changed afterwards. |
 | 7 | Done, reviewed | `ClinicSlaMonitorWorker` and `ClinicSlaAlert`: average wait over 30 minutes in the trailing 15, one alert per clinic and window. Monitor tests 9/9, window tests 8/8. |
-| 13 | In progress | JP approved the commit and push on 2026-12-27. CI deploys staging. The production deploy, the production migration and the signed-in smoke tests wait for JP. |
+| 13 | Done, one gap | `measured`, 2026-12-27: commit `b9c693e`, CI run `52077627788` with 664 of 664, staging and production deployed. Production was backed up with `pg_dump` and migrated by hand. Analytics smoke on staging: a booking and its cancellation both reached the endpoint, a repeated request counted once, consumer lag 0. The waitlist smoke is still open. It needs a patient login, because an admin gets 403 on the patient routes. No booking event has gone through Kafka on production yet. |
 
 ### Pending checks and decisions
 
