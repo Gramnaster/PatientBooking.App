@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Identity;
+using Microsoft.Extensions.Logging;
 using PatientBooking.Api.Application.Abstractions.Identity;
 using PatientBooking.Api.Application.Abstractions.Persistence;
 using PatientBooking.Api.Application.Errors;
@@ -13,16 +14,36 @@ namespace PatientBooking.Api.Application.Features.Auth.TwoFactorDisable;
 public sealed class TwoFactorDisableHandler(
     UserManager<ApplicationUser> userManager,
     ICurrentUser currentUser,
+    IPasswordSignInChecker passwordSignInChecker,
     RefreshTokenRevoker refreshTokenRevoker,
-    IPatientBookingDbContext patientBookingDbContext
+    IPatientBookingDbContext patientBookingDbContext,
+    ILogger<TwoFactorDisableHandler> logger
 )
 {
-    public async Task<Outcome> HandleAsync(CancellationToken ct)
+    public async Task<Outcome> HandleAsync(TwoFactorDisableDto dto, CancellationToken ct)
     {
         var user = await userManager.FindByIdAsync(currentUser.UserId);
-        if (user is null)
+        if (user is null || user.DeletedAtUtc is not null)
         {
             return AuthErrors.UserNotFound;
+        }
+
+        // Step-up: a Bearer token alone must not remove the second factor. No password means no step-up, so fail closed.
+        if (!await userManager.HasPasswordAsync(user))
+        {
+            logger.TwoFactorDisableRejected("no-password");
+            return AuthErrors.PasswordConfirmationRequired;
+        }
+
+        var signInResult = await passwordSignInChecker.CheckPasswordSignInAsync(
+            user,
+            dto.CurrentPassword,
+            lockoutOnFailure: true
+        );
+        if (!signInResult.Succeeded)
+        {
+            logger.TwoFactorDisableRejected("step-up-failed");
+            return AuthErrors.InvalidCredentials;
         }
 
         await using var transaction = await patientBookingDbContext.Database.BeginTransactionAsync(ct);

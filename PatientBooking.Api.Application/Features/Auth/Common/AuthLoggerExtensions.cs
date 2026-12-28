@@ -23,4 +23,7 @@ internal static partial class AuthLoggerExtensions
 
     [LoggerMessage(EventId = 3104, Level = LogLevel.Warning, Message = "Admin {AdminId} hard-deleted account {TargetUserId}.")]
     public static partial void AccountHardDeletedByAdmin(this ILogger logger, string adminId, string targetUserId);
+
+    [LoggerMessage(EventId = 3109, Level = LogLevel.Debug, Message = "Two-factor disable rejected: {Reason}.")]
+    public static partial void TwoFactorDisableRejected(this ILogger logger, string reason);
 }

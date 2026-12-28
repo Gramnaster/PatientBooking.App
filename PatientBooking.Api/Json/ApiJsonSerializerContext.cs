@@ -16,6 +16,7 @@ using PatientBooking.Api.Application.Features.Auth.Passkeys.RegisterPasskey;
 using PatientBooking.Api.Application.Features.Auth.Register;
 using PatientBooking.Api.Application.Features.Auth.ResendConfirmation;
 using PatientBooking.Api.Application.Features.Auth.ResetPassword;
+using PatientBooking.Api.Application.Features.Auth.TwoFactorDisable;
 using PatientBooking.Api.Application.Features.Auth.TwoFactorEnable;
 using PatientBooking.Api.Application.Features.Auth.TwoFactorSetup;
 using PatientBooking.Api.Application.Features.Bookings.Common;
@@ -54,6 +55,7 @@ namespace PatientBooking.Api.Json;
 [JsonSerializable(typeof(ResendConfirmationDto))]
 [JsonSerializable(typeof(ResetPasswordDto))]
 [JsonSerializable(typeof(TwoFactorCodeDto))]
+[JsonSerializable(typeof(TwoFactorDisableDto))]
 [JsonSerializable(typeof(DeleteAccountDto))]
 [JsonSerializable(typeof(CreateBookingDto))]
 [JsonSerializable(typeof(CreateBookingForPatientDto))]

@@ -27,6 +27,7 @@ namespace PatientBooking.Api.Tests;
 public sealed class PasswordLoginSessionEndpointTests(BookingEndpointTestFixture fixture)
 {
     private const string SessionsRoute = "/api/Auth/sessions";
+    private const string DisableTwoFactorRoute = "/api/Auth/2fa/disable";
 
     [Fact]
     public async Task LoginAsync_ValidPassword_IssuesRefreshTokenStoredOnlyAsHash()
@@ -383,29 +384,18 @@ public sealed class PasswordLoginSessionEndpointTests(BookingEndpointTestFixture
     public async Task DisableTwoFactorAsync_AfterEnable_RevokesRefreshTokens()
     {
         CancellationToken ct = TestContext.Current.CancellationToken;
-        (HttpClient setupClient, _, string email) = await fixture.CreatePatientClientWithEmailAsync(
-            "Two",
-            "Disable",
-            ct
-        );
-        setupClient.Dispose();
-        using HttpClient enableClient = await SignInAsync(email, ct);
-        using HttpResponseMessage enable = await EnableTwoFactorAsync(enableClient, ct);
-        enable.EnsureSuccessStatusCode();
-        LoginResponseDto challenge = await LoginForChallengeAsync(email, ct);
-        using HttpResponseMessage secondFactor = await PostTwoFactorLoginAsync(
-            challenge.PendingToken!,
-            await CurrentTotpAsync(email, ct),
-            ct
-        );
-        secondFactor.EnsureSuccessStatusCode();
-        LoginResponseDto session = (await secondFactor.Content.ReadFromJsonAsync<LoginResponseDto>(ct))!;
-        using HttpClient sessionClient = fixture.CreateClient();
-        sessionClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", session.Token);
+        (string email, LoginResponseDto session) = await CreateTwoFactorSessionAsync(ct);
+        using HttpClient sessionClient = CreateBearerClient(session.Token!);
+        string? keyBefore;
+        await using (AsyncServiceScope before = fixture.Services.CreateAsyncScope())
+        {
+            UserManager<ApplicationUser> manager = before.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+            keyBefore = await manager.GetAuthenticatorKeyAsync((await manager.FindByEmailAsync(email))!);
+        }
 
-        using HttpResponseMessage disable = await sessionClient.PostAsync(
-            new Uri("/api/Auth/2fa/disable", UriKind.Relative),
-            content: null,
+        using HttpResponseMessage disable = await PostDisableTwoFactorAsync(
+            sessionClient,
+            BookingEndpointTestFixture.PatientPassword,
             ct
         );
         using HttpResponseMessage refresh = await RefreshAsync(session.RefreshToken!, ct);
@@ -417,6 +407,139 @@ public sealed class PasswordLoginSessionEndpointTests(BookingEndpointTestFixture
             "auth.invalid-refresh-token",
             ct
         );
+        await using AsyncServiceScope scope = fixture.Services.CreateAsyncScope();
+        UserManager<ApplicationUser> userManager = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+        ApplicationUser user = (await userManager.FindByEmailAsync(email))!;
+        Assert.False(await userManager.GetTwoFactorEnabledAsync(user));
+        Assert.False(string.IsNullOrEmpty(keyBefore));
+        Assert.NotEqual(keyBefore, await userManager.GetAuthenticatorKeyAsync(user));
+    }
+
+    [Fact]
+    public async Task DisableTwoFactorAsync_WrongPassword_ReturnsInvalidCredentialsAndChangesNothing()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        (string email, LoginResponseDto session) = await CreateTwoFactorSessionAsync(ct);
+        using HttpClient sessionClient = CreateBearerClient(session.Token!);
+
+        using HttpResponseMessage disable = await PostDisableTwoFactorAsync(
+            sessionClient,
+            "a different long passphrase",
+            ct
+        );
+        LoginResponseDto challenge = await LoginForChallengeAsync(email, ct);
+        using HttpResponseMessage refresh = await RefreshAsync(session.RefreshToken!, ct);
+
+        await ProblemDetailsAssertions.AssertProblemAsync(
+            disable,
+            HttpStatusCode.Unauthorized,
+            "auth.invalid-credentials",
+            ct
+        );
+        Assert.False(string.IsNullOrEmpty(challenge.PendingToken));
+        Assert.True(string.IsNullOrEmpty(challenge.Token));
+        Assert.Equal(HttpStatusCode.OK, refresh.StatusCode);
+    }
+
+    // No body and no Content-Type is 415 on every required-body route (BindingFailureFilterFactory).
+    public static TheoryData<string?, HttpStatusCode> InvalidDisableBodies => new()
+    {
+        { null, HttpStatusCode.UnsupportedMediaType },
+        { string.Empty, HttpStatusCode.BadRequest },
+        { "{}", HttpStatusCode.BadRequest },
+        { """{"currentPassword":""}""", HttpStatusCode.BadRequest },
+        { $$"""{"currentPassword":"{{new string('a', 600)}}"}""", HttpStatusCode.BadRequest },
+    };
+
+    [Theory]
+    [MemberData(nameof(InvalidDisableBodies))]
+    public async Task DisableTwoFactorAsync_InvalidBody_IsRejectedWithoutCountingTowardLockout(
+        string? body,
+        HttpStatusCode expected
+    )
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        (string email, LoginResponseDto session) = await CreateTwoFactorSessionAsync(ct);
+        using HttpClient sessionClient = CreateBearerClient(session.Token!);
+        using StringContent? content = body is null ? null : new(body, Encoding.UTF8, "application/json");
+
+        using HttpResponseMessage disable = await sessionClient.PostAsync(
+            new Uri(DisableTwoFactorRoute, UriKind.Relative),
+            content,
+            ct
+        );
+
+        Assert.Equal(expected, disable.StatusCode);
+        await using AsyncServiceScope scope = fixture.Services.CreateAsyncScope();
+        UserManager<ApplicationUser> userManager = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+        ApplicationUser user = (await userManager.FindByEmailAsync(email))!;
+        Assert.True(await userManager.GetTwoFactorEnabledAsync(user));
+        Assert.Equal(0, await userManager.GetAccessFailedCountAsync(user));
+    }
+
+    [Fact]
+    public async Task DisableTwoFactorAsync_WrongPasswordRepeated_CountsTowardLockout()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        (string email, LoginResponseDto session) = await CreateTwoFactorSessionAsync(ct);
+        using HttpClient sessionClient = CreateBearerClient(session.Token!);
+
+        for (int attempt = 0; attempt < 5; attempt++)
+        {
+            using HttpResponseMessage wrong = await PostDisableTwoFactorAsync(
+                sessionClient,
+                "a different long passphrase",
+                ct
+            );
+            Assert.Equal(HttpStatusCode.Unauthorized, wrong.StatusCode);
+        }
+
+        // The account is now locked, so even the correct password is refused.
+        using HttpResponseMessage correct = await PostDisableTwoFactorAsync(
+            sessionClient,
+            BookingEndpointTestFixture.PatientPassword,
+            ct
+        );
+
+        await ProblemDetailsAssertions.AssertProblemAsync(
+            correct,
+            HttpStatusCode.Unauthorized,
+            "auth.invalid-credentials",
+            ct
+        );
+        await using AsyncServiceScope scope = fixture.Services.CreateAsyncScope();
+        UserManager<ApplicationUser> userManager = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+        ApplicationUser user = (await userManager.FindByEmailAsync(email))!;
+        Assert.True(await userManager.IsLockedOutAsync(user));
+        Assert.True(await userManager.GetTwoFactorEnabledAsync(user));
+    }
+
+    [Fact]
+    public async Task DisableTwoFactorAsync_AccountWithoutPassword_ReturnsPasswordConfirmationRequired()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        (string email, LoginResponseDto session) = await CreateTwoFactorSessionAsync(ct);
+        using HttpClient sessionClient = CreateBearerClient(session.Token!);
+        await using AsyncServiceScope scope = fixture.Services.CreateAsyncScope();
+        UserManager<ApplicationUser> userManager = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+        ApplicationUser user = (await userManager.FindByEmailAsync(email))!;
+        Assert.True((await userManager.RemovePasswordAsync(user)).Succeeded);
+
+        using HttpResponseMessage disable = await PostDisableTwoFactorAsync(
+            sessionClient,
+            BookingEndpointTestFixture.PatientPassword,
+            ct
+        );
+
+        await ProblemDetailsAssertions.AssertProblemAsync(
+            disable,
+            HttpStatusCode.BadRequest,
+            "auth.password-confirmation-required",
+            ct
+        );
+        await using AsyncServiceScope after = fixture.Services.CreateAsyncScope();
+        UserManager<ApplicationUser> reloaded = after.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+        Assert.True(await reloaded.GetTwoFactorEnabledAsync((await reloaded.FindByEmailAsync(email))!));
     }
 
     [Theory]
@@ -517,6 +640,41 @@ public sealed class PasswordLoginSessionEndpointTests(BookingEndpointTestFixture
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", login.Token);
         return client;
     }
+
+    // A fresh patient with 2FA on, signed in through both factors so it holds a live refresh token.
+    private async Task<(string Email, LoginResponseDto Session)> CreateTwoFactorSessionAsync(CancellationToken ct)
+    {
+        (HttpClient setupClient, _, string email) = await fixture.CreatePatientClientWithEmailAsync(
+            "Two",
+            "Disable",
+            ct
+        );
+        setupClient.Dispose();
+        using HttpClient enableClient = await SignInAsync(email, ct);
+        using HttpResponseMessage enable = await EnableTwoFactorAsync(enableClient, ct);
+        enable.EnsureSuccessStatusCode();
+        LoginResponseDto challenge = await LoginForChallengeAsync(email, ct);
+        using HttpResponseMessage secondFactor = await PostTwoFactorLoginAsync(
+            challenge.PendingToken!,
+            await CurrentTotpAsync(email, ct),
+            ct
+        );
+        secondFactor.EnsureSuccessStatusCode();
+        return (email, (await secondFactor.Content.ReadFromJsonAsync<LoginResponseDto>(ct))!);
+    }
+
+    private HttpClient CreateBearerClient(string token)
+    {
+        HttpClient client = fixture.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        return client;
+    }
+
+    private static Task<HttpResponseMessage> PostDisableTwoFactorAsync(
+        HttpClient authenticatedClient,
+        string currentPassword,
+        CancellationToken ct
+    ) => authenticatedClient.PostAsJsonAsync(DisableTwoFactorRoute, new { currentPassword }, ct);
 
     // Password login of a 2FA account: no token pair yet, only the pending token.
     private async Task<LoginResponseDto> LoginForChallengeAsync(string email, CancellationToken ct)

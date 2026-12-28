@@ -1,4 +1,9 @@
 {
   "schema_version": 1,
-  "approved": []
+  "approved": [
+    {
+      "id": "request-body-became-required:POST /api/Auth/2fa/disable",
+      "reason": "Disabling two-factor now requires the current password, so a Bearer token alone cannot remove the second factor."
+    }
+  ]
 }

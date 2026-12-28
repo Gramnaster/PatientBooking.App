@@ -1380,11 +1380,39 @@
           "Auth"
         ],
         "summary": "Disables two-factor sign-in for the caller.",
-        "description": "Turns off authenticator-based two-factor sign-in for the authenticated caller. Returns 401 when unauthenticated and 404 when the user does not exist (auth.user-not-found).",
+        "description": "Turns off authenticator-based two-factor sign-in for the authenticated caller and revokes their refresh tokens. The caller must confirm currentPassword first; a wrong password returns 401 (auth.invalid-credentials), counts toward lockout like a password login, and changes nothing. Accounts without a password (external sign-in only) get 400 (auth.password-confirmation-required) until they set one. Returns 400 on validation errors or when the account has no password, 401 when unauthenticated, and 404 when the user does not exist (auth.user-not-found).",
         "operationId": "TwoFactorDisable",
+        "requestBody": {
+          "description": "The caller's current password. Required; accounts without a password must set one first.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TwoFactorDisableDto"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "204": {
             "description": "No Content"
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/HttpValidationProblemDetails"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ProblemDetails"
+                    }
+                  ]
+                }
+              }
+            }
           },
           "401": {
             "description": "Unauthorized",
@@ -5331,6 +5359,20 @@
           }
         },
         "description": "Inbound shape shared by POST /api/auth/2fa/enable and POST /api/auth/2fa/login."
+      },
+      "TwoFactorDisableDto": {
+        "required": [
+          "currentPassword"
+        ],
+        "type": "object",
+        "properties": {
+          "currentPassword": {
+            "maxLength": 256,
+            "type": "string",
+            "description": "The caller's current password. Required: accounts without a password must set one first."
+          }
+        },
+        "description": "Request payload for disabling two-factor sign-in."
       },
       "TwoFactorEnabledDto": {
         "type": "object",
