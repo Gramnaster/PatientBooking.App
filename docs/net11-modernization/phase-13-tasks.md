@@ -1,7 +1,7 @@
 # Phase 13 Execution Plan: Conformance Suite, ReadyToRun & Load Gate
 
 Companion to [phase-13.md](phase-13.md) and [../net11-modernization-handoff.md](../net11-modernization-handoff.md).
-Where this file and `phase-13.md` disagree, this file wins. Written 2026-12-27 at `b9c693e`. Status: waiting for JP's review.
+Where this file and `phase-13.md` disagree, this file wins. Written 2026-12-27 at `b9c693e`. Status: Stage A in progress.
 
 ## Starting point (`measured`, 2026-12-27)
 
@@ -20,7 +20,8 @@ Where this file and `phase-13.md` disagree, this file wins. Written 2026-12-27 a
 1. Every operation in `docs/openapi/v1.json` is checked against each role over real HTTP. A new operation fails the suite until
    someone classifies it.
 2. Each error class returns `application/problem+json` with its documented status, and no body leaks a stack trace or personal data.
-3. The 664 existing tests pass unmodified, and `v1.json` keeps the SHA-256 above.
+3. The 664 existing tests pass, and `v1.json` changes only for `2fa/disable` (F2, one existing test updated). Its new SHA-256 is
+   `bd0f653000d601297c2c6bba7bd87f424f50dc70971d326d487a5e446a5b6fb1`.
 4. ReadyToRun ships only with measured numbers for cold start, image size and idle memory, before and after.
 5. The load run gives latency, error rate, SQL per request, drain time and memory from a script anyone can repeat, with 0 responses
    of 5xx and at most 2.5 GiB for the five services at steady load.
@@ -41,15 +42,17 @@ Where this file and `phase-13.md` disagree, this file wins. Written 2026-12-27 a
 
 ## Decisions
 
+All pre-production decisions below run autonomously from the repo priority order (**Correctness > Security > Performance > Simplicity**) and are recorded in the execution record or ADR 016. Only production deploys and production migrations pause for JP.
+
 | # | Topic | Resolution | Who |
 |---|---|---|---|
-| D1 | Where load runs | On the dev PC with GHCR and locally published images. Never on the VPS, because production shares it. Needs about 8 GiB free RAM. The alternative is a manual GitHub Actions workflow, which is a CI change. | **JP** |
-| D2 | ReadyToRun in the `Dockerfile` | Show the diff with the Task 6 numbers. Recommended if cold start improves and idle memory does not grow by more than 10%. Pushing it deploys staging automatically. | **JP**, after Task 6 |
-| D3 | Coverage step in CI | Add a summary with no minimum. It changes `.github/workflows/ci-cd.yml` and adds `Microsoft.Testing.Extensions.CodeCoverage` (18.12.0 is published). The conformance suite adds nothing to it, since the API runs in another process. | **JP**, diff first |
-| D4 | `InvariantGlobalization` | Try it, and leave it off unless every test passes and the saving is worth having. String normalization may differ without ICU (`inferred`), which could change the lookup hash of a non-ASCII email and lock that user out. Task 7 tests exactly that. | Default |
-| D5 | Compose memory limits | Propose them from the load numbers. Today only Kafka has one. | **JP**, diff first |
-| D6 | `AGENTS.md` | Hand JP the text: 56 routes instead of 55, Phase 12 done, and the new test project. Splitting it into nested files is a recommendation only. | **JP** |
-| D7 | Load thresholds | Fail on any 5xx, on cached reads with p95 of 10 ms or more, and on more than 2.5 GiB. Record the other latencies in the first run instead of inventing limits. | Default |
+| D1 | Where load runs | On the dev PC with GHCR and locally published images. Never on the VPS, because production shares it. Needs about 8 GiB free RAM; if free RAM is below threshold, add a manual non-prod GitHub Actions workflow (`workflow_dispatch`, zero production references) as fallback. | Auto |
+| D2 | ReadyToRun in the `Dockerfile` | Ship automatically if Task 6 proves cold start improves and idle memory grows by no more than 10%; otherwise keep off and document in ADR 016. | Auto (after Task 6) |
+| D3 | Coverage step in CI | Add a summary with no minimum in the `build:` job of `.github/workflows/ci-cd.yml` (leaving `deploy-production:` untouched) and add `Microsoft.Testing.Extensions.CodeCoverage` (18.12.0 is published). The conformance suite adds nothing to it, since the API runs in another process. | Auto |
+| D4 | `InvariantGlobalization` | Try it, and leave it off unless every test passes and the saving is worth having. String normalization may differ without ICU (`inferred`), which could change the lookup hash of a non-ASCII email and lock that user out. Task 7 tests exactly that. | Auto |
+| D5 | Compose memory limits | Set conservative limits from the Task 10 load numbers (at least 1.5x observed peak per container, staying within the 2.5 GiB steady-state budget) and verify on staging. Today only Kafka has one. | Auto (after Task 10) |
+| D6 | `AGENTS.md` | Updated on 2026-12-28 with 56 routes, Phase 12 done, `PatientBooking.ConformanceTests`, and production-only pause policy. | Done |
+| D7 | Load thresholds | Fail on any 5xx, on cached reads with p95 of 10 ms or more, and on more than 2.5 GiB. Record the other latencies in the first run instead of inventing limits. | Auto |
 
 ## Tasks
 
@@ -74,9 +77,9 @@ not a second copy.
 
 | # | Task | Model / effort | Done when |
 |---|---|---|---|
-| 6 | Publish with and without ReadyToRun, and measure both images 10 times each: time to `/health/ready` 200, size and idle memory. Confirm that async methods are precompiled. | Sonnet `medium` | Table with medians and spread. The `Dockerfile` diff is ready, and **the work stops for D2**. |
+| 6 | Publish with and without ReadyToRun, and measure both images 10 times each: time to `/health/ready` 200, size and idle memory. Confirm that async methods are precompiled. | Sonnet `medium` | Table with medians and spread. Apply `Dockerfile` change if D2 passes. |
 | 7 | `InvariantGlobalization` trial, including a sign-in for a non-ASCII email created with ICU on | Sonnet `medium` | Verdict with evidence |
-| 8 | `scripts/CheckDotNetCoverage.cs` and the workflow diff | Sonnet `low` | Runs on real reports, and **the work stops for D3** |
+| 8 | `scripts/CheckDotNetCoverage.cs` and the `build:` coverage step in `.github/workflows/ci-cd.yml` | Sonnet `low` | Runs on real reports and CI diff leaves `deploy-production:` untouched |
 
 ### Stage C: load
 
@@ -84,7 +87,7 @@ not a second copy.
 |---|---|---|---|
 | 9 | `perf/compose.yaml`, `perf/k6/lib.js`, `clinic-reads.js`, `booking-lifecycle.js`, `signalr-fanout.js`, using the `grafana/k6` image pinned by version. Every virtual user has its own forwarded address. | Sonnet `medium` | A one-minute smoke run has 0 errors and no 429 |
 | 10 | Baseline and ReadyToRun runs: idle, steady, burst, drain. Collect `k6` results, `pg_stat_statements` and `docker stats`. | Haiku `low` runs, main judges | Three steady runs, with the spread reported |
-| 11 | Compose limit proposal from the numbers | Main | **Stops for D5** |
+| 11 | Apply Compose memory limits from the measured load numbers (D5) | Main | `docker compose config --quiet` passes and limits stay within budget |
 
 `signalr-fanout.js` needs MessagePack framing in plain JavaScript. If that takes more than a small helper, use JSON in `k6` and say so.
 `PatientBooking.Benchmarks` already compares the two formats.
@@ -93,8 +96,8 @@ not a second copy.
 
 | # | Task | Model / effort | Done when |
 |---|---|---|---|
-| 12 | ADR 016, `docs/deployment.md`, the `phase-13.md` results, the handoff scorecard, and the `AGENTS.md` text for JP | Sonnet `low` | Links resolve, every number names its command |
-| 13 | Closing review by Astra and Neon, full gate, commit and push when JP asks, staging check, `spannercg sync`, and 2 to 3 teach-back questions | Main, Haiku `low` | CI is green and staging runs the new image |
+| 12 | ADR 016, `docs/deployment.md`, the `phase-13.md` results, and the handoff scorecard | Sonnet `low` | Links resolve, every number names its command |
+| 13 | Closing review by Astra and Neon, full Haiku gate, atomic commit(s) and `git push origin master` (staging deploy), staging check, `spannercg sync`, and 2 to 3 teach-back questions | Main, Haiku `low` | CI is green, staging runs the new image, production awaits JP |
 
 ## Risks
 
@@ -105,11 +108,26 @@ not a second copy.
 
 ## Stop and ask JP
 
-`Dockerfile`, `.github/workflows/**`, either root Compose file, `AGENTS.md`, any change to a route or contract, production deploys,
-and every commit or push. A product defect found by the suite is reported with its failing test before the fix.
+Only **production deployment** (GitHub Required Reviewer), **production database migrations**, edits to `deploy-production` in CI, governance/hook files, missing secrets, or destructive actions pause for JP. Everything before production (defects, security fixes, contract updates in `approved-breaking-changes.json`, `Dockerfile`, non-prod `ci-cd.yml` steps, Compose limits, commits, and pushes to `master` deploying staging) runs automatically after checks and required reviews pass.
 
 ## Execution record
 
 | Task | State | Evidence |
 |---|---|---|
-| 0 to 13 | Not started | Waiting for JP's review of this plan |
+| 0 | Done | 2026-12-27: Docker 29.10.2, both environments ready, all quotas above 89%, 4.6 GiB of RAM free. |
+| 1 | Done, uncommitted | `measured`: the API runs as its own Production process against five containers. 7 of 7 tests twice, and 7 of 7 in Release. About 26 s per run. Linux is untested. `ArchitectureTests` 45 of 45. |
+| 2 | Done, uncommitted | `measured`: 56 of 56 operations classified (14 public, 12 any signed-in user, 8 patient, 11 admin, 11 clinic staff). 67 of 67 tests twice, 32 to 36 s. A deleted row and a wrong class each failed the right test, then were reverted by hash. No authorization defect found. |
+| 3 | Next | Add one case: an employee using their own clinic in the route with another clinic's booking id. |
+| 4 to 13 | Not started | |
+
+### Findings
+
+| # | Finding | State |
+|---|---|---|
+| F1 | **Defect.** When the breached-password service is slow, registration answers 500 instead of failing open. `HaveIBeenPwnedPasswordChecker` catches `HttpRequestException` and `TaskCanceledException`, but the resilience handler throws Polly's `TimeoutRejectedException` (`measured` on register). Reset password and create employee use the same checker, and an open circuit breaker likely does the same (`inferred`). | Fixed, uncommitted. JP approved on 2026-12-28. A response that stalled after its headers also hung, and one 4 s deadline now covers it. |
+| F2 | `POST /api/Auth/2fa/disable` needs only an access token, while adding a passkey also asks for the current password. A stolen token can therefore switch off the second factor. It works as documented, and changing it changes the contract. | Fixed, uncommitted. JP approved the contract change on 2026-12-28. The route needs `currentPassword`. |
+| F3 | CI runs `dotnet test` on the whole solution, which may now run both container suites at the same time (`inferred`). `--max-parallel-test-modules 1` in the workflow prevents it. | Applied on 2026-12-28 in `.github/workflows/ci-cd.yml` (line 53). Non-production CI edits are now allowed via `Edit`/`Write` while `deploy-production:` stays locked. |
+| F4 | The suite needs well over 1 GiB on top of the running apps. Free RAM fell to between 0.9 and 2 GiB during runs. | Run it with other apps closed |
+| F5 | `GET /api/Auth/2fa/setup` returns the live authenticator key to any access token, even when 2FA is on (`inferred` from source). | Fix autonomously per Security priority (refuse once 2FA is enabled), with tests and dual review. |
+| F6 | Google sign-in issues a full session without the second factor, even when the account has 2FA on (`inferred` from source). | Fix autonomously per Security priority (require 2FA challenge when account has 2FA enabled), with tests and dual review. |
+| F7 | A refresh rotation that commits during `RevokeAllActiveAsync` can leave its new token alive (`inferred`). It affects password reset, account deletion and turning 2FA on or off. | Prove it in Task 4 before a fix |
