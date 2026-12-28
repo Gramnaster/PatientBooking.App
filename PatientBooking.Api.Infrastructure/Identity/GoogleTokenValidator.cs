@@ -30,7 +30,8 @@ internal sealed class GoogleTokenValidator(IOptions<GoogleAuthSettings> googleAu
             payload.Email,
             payload.EmailVerified,
             payload.GivenName,
-            payload.FamilyName
+            payload.FamilyName,
+            payload.HostedDomain
         );
     }
 }

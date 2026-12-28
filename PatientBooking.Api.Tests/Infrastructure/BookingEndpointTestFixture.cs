@@ -57,6 +57,8 @@ public sealed class BookingEndpointTestFixture : WebApplicationFactory<Program>,
 
     public int ClinicId { get; private set; }
 
+    public FakeGoogleTokenValidator GoogleTokens { get; } = new();
+
     // For direct SQL (EXPLAIN, session settings) that EF cannot express.
     public NpgsqlDataSource DataSource => dataSource;
 
@@ -134,10 +136,11 @@ public sealed class BookingEndpointTestFixture : WebApplicationFactory<Program>,
             );
         });
 
-        // Password login now issues a refresh token and a login email, so SMTP is faked here as HIBP is.
+        // Password login now issues a refresh token and a login email, so SMTP is faked here as HIBP and Google are.
         builder.ConfigureTestServices(services =>
         {
             services.AddSingleton<IBreachedPasswordChecker>(new KnownBreachedPasswordChecker(BreachedPassword));
+            services.AddSingleton<IGoogleTokenValidator>(GoogleTokens);
             services.RemoveAll<ILoginNotificationSender>();
             services.AddSingleton<ILoginNotificationSender>(new NoOpLoginNotificationSender());
         });

@@ -59,12 +59,7 @@ public sealed class LoginHandler(
 
         if (user.TwoFactorEnabled)
         {
-            LoginResponseDto loginResponseDto = new()
-            {
-                RequiresTwoFactor = true,
-                PendingToken = tokenIssuer.CreatePendingToken(user),
-            };
-            return new Success<LoginResponseDto>(loginResponseDto);
+            return new Success<LoginResponseDto>(tokenIssuer.CreateTwoFactorChallenge(user));
         }
 
         return new Success<LoginResponseDto>(await tokenIssuer.IssueTokenPairAsync(user, ipAddress, ct));

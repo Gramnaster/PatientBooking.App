@@ -552,7 +552,7 @@
           "Auth"
         ],
         "summary": "Signs in with a Google ID token.",
-        "description": "Validates an external provider ID token and signs in or links the matching account. Returns 400 on validation, unsupported provider (auth.unsupported-provider), or identity rejection (auth.identity-rejected), 401 on invalid external token (auth.invalid-external-token), and 403 when the external email is unverified (auth.external-email-unverified) or the account is deactivated (auth.account-deactivated).",
+        "description": "Validates an external provider ID token and signs in or links the matching account. Linking an account whose email was never confirmed confirms it, takes the names from Google and removes its password, because the password may not be the owner's. An existing account is linked only for a Gmail or Google Workspace address, otherwise the caller gets 403 (auth.external-link-not-allowed) and signs in with the password. When the account has two-factor sign-in on, returns requiresTwoFactor and a pendingToken instead of session tokens, completed with POST /api/Auth/2fa/login. Returns 400 on validation, unsupported provider (auth.unsupported-provider), or identity rejection (auth.identity-rejected), 401 on invalid external token (auth.invalid-external-token), and 403 when the external email is unverified (auth.external-email-unverified) or the account is deactivated (auth.account-deactivated).",
         "operationId": "ExternalLogin",
         "requestBody": {
           "description": "External provider name and ID token for federated sign-in.",
@@ -1579,7 +1579,7 @@
           "Auth"
         ],
         "summary": "Returns the authenticator key and URI for two-factor setup.",
-        "description": "Returns the shared authenticator key and otpauth URI so the authenticated caller can enroll an authenticator app. Returns 401 when unauthenticated and 404 when the user does not exist (auth.user-not-found).",
+        "description": "Returns the shared authenticator key and otpauth URI so the authenticated caller can enroll an authenticator app. Two-factor sign-in must be turned off before a new authenticator can be enrolled. Returns 401 when unauthenticated, 404 when the user does not exist (auth.user-not-found), and 409 when two-factor sign-in is already on (auth.two-factor-already-enabled).",
         "operationId": "TwoFactorSetup",
         "responses": {
           "200": {
@@ -1604,6 +1604,16 @@
           },
           "404": {
             "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
             "content": {
               "application/problem+json": {
                 "schema": {

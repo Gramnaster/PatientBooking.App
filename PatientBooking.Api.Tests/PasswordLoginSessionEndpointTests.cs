@@ -28,6 +28,7 @@ public sealed class PasswordLoginSessionEndpointTests(BookingEndpointTestFixture
 {
     private const string SessionsRoute = "/api/Auth/sessions";
     private const string DisableTwoFactorRoute = "/api/Auth/2fa/disable";
+    private const string SetupRoute = "/api/Auth/2fa/setup";
 
     [Fact]
     public async Task LoginAsync_ValidPassword_IssuesRefreshTokenStoredOnlyAsHash()
@@ -542,6 +543,49 @@ public sealed class PasswordLoginSessionEndpointTests(BookingEndpointTestFixture
         Assert.True(await reloaded.GetTwoFactorEnabledAsync((await reloaded.FindByEmailAsync(email))!));
     }
 
+    [Fact]
+    public async Task TwoFactorSetupAsync_TwoFactorEnabled_ReturnsConflictWithoutKeyAndKeepsKey()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        (string email, LoginResponseDto session) = await CreateTwoFactorSessionAsync(ct);
+        using HttpClient sessionClient = CreateBearerClient(session.Token!);
+        string keyBefore = await AuthenticatorKeyAsync(email);
+
+        using HttpResponseMessage setup = await sessionClient.GetAsync(new Uri(SetupRoute, UriKind.Relative), ct);
+
+        await ProblemDetailsAssertions.AssertProblemAsync(
+            setup,
+            HttpStatusCode.Conflict,
+            "auth.two-factor-already-enabled",
+            ct
+        );
+        string body = await setup.Content.ReadAsStringAsync(ct);
+        Assert.DoesNotContain(keyBefore, body, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("sharedKey", body, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(keyBefore, await AuthenticatorKeyAsync(email));
+    }
+
+    [Fact]
+    public async Task TwoFactorSetupAsync_AfterDisable_ReturnsNewKey()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        (string email, LoginResponseDto session) = await CreateTwoFactorSessionAsync(ct);
+        using HttpClient sessionClient = CreateBearerClient(session.Token!);
+        string keyBefore = await AuthenticatorKeyAsync(email);
+        using HttpResponseMessage disable = await PostDisableTwoFactorAsync(
+            sessionClient,
+            BookingEndpointTestFixture.PatientPassword,
+            ct
+        );
+        disable.EnsureSuccessStatusCode();
+
+        TwoFactorSetupDto setup =
+            (await sessionClient.GetFromJsonAsync<TwoFactorSetupDto>(new Uri(SetupRoute, UriKind.Relative), ct))!;
+
+        Assert.False(string.IsNullOrEmpty(setup.SharedKey));
+        Assert.NotEqual(keyBefore, setup.SharedKey);
+    }
+
     [Theory]
     [InlineData("garbage")]
     [InlineData("not.a.jwt")]
@@ -663,6 +707,13 @@ public sealed class PasswordLoginSessionEndpointTests(BookingEndpointTestFixture
         return (email, (await secondFactor.Content.ReadFromJsonAsync<LoginResponseDto>(ct))!);
     }
 
+    private async Task<string> AuthenticatorKeyAsync(string email)
+    {
+        await using AsyncServiceScope scope = fixture.Services.CreateAsyncScope();
+        UserManager<ApplicationUser> userManager = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+        return (await userManager.GetAuthenticatorKeyAsync((await userManager.FindByEmailAsync(email))!))!;
+    }
+
     private HttpClient CreateBearerClient(string token)
     {
         HttpClient client = fixture.CreateClient();
@@ -695,12 +746,12 @@ public sealed class PasswordLoginSessionEndpointTests(BookingEndpointTestFixture
     {
         TwoFactorSetupDto setup =
             (await authenticatedClient.GetFromJsonAsync<TwoFactorSetupDto>(
-                new Uri("/api/Auth/2fa/setup", UriKind.Relative),
+                new Uri(SetupRoute, UriKind.Relative),
                 ct
             ))!;
         return await authenticatedClient.PostAsJsonAsync(
             "/api/Auth/2fa/enable",
-            new TwoFactorCodeDto { Code = Totp(setup.SharedKey) },
+            new TwoFactorCodeDto { Code = AuthenticatorTotp.Compute(setup.SharedKey) },
             ct
         );
     }
@@ -711,36 +762,7 @@ public sealed class PasswordLoginSessionEndpointTests(BookingEndpointTestFixture
         UserManager<ApplicationUser> userManager = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
         ApplicationUser user = (await userManager.FindByEmailAsync(email))!;
         ct.ThrowIfCancellationRequested();
-        return Totp((await userManager.GetAuthenticatorKeyAsync(user))!);
-    }
-
-    // RFC 6238 (SHA-1, 30 s, 6 digits) over Identity's unformatted Base32 authenticator key.
-    [System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "CA5350:Do Not Use Weak Cryptographic Algorithms", Justification = "Authenticator apps and Identity's TOTP provider mandate HMAC-SHA1 per RFC 6238.")]
-    private static string Totp(string base32Key)
-    {
-        const string Alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
-        List<byte> key = [];
-        int buffer = 0;
-        int bits = 0;
-        foreach (char c in base32Key.Replace(" ", string.Empty, StringComparison.Ordinal).ToUpperInvariant())
-        {
-            buffer = (buffer << 5) | Alphabet.IndexOf(c, StringComparison.Ordinal);
-            bits += 5;
-            if (bits >= 8)
-            {
-                key.Add((byte)((buffer >> (bits - 8)) & 0xFF));
-                bits -= 8;
-            }
-        }
-
-        long counter = DateTimeOffset.UtcNow.ToUnixTimeSeconds() / 30;
-        byte[] message = new byte[8];
-        System.Buffers.Binary.BinaryPrimitives.WriteInt64BigEndian(message, counter);
-        byte[] hash = HMACSHA1.HashData(key.ToArray(), message);
-        int offset = hash[^1] & 0x0F;
-        int binary = ((hash[offset] & 0x7F) << 24) | (hash[offset + 1] << 16) | (hash[offset + 2] << 8) | hash[offset +
-            3];
-        return (binary % 1_000_000).ToString("D6", System.Globalization.CultureInfo.InvariantCulture);
+        return AuthenticatorTotp.Compute((await userManager.GetAuthenticatorKeyAsync(user))!);
     }
 
     private static string Base64Url(string json) => Base64UrlEncoder.Encode(Encoding.UTF8.GetBytes(json));

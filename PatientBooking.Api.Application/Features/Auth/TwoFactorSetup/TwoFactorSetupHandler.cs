@@ -18,9 +18,15 @@ public sealed class TwoFactorSetupHandler(
     public async Task<Outcome<TwoFactorSetupDto>> HandleAsync(CancellationToken ct)
     {
         var user = await userManager.FindByIdAsync(currentUser.UserId);
-        if (user is null)
+        if (user is null || user.DeletedAtUtc is not null)
         {
             return AuthErrors.UserNotFound;
+        }
+
+        // The key is the second factor, so a Bearer token alone must not read it back.
+        if (user.TwoFactorEnabled)
+        {
+            return AuthErrors.TwoFactorAlreadyEnabled;
         }
 
         var unformattedKey = await userManager.GetAuthenticatorKeyAsync(user);

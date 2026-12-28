@@ -8,7 +8,7 @@ using PatientBooking.Api.Domain;
 
 namespace PatientBooking.Api.Application.Features.Auth.ExternalLogin;
 
-// Google sign-in: finds, links, or creates the account, then issues a full token pair.
+// Google sign-in: finds, links, or creates the account, then issues a token pair, or a 2FA challenge when 2FA is on.
 public sealed class ExternalLoginHandler(
     UserManager<ApplicationUser> userManager,
     IGoogleTokenValidator googleTokenValidator,
@@ -57,6 +57,11 @@ public sealed class ExternalLoginHandler(
             return AuthErrors.AccountDeactivated;
         }
 
+        if (user.TwoFactorEnabled)
+        {
+            return new Success<LoginResponseDto>(tokenIssuer.CreateTwoFactorChallenge(user));
+        }
+
         var ipAddress = currentUser.IpAddress ?? "Unknown";
         return new Success<LoginResponseDto>(await tokenIssuer.IssueTokenPairAsync(user, ipAddress, ct));
     }
@@ -66,38 +71,78 @@ public sealed class ExternalLoginHandler(
         CancellationToken ct
     )
     {
-        var user = await userManager.FindByLoginAsync("Google", payload.Subject);
-        if (user is not null)
+        var linked = await userManager.FindByLoginAsync("Google", payload.Subject);
+        if (linked is { EmailConfirmed: true })
         {
-            return new Success<ApplicationUser>(user);
+            return new Success<ApplicationUser>(linked);
         }
 
-        user = await userManager.FindByEmailAsync(payload.Email);
-        if (user is null)
+        var existing = linked ?? await userManager.FindByEmailAsync(payload.Email);
+        if (existing is { DeletedAtUtc: not null })
         {
-            user = new ApplicationUser
-            {
-                Email = payload.Email,
-                UserName = payload.Email,
-                FirstName = payload.GivenName ?? string.Empty,
-                LastName = payload.FamilyName ?? string.Empty,
-                EmailConfirmed = true,
-                CreatedAtUtc = clock.GetUtcNow(),
-            };
+            return AuthErrors.AccountDeactivated;
+        }
 
-            IdentityResult createResult = await userManager.CreateAsync(user);
-            if (!createResult.Succeeded)
-            {
-                return AuthErrors.IdentityRejected(createResult.Errors);
-            }
+        if (linked is null && existing is not null && !payload.IsEmailAuthoritative)
+        {
+            return AuthErrors.ExternalLinkNotAllowed;
+        }
 
+        // One transaction, so a failure never leaves an account without its patient row or its Google login.
+        await using var transaction = await patientBookingDbContext.Database.BeginTransactionAsync(ct);
+
+        var user = existing ?? NewGoogleUser(payload);
+        IdentityResult saveResult = existing is null
+            ? await userManager.CreateAsync(user)
+            : await ClaimUnconfirmedAccountAsync(user, payload);
+        if (!saveResult.Succeeded)
+        {
+            return AuthErrors.IdentityRejected(saveResult.Errors);
+        }
+
+        if (existing is null)
+        {
             patientBookingDbContext.Patients.Add(new Patient { UserId = user.Id, CreatedAtUtc = clock.GetUtcNow() });
             await patientBookingDbContext.SaveChangesAsync(ct);
         }
 
-        var linkResult = await userManager.AddLoginAsync(user, new UserLoginInfo("Google", payload.Subject, "Google"));
-        return linkResult.Succeeded
-            ? new Success<ApplicationUser>(user)
-            : AuthErrors.IdentityRejected(linkResult.Errors);
+        // The second factor is still owed, so an account with 2FA is found by email each time and never linked here.
+        if (linked is null && !user.TwoFactorEnabled)
+        {
+            UserLoginInfo googleLogin = new("Google", payload.Subject, "Google");
+            IdentityResult linkResult = await userManager.AddLoginAsync(user, googleLogin);
+            if (!linkResult.Succeeded)
+            {
+                return AuthErrors.IdentityRejected(linkResult.Errors);
+            }
+        }
+
+        await transaction.CommitAsync(ct);
+        return new Success<ApplicationUser>(user);
+    }
+
+    private ApplicationUser NewGoogleUser(GoogleIdentity payload) =>
+        new()
+        {
+            Email = payload.Email,
+            UserName = payload.Email,
+            FirstName = payload.GivenName ?? string.Empty,
+            LastName = payload.FamilyName ?? string.Empty,
+            EmailConfirmed = true,
+            CreatedAtUtc = clock.GetUtcNow(),
+        };
+
+    // Google proved who owns the address, so a password and names entered before that may be someone else's.
+    private async Task<IdentityResult> ClaimUnconfirmedAccountAsync(ApplicationUser user, GoogleIdentity payload)
+    {
+        if (user.EmailConfirmed || !string.Equals(user.Email, payload.Email, StringComparison.OrdinalIgnoreCase))
+        {
+            return IdentityResult.Success;
+        }
+
+        user.EmailConfirmed = true;
+        user.FirstName = payload.GivenName ?? string.Empty;
+        user.LastName = payload.FamilyName ?? string.Empty;
+        return await userManager.RemovePasswordAsync(user);
     }
 }

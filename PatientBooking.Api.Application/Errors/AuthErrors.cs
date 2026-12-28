@@ -42,6 +42,11 @@ internal static class AuthErrors
         "Invalid authenticator code"
     );
 
+    public static ConflictError TwoFactorAlreadyEnabled { get; } = new(
+        "auth.two-factor-already-enabled",
+        "Two-factor authentication is already enabled. Turn it off before enrolling a new authenticator."
+    );
+
     public static UnauthorizedError TwoFactorSessionExpired { get; } = new(
         "auth.two-factor-session-invalid",
         "Invalid or expired two-factor session. Please login again."
@@ -70,6 +75,11 @@ internal static class AuthErrors
     public static UnauthorizedError InvalidExternalToken { get; } = new(
         "auth.invalid-external-token",
         "Invalid or expired external login token."
+    );
+
+    public static ForbiddenError ExternalLinkNotAllowed { get; } = new(
+        "auth.external-link-not-allowed",
+        "This email already has an account. Sign in with its password instead."
     );
 
     public static ForbiddenError ExternalEmailUnverified { get; } = new(

@@ -56,9 +56,13 @@ public sealed class TokenIssuer(
         return new JsonWebTokenHandler().CreateToken(tokenDescriptor);
     }
 
-    // No roles / email claims - this token proves "password already checked for this userId" and
-    // nothing else, so the 2FA login slice only trusts its "sub" claim
-    public string CreatePendingToken(ApplicationUser user)
+    // The first factor passed but the second is still owed, so no session tokens yet.
+    public LoginResponseDto CreateTwoFactorChallenge(ApplicationUser user) =>
+        new() { RequiresTwoFactor = true, PendingToken = CreatePendingToken(user) };
+
+    // No roles / email claims - this token proves "first factor (password or Google) passed for this userId"
+    // and nothing else, so the 2FA login slice only trusts its "sub" claim
+    private string CreatePendingToken(ApplicationUser user)
     {
         List<Claim> claims =
         [

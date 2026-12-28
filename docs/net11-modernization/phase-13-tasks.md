@@ -20,8 +20,8 @@ Where this file and `phase-13.md` disagree, this file wins. Written 2026-12-27 a
 1. Every operation in `docs/openapi/v1.json` is checked against each role over real HTTP. A new operation fails the suite until
    someone classifies it.
 2. Each error class returns `application/problem+json` with its documented status, and no body leaks a stack trace or personal data.
-3. The 664 existing tests pass, and `v1.json` changes only for `2fa/disable` (F2, one existing test updated). Its new SHA-256 is
-   `bd0f653000d601297c2c6bba7bd87f424f50dc70971d326d487a5e446a5b6fb1`.
+3. The 664 existing tests pass, and `v1.json` changes only for `2fa/disable`, `2fa/setup` and `external` (F2, F5, F6, F8).
+   Its new SHA-256 is `a645bf581127f822109325d0aa27c1d2e1bf0c55395880dff47a8b9121d74d75`.
 4. ReadyToRun ships only with measured numbers for cold start, image size and idle memory, before and after.
 5. The load run gives latency, error rate, SQL per request, drain time and memory from a script anyone can repeat, with 0 responses
    of 5xx and at most 2.5 GiB for the five services at steady load.
@@ -128,6 +128,7 @@ Only **production deployment** (GitHub Required Reviewer), **production database
 | F2 | `POST /api/Auth/2fa/disable` needs only an access token, while adding a passkey also asks for the current password. A stolen token can therefore switch off the second factor. It works as documented, and changing it changes the contract. | Fixed, uncommitted. JP approved the contract change on 2026-12-28. The route needs `currentPassword`. |
 | F3 | CI runs `dotnet test` on the whole solution, which may now run both container suites at the same time (`inferred`). `--max-parallel-test-modules 1` in the workflow prevents it. | Applied on 2026-12-28 in `.github/workflows/ci-cd.yml` (line 53). Non-production CI edits are now allowed via `Edit`/`Write` while `deploy-production:` stays locked. |
 | F4 | The suite needs well over 1 GiB on top of the running apps. Free RAM fell to between 0.9 and 2 GiB during runs. | Run it with other apps closed |
-| F5 | `GET /api/Auth/2fa/setup` returns the live authenticator key to any access token, even when 2FA is on (`inferred` from source). | Fix autonomously per Security priority (refuse once 2FA is enabled), with tests and dual review. |
-| F6 | Google sign-in issues a full session without the second factor, even when the account has 2FA on (`inferred` from source). | Fix autonomously per Security priority (require 2FA challenge when account has 2FA enabled), with tests and dual review. |
+| F5 | `GET /api/Auth/2fa/setup` returns the live authenticator key to any access token, even when 2FA is on (`inferred` from source). | Fixed after dual review. Answers 409 `auth.two-factor-already-enabled` while 2FA is on. |
+| F6 | Google sign-in issues a full session without the second factor, even when the account has 2FA on (`inferred` from source). | Fixed after dual review. Google sign-in returns the same pending-token challenge as a password login, and saves no Google link until 2FA is off. Lockout still does not apply to Google, since it guards against password guessing and would let anyone lock the owner out. |
+| F8 | Google sign-in linked to an existing account by email even if that email was never confirmed, and kept its password. Whoever registered the address first could later sign in with it (`inferred` from source). | Fixed with F5 and F6. Linking an unconfirmed account confirms the email, takes Google's names and removes the password, also for accounts linked earlier. An existing account links only for a Gmail or Workspace address (403 `auth.external-link-not-allowed`), because Google vouches for current ownership of those alone. |
 | F7 | A refresh rotation that commits during `RevokeAllActiveAsync` can leave its new token alive (`inferred`). It affects password reset, account deletion and turning 2FA on or off. | Prove it in Task 4 before a fix |
