@@ -44,7 +44,7 @@ The execution plan is [phase-13-tasks.md](phase-13-tasks.md). Where the two disa
      - `req/s`, `p50`/`p95`/`p99` per endpoint class, error rate (`0%` 5xx).
      - `pg_stat_statements` SQL statements per HTTP request and DB time per request.
      - `docker stats` idle, steady-load, and peak-load memory across all 5 containers (asserting **<= 2.5 GiB** combined steady-state RAM for JP's `7.75 GiB` Dokploy VPS).
-   - **Approval Gate:** Present the final Release `Dockerfile` and any hand-written Compose resource-limit tuning diff to JP before updating root `docker-compose.yml` or pushing to CI.
+   - **Production-Only Gate:** Apply measured `Dockerfile` and Compose resource-limit tuning automatically, push to `master` (CI + staging deploy), and verify staging; only **production deployment** waits for JP's approval.
 
 4. **ADR `016` & Final Close-Out Docs:**
    - Write `docs/decisions/016-conformance-r2r-and-k6-performance-baseline.md` recording the full empirical scorecard and the `InvariantGlobalization` verdict.
@@ -78,7 +78,7 @@ The execution plan is [phase-13-tasks.md](phase-13-tasks.md). Where the two disa
 6. Navigator: `get_endpoint_map` -> **56** `minimal-api` routes, **0 unmarked auth**; `detect_antipatterns` -> 0 high, 0 `AP009`.
 7. `/openapi/v1.json` -> SHA-256 identical to Phase 12 baseline (`3.2.0`, 56 operations); stop `PatientBooking.Api.exe`.
 8. The Release image builds with `PublishReadyToRun=true` in GitHub Actions and runs on staging. A local `docker build` cannot restore packages behind this PC's TLS proxy (`NU1301`), so report it as blocked. Cold-start ms, image size MiB, and idle RSS recorded vs pre-R2R baseline.
-9. `k6` full-stack load run + `pg_stat_statements` + `docker stats` against the 5-service Release Compose stack pass latency/error thresholds and stay **<= 2.5 GiB** combined steady-state RAM; JP approves any final `Dockerfile` / `docker-compose.yml` diff.
+9. `k6` full-stack load run + `pg_stat_statements` + `docker stats` against the 5-service Release Compose stack pass latency/error thresholds and stay **<= 2.5 GiB** combined steady-state RAM; push to `master` to verify on staging, leaving production deployment gated on JP's approval.
 10. Clean Linux restore/format/Release build passes 0/0 in GitHub Actions (blocked locally, as in item 8); pure LF everywhere; `.claude/skills/` == `.agents/skills/`; 0 discard arms; 0 vulnerable packages.
 
 ---

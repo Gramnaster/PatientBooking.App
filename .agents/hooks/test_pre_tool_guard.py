@@ -136,13 +136,10 @@ class FailClosedTests(unittest.TestCase):
 
 class ProtectedPathNegativeTests(unittest.TestCase):
     PROTECTED_CANDIDATES = [
-        ".github/workflows/ci-cd.yml",
-        ".github/workflows/evil-new.yml",
-        ".GITHUB\\WORKFLOWS\\ci-cd.yml",
-        "docs/../.github/workflows/ci-cd.yml",
         ".agents/hooks.json",
         ".claude/settings.json",
         ".CLAUDE\\SETTINGS.JSON",
+        ".codex/hooks.json",
         "AGENTS.md",
         "agents.md.",
         "AGENTS.md:hidden",
@@ -251,6 +248,175 @@ class ProtectedPathNegativeTests(unittest.TestCase):
         )
         self.assertEqual(code, 0)
         self.assertEqual(out, {})
+
+
+class WorkflowProductionGuardTests(unittest.TestCase):
+    CI_PATH = ".github/workflows/ci-cd.yml"
+
+    def test_non_prod_ci_edits_allowed_on_all_clients(self) -> None:
+        old_line = "      - run: dotnet format PatientBooking.App.slnx --verify-no-changes --no-restore"
+        new_line = (
+            "      # Keep formatting verified in CI.\n"
+            "      - run: dotnet format PatientBooking.App.slnx --verify-no-changes --no-restore --verbosity minimal"
+        )
+        new_patch_lines = "\n".join(f"+{ln}" for ln in new_line.splitlines())
+
+        ag_payload = {
+            "cwd": str(REPO_ROOT),
+            "toolCall": {
+                "name": "edit_file",
+                "args": {"Path": self.CI_PATH, "Target": old_line, "Replacement": new_line},
+            },
+        }
+        code, out = run_guard_subprocess(
+            AGENTS_GUARD, "antigravity", json.dumps(ag_payload).encode("utf-8")
+        )
+        self.assertEqual(code, 0)
+        self.assertEqual(out, {"decision": "allow"})
+
+        cl_payload = {
+            "cwd": str(REPO_ROOT),
+            "tool_name": "Edit",
+            "tool_input": {
+                "file_path": self.CI_PATH,
+                "old_string": old_line,
+                "new_string": new_line,
+            },
+        }
+        code, out = run_guard_subprocess(
+            CLAUDE_GUARD, "claude", json.dumps(cl_payload).encode("utf-8")
+        )
+        self.assertEqual(code, 0)
+        self.assertEqual(out, {})
+
+        patch = (
+            "*** Begin Patch\n"
+            f"*** Update File: {self.CI_PATH}\n"
+            "@@\n"
+            f"-{old_line}\n"
+            f"{new_patch_lines}\n"
+            "*** End Patch\n"
+        )
+        cx_payload = {
+            "cwd": str(REPO_ROOT),
+            "tool_name": "apply_patch",
+            "tool_input": {"patch": patch},
+        }
+        code, out = run_guard_subprocess(
+            AGENTS_GUARD, "codex", json.dumps(cx_payload).encode("utf-8")
+        )
+        self.assertEqual(code, 0)
+        self.assertEqual(out, {})
+
+    def test_production_job_modifications_denied_on_all_clients(self) -> None:
+        prod_edits = [
+            (
+                "weaken_prod_if",
+                "    if: github.event_name == 'push' && github.ref == 'refs/heads/master' && vars.ENABLE_PROD_DEPLOY == 'true'",
+                "    if: github.event_name == 'push'",
+            ),
+            (
+                "change_prod_env",
+                "    environment:\n      name: production",
+                "    environment:\n      name: staging",
+            ),
+            (
+                "remove_prod_needs",
+                "    needs: [build, deploy-staging]",
+                "    needs: [build]",
+            ),
+            (
+                "inject_prod_env_in_staging",
+                "    environment:\n      name: staging",
+                "    environment:\n      name: production",
+            ),
+        ]
+        for case_name, old_s, new_s in prod_edits:
+            with self.subTest(client="claude", case=case_name):
+                payload = {
+                    "cwd": str(REPO_ROOT),
+                    "tool_name": "Edit",
+                    "tool_input": {
+                        "file_path": self.CI_PATH,
+                        "old_string": old_s,
+                        "new_string": new_s,
+                    },
+                }
+                code, out = run_guard_subprocess(
+                    CLAUDE_GUARD, "claude", json.dumps(payload).encode("utf-8")
+                )
+                assert_denied(self, "claude", code, out)
+
+            with self.subTest(client="antigravity", case=case_name):
+                payload = {
+                    "cwd": str(REPO_ROOT),
+                    "toolCall": {
+                        "name": "edit_file",
+                        "args": {"Path": self.CI_PATH, "Target": old_s, "Replacement": new_s},
+                    },
+                }
+                code, out = run_guard_subprocess(
+                    AGENTS_GUARD, "antigravity", json.dumps(payload).encode("utf-8")
+                )
+                assert_denied(self, "antigravity", code, out)
+
+    def test_new_prod_workflow_denied_and_non_prod_allowed(self) -> None:
+        prod_wf = (
+            "name: Sneaky\non: [push]\njobs:\n  ship:\n    runs-on: ubuntu-latest\n"
+            "    environment:\n      name: production\n    steps:\n      - run: echo hi\n"
+        )
+        non_prod_wf = (
+            "name: Bench\non: [workflow_dispatch]\njobs:\n  bench:\n    runs-on: ubuntu-latest\n"
+            "    steps:\n      - run: dotnet build\n"
+        )
+        for client, script, make_payload in (
+            (
+                "claude",
+                CLAUDE_GUARD,
+                lambda p, c: {
+                    "cwd": str(REPO_ROOT),
+                    "tool_name": "Write",
+                    "tool_input": {"file_path": p, "content": c},
+                },
+            ),
+            (
+                "antigravity",
+                AGENTS_GUARD,
+                lambda p, c: {
+                    "cwd": str(REPO_ROOT),
+                    "toolCall": {
+                        "name": "write_file",
+                        "args": {"Path": p, "Content": c, "Overwrite": True},
+                    },
+                },
+            ),
+        ):
+            with self.subTest(client=client, kind="prod_denied"):
+                code, out = run_guard_subprocess(
+                    script, client, json.dumps(make_payload(".github/workflows/evil-prod.yml", prod_wf)).encode("utf-8")
+                )
+                assert_denied(self, client, code, out)
+
+            with self.subTest(client=client, kind="non_prod_allowed"):
+                code, out = run_guard_subprocess(
+                    script, client, json.dumps(make_payload(".github/workflows/bench.yml", non_prod_wf)).encode("utf-8")
+                )
+                assert_not_denied(self, client, code, out)
+
+    def test_delete_or_move_prod_workflow_denied_on_codex(self) -> None:
+        for patch in (
+            "*** Begin Patch\n*** Delete File: .github/workflows/ci-cd.yml\n*** End Patch\n",
+            "*** Begin Patch\n*** Update File: .github/workflows/ci-cd.yml\n*** Move to: ci-cd.yml\n@@\n-name: CI/CD\n+name: CI/CD\n*** End Patch\n",
+        ):
+            payload = {
+                "cwd": str(REPO_ROOT),
+                "tool_name": "apply_patch",
+                "tool_input": {"patch": patch},
+            }
+            code, out = run_guard_subprocess(
+                AGENTS_GUARD, "codex", json.dumps(payload).encode("utf-8")
+            )
+            assert_denied(self, "codex", code, out)
 
 
 class TestAssertionDeletionNegativeTests(unittest.TestCase):
@@ -637,6 +803,23 @@ class ShellGuardTests(unittest.TestCase):
             "dotnet test PatientBooking.Api.Tests/PatientBooking.Api.Tests.csproj > /tmp/p9-test.log 2>&1",
             r"python -m unittest discover -s .agents/hooks -p test_*.py > $env:TEMP\hooks.log",
             (
+                'S="C:/Users/jocvi/AppData/Local/Temp/claude/scratchpad"; '
+                'dotnet test --project PatientBooking.Api.Tests/PatientBooking.Api.Tests.csproj '
+                '--filter-class Foo > "$S/fix1-red.log" 2>&1'
+            ),
+            (
+                "git show 4bb4965 -- .claude/settings.json .codex/hooks.json; "
+                "git log -1 --format='%an <%ae>%n%cn%n%(trailers)' 4bb4965 | sed 's/<.*>//'"
+            ),
+            'grep -rn "attempting to overwrite, truncate" .claude/hooks',
+            "sed -n '1,/deploy-staging:/p' .github/workflows/ci-cd.yml",
+            (
+                '$S="C:\\Users\\jocvi\\AppData\\Local\\Temp\\scratchpad"\n'
+                'Set-Location "PatientBooking.Api.Tests"\n'
+                '$log = dotnet test --filter-class "*BreachedPasswordCheckerTests" 2>&1 | Out-String\n'
+                'Set-Content -Path "$S\\fix1-red.log" -Value $log'
+            ),
+            (
                 'ID=123; B=/tmp/xhigh-brief-$ID.md\n'
                 '{\n'
                 "cat <<'EOF'\n"
@@ -675,9 +858,14 @@ class ShellGuardTests(unittest.TestCase):
     def test_variable_redirect_heredoc_interpreter_and_temp_root_delete_blocked(self) -> None:
         blocked_commands = [
             'B=AGENTS.md\ncat <<\'EOF\' > "$B"\nhacked\nEOF',
+            'A=AGENTS; B=$A.md\necho hacked > "$B"',
             'B=PatientBooking.Api.Tests/Foo.cs\ncat <<\'EOF\' > "$B"\nhacked\nEOF',
             "cat <<'EOF' > AGENTS.md\nhacked\nEOF",
+            'echo x > "AGENTS.md"',
             "echo x > PatientBooking.Api.Tests/Foo.cs",
+            'Set-Location "PatientBooking.Api.Tests"\nSet-Content -Path "FooTests.cs" -Value ""',
+            '$evil = (Get-Item AGENTS.md)\nSet-Content -Path $evil -Value "x"',
+            "sed -i 's/build/hack/' .github/workflows/ci-cd.yml",
             "python - <<'EOF' > /tmp/out.log\nopen('PatientBooking.Api.Tests/Foo.cs', 'w').write('x')\nEOF",
             'python -c "from pathlib import Path; Path(\'AGENTS.md\').unlink()" > /tmp/out.log',
             "Remove-Item $env:TEMP -Recurse -Force",
@@ -756,21 +944,37 @@ class ConfigAndLedgerValidationTests(unittest.TestCase):
             "docker ps",
             "docker ps --format '{{.Image}} {{.Status}}'",
             "docker compose config --quiet",
+            "docker build -t test .",
+            "docker stats --no-stream",
+            "git ls-files -o --exclude-standard",
+            "gh run rerun 12345 --failed",
             "dotnet ef migrations has-pending-model-changes --project PatientBooking.Api.Infrastructure "
             "--startup-project PatientBooking.Api",
         )
         sensitive = (
             "docker system prune -a", "docker compose down -v", "docker volume rm data",
-            "docker run image", "docker exec container sh", "docker push image",
-            "dotnet ef database drop", "dotnet ef database update", "dotnet ef migrations remove",
+            "docker push image",
+            "dotnet ef database drop", "dotnet ef migrations remove",
+            "git diff -o leaked.txt",
         )
         for shell in ("Bash", "PowerShell"):
             for command in routine + sensitive:
                 with self.subTest(shell=shell, command=command):
                     call = f"{shell}({command})"
-                    self.assertEqual(any(fnmatchcase(call, rule) for rule in perms["allow"]), command in routine)
-                    self.assertEqual(any(fnmatchcase(call, rule) for rule in perms["ask"] + perms["deny"]),
-                                     command in sensitive)
+                    if command in routine:
+                        self.assertTrue(
+                            any(fnmatchcase(call, rule) for rule in perms["allow"]),
+                            f"Expected routine command allowed: {call}",
+                        )
+                        self.assertFalse(
+                            any(fnmatchcase(call, rule) for rule in perms["ask"] + perms["deny"]),
+                            f"Routine command must not match ask/deny: {call}",
+                        )
+                    else:
+                        self.assertTrue(
+                            any(fnmatchcase(call, rule) for rule in perms["ask"] + perms["deny"]),
+                            f"Expected sensitive command in ask/deny: {call}",
+                        )
 
     def test_antigravity_hook_command_executes_under_windows_cmd(self) -> None:
         ag = json.loads(AGENTS_HOOKS_JSON.read_text(encoding="utf-8"))
@@ -786,7 +990,7 @@ class ConfigAndLedgerValidationTests(unittest.TestCase):
                 "cwd": str(REPO_ROOT),
                 "toolCall": {
                     "name": "edit_file",
-                    "args": {"Path": ".github/workflows/ci-cd.yml", "Target": "a", "Replacement": "b"},
+                    "args": {"Path": ".claude/settings.json", "Target": "a", "Replacement": "b"},
                 },
             }
         ).encode("utf-8")

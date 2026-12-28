@@ -31,8 +31,8 @@ Read this index and ONLY the single `phase-N.md` (and `phase-N-tasks.md`, if pre
    - Preserve the consolidated `EmailOutboxMessage` -> `email-delivery` RabbitMQ quorum queue pipeline (`BasicRejectAsync(requeue: true)`, dedup via `SentEmailNotifications`, expiry checks; see `docs/knowledge/rabbitmq-email-delivery.md`).
    - Preserve encrypted PII storage (`PersonalDataProtector` + HMAC `LookupProtector`) and every endpoint's explicit authorization (`get_endpoint_map` must report `0` unmarked routes).
    - Never add or commit real secrets, connection strings, or `appsettings.Production.json`.
-4. **Git boundaries:** Work directly on `master`; no feature branches (JP's rule from 2026-12-19). Do not run `git commit`, `git push`, `git stash`, or `git reset` unless JP asks, and never push without his approval.
-5. **Approval gates:** Show exact diffs/SQL and stop for JP's approval before any destructive or data-dropping EF Core migration, breaking route path change, or outward-facing push/deploy.
+4. **Git boundaries:** Work directly on `master`. Follow the autonomous staging authorization in [AGENTS.md](../AGENTS.md#how-to-work-in-this-project): on an assigned phase or fix, atomic commits on `master` and normal `git push origin master` (CI + staging deploy) run automatically once Done-means checks and required reviews pass.
+5. **Approval gates:** Follow [Security guardrails](../AGENTS.md#security-guardrails). Only production deployment, production migrations, edits to `deploy-production`, governance/hook files, missing secrets, and destructive operations pause for JP.
 
 ## 2. Carried-Forward Lessons
 1. **Shadowed `.agents/skills/` (`measured`, Stage 0):** Commits `3d4088d` and `8815d6c` pruned `.claude/skills/` to 5 repo skills but left 48 stale `.NET 10` skills in `.agents/skills/`, shadowing 13 newer user-level skills in `~/.agents/skills/`. Always keep `.claude/skills/` and `.agents/skills/` strictly synced.

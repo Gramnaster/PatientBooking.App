@@ -49,7 +49,8 @@ jobs:
             --approved docs/openapi/approved-breaking-changes.json
 
       # Testcontainers uses the runner's Docker; the fixtures generate their own keys, so no secrets.
-      - run: dotnet test PatientBooking.App.slnx -c Release --no-build
+      # One test project at a time so the integration and conformance suites do not overlap containers.
+      - run: dotnet test PatientBooking.App.slnx -c Release --no-build --max-parallel-test-modules 1
 
       # Pull requests build the image without pushing, so a broken Dockerfile fails fast. A push to
       # master publishes it to GHCR; Dokploy then pulls the immutable digest and never builds.

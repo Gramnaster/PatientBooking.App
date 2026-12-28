@@ -1,18 +1,26 @@
 #!/usr/bin/env python3
-"""Mirrored fail-closed PreToolUse guardrail (v2, hardened against Astra XHigh findings).
+"""Mirrored fail-closed PreToolUse guardrail (v3, hardened + production-only CI lock).
 
 Enforces:
 1. Fail-closed behavior: any malformed stdin, schema error, decode failure,
    oversized command, or unhandled exception exits 0 with a client-valid JSON
    deny payload.
-2. Protected-path write blocking for .github/workflows/, .agents/hooks.json,
-   .claude/settings.json, AGENTS.md, the guard scripts themselves, ancestor
+2. Protected-path write blocking for .agents/hooks.json, .claude/settings.json,
+   .codex/hooks.json, AGENTS.md, the guard scripts themselves, ancestor
    governance directories, and NTFS hard-link aliases.
-3. Test-assertion deletion, fragment-commenting, string-spoofing, tautology
+3. Production-only CI workflow lock on .github/workflows/**: non-production CI
+   edits (build, test, coverage, staging) are allowed via Edit/Write/apply_patch,
+   while any modification/removal of production deployment jobs or addition of
+   production environment/deploy steps is denied (and shell mutations targeting
+   .github/workflows/** remain denied).
+4. Test-assertion deletion, fragment-commenting, string-spoofing, tautology
    substitution, and skip-weakening blocking via full-file reconstruction when
    the target file exists on disk.
-4. Destructive Git/filesystem/output-redirect/permission-bypass command
-   blocking on Windows PowerShell and Bash in linear time (no ReDoS).
+5. Destructive Git/filesystem/output-redirect/permission-bypass command
+   blocking on Windows PowerShell and Bash in linear time (no ReDoS), with
+   quote-aware redirect/verb parsing, literal variable expansion, and per-
+   statement CWD tracking so read-only commands and scratchpad log redirects
+   never false-positive.
 """
 
 from __future__ import annotations
@@ -37,17 +45,22 @@ PROTECTED_EXACT_PATHS = frozenset(
         "agents.md",
     }
 )
-PROTECTED_DIR_PREFIXES = (".github/workflows",)
+WORKFLOW_DIR_PREFIX = ".github/workflows"
 PROTECTED_ANCESTOR_DIRS = frozenset(
     {
-        ".github",
-        ".github/workflows",
         ".agents",
         ".agents/hooks",
         ".claude",
         ".claude/hooks",
         ".codex",
     }
+)
+WORKFLOW_PROD_ENV_RE = re.compile(
+    r"(?im)^\s*(?:name\s*:\s*|environment\s*:\s*)['\"]?[^\r\n#]*\bprod(?:uction)?\b"
+)
+WORKFLOW_PROD_TOKEN_RE = re.compile(r"(?i)\benable_prod_deploy\b")
+WORKFLOW_NEW_FILE_PROD_RE = re.compile(
+    r"(?i)(?:\benable_prod_deploy\b|\bdokploy_deploy\.py\b|\bdeploy[-_]?prod\w*\b)"
 )
 
 CODE_TEST_EXTENSIONS = frozenset({".cs", ".py", ".ts", ".tsx", ".js", ".jsx"})
@@ -183,6 +196,14 @@ SHELL_SCRIPT_INTERPRETER_RE = re.compile(
 SHELL_INLINE_CODE_EXEC_RE = re.compile(
     r"(?i)(?:^|[\s;|&(])(?:(?:python3?|py|pwsh|powershell(?:\.exe)?|bash|sh|zsh)\s+(?:-[a-z]*c\b|-\s*(?:<<|$))|(?:node|perl|ruby)\s+-[a-z]*e\b)"
 )
+
+BASH_VAR_ASSIGN_RE = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=(.*)$", re.DOTALL)
+PS_VAR_ASSIGN_RE = re.compile(r"^\s*\$([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$", re.DOTALL)
+CD_STMT_RE = re.compile(
+    r"""(?ix)^\s*(?:cd|pushd|set-location|sl|chdir)\s+(?:-(?:literalpath|path)\s+)?(?:"([^"\r\n]+)"|'([^'\r\n]+)'|([^\s;|&<>'"]+))\s*$"""
+)
+VAR_REF_RE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)")
+DYNAMIC_META_CHARS = ("$", "`", "*", "?", "{", "}", "%")
 
 HEREDOC_START_RE = re.compile(
     r"""<<-?\s*(?:'([A-Za-z_][A-Za-z0-9_]*)'|"([A-Za-z_][A-Za-z0-9_]*)"|([A-Za-z_][A-Za-z0-9_]*))"""
@@ -415,12 +436,13 @@ def resolve_target_path(
     return resolved, rel_lower
 
 
-def _existing_protected_files(repo_root: Path) -> list[Path]:
+def _existing_protected_files(repo_root: Path, include_workflows: bool = True) -> list[Path]:
     protected: list[Path] = []
     for rel in (
         "AGENTS.md",
         ".agents/hooks.json",
         ".claude/settings.json",
+        ".codex/hooks.json",
         ".agents/hooks/pre_tool_guard.py",
         ".claude/hooks/pre_tool_guard.py",
     ):
@@ -428,16 +450,27 @@ def _existing_protected_files(repo_root: Path) -> list[Path]:
         if candidate.exists():
             protected.append(candidate)
 
-    workflows_dir = repo_root / ".github" / "workflows"
-    if workflows_dir.is_dir():
-        for entry in workflows_dir.rglob("*"):
-            if entry.is_file():
-                protected.append(entry)
+    if include_workflows:
+        workflows_dir = repo_root / ".github" / "workflows"
+        if workflows_dir.is_dir():
+            for entry in workflows_dir.rglob("*"):
+                if entry.is_file():
+                    protected.append(entry)
     return protected
 
 
+def is_workflow_file(rel_lower: str | None) -> bool:
+    if rel_lower is None:
+        return False
+    return rel_lower == WORKFLOW_DIR_PREFIX or rel_lower.startswith(WORKFLOW_DIR_PREFIX + "/")
+
+
 def check_protected_path(
-    rel_lower: str | None, abs_path: Path | None = None, repo_root: Path | None = None
+    rel_lower: str | None,
+    abs_path: Path | None = None,
+    repo_root: Path | None = None,
+    *,
+    allow_workflow_edit: bool = False,
 ) -> str | None:
     if rel_lower is not None:
         if rel_lower in PROTECTED_EXACT_PATHS:
@@ -449,12 +482,19 @@ def check_protected_path(
         if rel_lower.endswith("/agents.md"):
             return f"Protected policy file '{rel_lower}' cannot be modified by writer agents."
 
-        for prefix in PROTECTED_DIR_PREFIXES:
-            if rel_lower == prefix or rel_lower.startswith(prefix + "/"):
-                return f"Protected CI workflow path '{rel_lower}' cannot be modified by writer agents."
+        if not allow_workflow_edit and (
+            rel_lower in (".github", WORKFLOW_DIR_PREFIX)
+            or rel_lower.startswith(WORKFLOW_DIR_PREFIX + "/")
+        ):
+            return (
+                f"Protected CI workflow path '{rel_lower}' cannot be modified via shell commands; "
+                "use Edit/Write for non-production workflow steps."
+            )
 
     if abs_path is not None and repo_root is not None and abs_path.exists():
-        for protected_file in _existing_protected_files(repo_root):
+        for protected_file in _existing_protected_files(
+            repo_root, include_workflows=(not allow_workflow_edit)
+        ):
             try:
                 if os.path.samefile(abs_path, protected_file):
                     return (
@@ -465,6 +505,149 @@ def check_protected_path(
                 continue
 
     return None
+
+
+def _extract_workflow_jobs(yaml_text: str) -> dict[str, str]:
+    """Extract top-level job blocks under `jobs:` in linear time."""
+    lines = yaml_text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    jobs: dict[str, str] = {}
+    in_jobs = False
+    job_indent: int | None = None
+    cur_name: str | None = None
+    cur_lines: list[str] = []
+
+    def _flush() -> None:
+        nonlocal cur_name, cur_lines
+        if cur_name is None:
+            return
+        while cur_lines and not cur_lines[-1].strip():
+            cur_lines.pop()
+        jobs[cur_name] = "\n".join(cur_lines)
+        cur_name = None
+        cur_lines = []
+
+    for line in lines:
+        stripped = line.strip()
+        if not in_jobs:
+            if re.match(r"^jobs\s*:(?:\s*(?:#.*)?)?$", line):
+                in_jobs = True
+            continue
+
+        if stripped and not stripped.startswith("#"):
+            indent = len(line) - len(line.lstrip(" "))
+            if indent == 0:
+                _flush()
+                in_jobs = False
+                continue
+            if job_indent is None:
+                m_first = re.match(r"^(\s+)([A-Za-z0-9_-]+)\s*:(?:\s*(?:#.*)?)?$", line)
+                if m_first:
+                    job_indent = len(m_first.group(1))
+                    cur_name = m_first.group(2)
+                    cur_lines = [line]
+                    continue
+            elif indent == job_indent:
+                m_job = re.match(r"^(\s+)([A-Za-z0-9_-]+)\s*:(?:\s*(?:#.*)?)?$", line)
+                if m_job:
+                    _flush()
+                    cur_name = m_job.group(2)
+                    cur_lines = [line]
+                    continue
+
+        if cur_name is not None:
+            cur_lines.append(line)
+
+    _flush()
+    return jobs
+
+
+def _is_production_job(job_name: str, job_body: str) -> bool:
+    if "prod" in job_name.lower():
+        return True
+    if WORKFLOW_PROD_ENV_RE.search(job_body):
+        return True
+    if WORKFLOW_PROD_TOKEN_RE.search(job_body):
+        return True
+    return False
+
+
+def _non_prod_text(yaml_text: str, prod_jobs: dict[str, str]) -> str:
+    normalized = yaml_text.replace("\r\n", "\n").replace("\r", "\n")
+    for body in prod_jobs.values():
+        normalized = normalized.replace(body, "", 1)
+    return normalized
+
+
+def check_workflow_production_guard(
+    old_text: str | None, new_text: str, rel_display: str
+) -> str | None:
+    """Allow build/test/staging CI edits while hard-locking production deployment jobs."""
+    new_jobs = _extract_workflow_jobs(new_text)
+    new_prod_jobs = {k: v for k, v in new_jobs.items() if _is_production_job(k, v)}
+
+    if old_text is None:
+        if new_prod_jobs or WORKFLOW_PROD_ENV_RE.search(new_text) or WORKFLOW_NEW_FILE_PROD_RE.search(new_text):
+            return (
+                f"Blocked creating workflow '{rel_display}' containing production deployment "
+                "configuration. Only non-production CI workflows may be added automatically."
+            )
+        return None
+
+    old_jobs = _extract_workflow_jobs(old_text)
+    old_prod_jobs = {k: v for k, v in old_jobs.items() if _is_production_job(k, v)}
+
+    if old_prod_jobs != new_prod_jobs:
+        return (
+            f"Blocked modifying, removing, or adding a production deployment job in '{rel_display}'. "
+            "Only non-production CI steps (build, test, coverage, staging) may be edited automatically."
+        )
+
+    old_rest = _non_prod_text(old_text, old_prod_jobs)
+    new_rest = _non_prod_text(new_text, new_prod_jobs)
+    if (
+        len(WORKFLOW_PROD_ENV_RE.findall(new_rest)) > len(WORKFLOW_PROD_ENV_RE.findall(old_rest))
+        or len(WORKFLOW_PROD_TOKEN_RE.findall(new_rest)) > len(WORKFLOW_PROD_TOKEN_RE.findall(old_rest))
+    ):
+        return (
+            f"Blocked adding production environment or ENABLE_PROD_DEPLOY references in '{rel_display}'."
+        )
+
+    return None
+
+
+def check_workflow_edit_hunks(
+    hunks: list[tuple[str, str]],
+    abs_path: Path,
+    rel_display: str,
+    replace_all: bool = False,
+) -> str | None:
+    if not abs_path.exists():
+        return (
+            f"Blocked unverifiable edit to missing workflow '{rel_display}' (fail-closed)."
+        )
+    original = abs_path.read_text(encoding="utf-8")
+    reconstructed = original
+    for old_text, new_text in hunks:
+        if not old_text or old_text not in reconstructed:
+            return (
+                f"Blocked unverifiable workflow edit in '{rel_display}': "
+                "target snippet not found in existing file (fail-closed)."
+            )
+        if replace_all:
+            reconstructed = reconstructed.replace(old_text, new_text)
+        else:
+            reconstructed = reconstructed.replace(old_text, new_text, 1)
+    return check_workflow_production_guard(original, reconstructed, rel_display)
+
+
+def check_workflow_full_write(
+    new_content: str, abs_path: Path, rel_display: str, append: bool
+) -> str | None:
+    if abs_path.exists():
+        existing = abs_path.read_text(encoding="utf-8")
+        reconstructed = existing + new_content if append else new_content
+        return check_workflow_production_guard(existing, reconstructed, rel_display)
+    return check_workflow_production_guard(None, new_content, rel_display)
 
 
 def is_test_file(rel_lower: str | None, abs_path: Path) -> bool:
@@ -855,7 +1038,300 @@ def _strip_passive_heredoc_bodies(command: str) -> str:
 
 def _is_dynamic_redirect_target(target: str) -> bool:
     remainder = STATIC_TEMP_PREFIX_RE.sub("", target, count=1)
-    return any(ch in remainder for ch in ("$", "`", "*", "?", "{", "}", "%"))
+    return any(ch in remainder for ch in DYNAMIC_META_CHARS)
+
+
+def _mask_quoted_strings(text: str) -> str:
+    """Replace single/double-quoted string interiors with spaces (1:1 offsets).
+
+    Unclosed quotes are left unmasked from the opening quote onward (fail-closed).
+    """
+    n = len(text)
+    out = list(text)
+    i = 0
+    while i < n:
+        ch = text[i]
+        if ch == "'":
+            j = i + 1
+            while j < n and text[j] != "'":
+                j += 1
+            if j >= n:
+                break
+            for k in range(i + 1, j):
+                if out[k] != "\n":
+                    out[k] = " "
+            i = j + 1
+            continue
+        if ch == '"':
+            j = i + 1
+            closed = False
+            while j < n:
+                c = text[j]
+                if c in ("\\", "`") and j + 1 < n and text[j + 1] in ('"', "\\", "`", "$"):
+                    j += 2
+                    continue
+                if c == '"':
+                    closed = True
+                    break
+                j += 1
+            if not closed:
+                break
+            for k in range(i + 1, j):
+                if out[k] != "\n":
+                    out[k] = " "
+            i = j + 1
+            continue
+        i += 1
+    return "".join(out)
+
+
+def _split_shell_statements(text: str) -> list[str]:
+    """Split shell script on unquoted depth-0 separators while keeping heredocs intact."""
+    stmts: list[str] = []
+    n = len(text)
+    start = 0
+    i = 0
+    in_single = False
+    in_double = False
+    paren_depth = 0
+    brace_depth = 0
+    pending_heredocs: list[str] = []
+
+    while i < n:
+        ch = text[i]
+        if in_single:
+            if ch == "'":
+                in_single = False
+            i += 1
+            continue
+        if in_double:
+            if ch in ("\\", "`") and i + 1 < n and text[i + 1] in ('"', "\\", "`", "$"):
+                i += 2
+                continue
+            if ch == '"':
+                in_double = False
+            i += 1
+            continue
+
+        if ch == "'":
+            in_single = True
+            i += 1
+            continue
+        if ch == '"':
+            in_double = True
+            i += 1
+            continue
+        if ch == "(":
+            paren_depth += 1
+            i += 1
+            continue
+        if ch == ")" and paren_depth > 0:
+            paren_depth -= 1
+            i += 1
+            continue
+        if ch == "{":
+            brace_depth += 1
+            i += 1
+            continue
+        if ch == "}" and brace_depth > 0:
+            brace_depth -= 1
+            i += 1
+            continue
+
+        if ch == "<" and text[i : i + 2] == "<<" and text[i : i + 3] != "<<<":
+            hm = HEREDOC_START_RE.match(text, i)
+            if hm:
+                delim = next(g for g in hm.groups() if g is not None)
+                pending_heredocs.append(delim)
+                i = hm.end()
+                continue
+
+        if ch in ("\n", "\r"):
+            eol = i + 2 if text[i : i + 2] == "\r\n" else i + 1
+            if pending_heredocs:
+                # Consume all pending heredoc bodies before ending this statement.
+                pos = eol
+                delims = pending_heredocs
+                pending_heredocs = []
+                for delim in delims:
+                    while pos < n:
+                        nl = text.find("\n", pos)
+                        line_end = n if nl == -1 else nl
+                        line_txt = text[pos:line_end].rstrip("\r")
+                        pos = n if nl == -1 else nl + 1
+                        if line_txt.strip() == delim:
+                            break
+                i = pos
+                if paren_depth == 0 and brace_depth == 0:
+                    seg = text[start:i].strip()
+                    if seg:
+                        stmts.append(seg)
+                    start = i
+                continue
+            if paren_depth == 0 and brace_depth == 0:
+                seg = text[start:i].strip()
+                if seg:
+                    stmts.append(seg)
+                i = eol
+                start = i
+                continue
+            i = eol
+            continue
+
+        if paren_depth == 0 and brace_depth == 0 and not pending_heredocs:
+            if ch == ";":
+                seg = text[start:i].strip()
+                if seg:
+                    stmts.append(seg)
+                i += 1
+                start = i
+                continue
+            if text[i : i + 2] in ("&&", "||"):
+                seg = text[start:i].strip()
+                if seg:
+                    stmts.append(seg)
+                i += 2
+                start = i
+                continue
+        i += 1
+
+    tail = text[start:].strip()
+    if tail:
+        stmts.append(tail)
+    return stmts
+
+
+def _extract_unquoted_redirects(stmt: str, masked_stmt: str) -> list[str]:
+    """Extract redirect targets only where the > / >> operator itself is unquoted."""
+    targets: list[str] = []
+    n = len(stmt)
+    for m in re.finditer(r"(?<![=-])>>?", masked_stmt):
+        pos = m.end()
+        while pos < n and stmt[pos] in (" ", "\t"):
+            pos += 1
+        if pos >= n or stmt[pos] in ("&", "="):
+            continue
+        if stmt[pos] in ('"', "'"):
+            quote = stmt[pos]
+            end = pos + 1
+            while end < n:
+                if quote == '"' and stmt[end] in ("\\", "`") and end + 1 < n:
+                    end += 2
+                    continue
+                if stmt[end] == quote:
+                    end += 1
+                    break
+                end += 1
+            raw_tok = stmt[pos:end].strip(" \"'")
+        else:
+            end = pos
+            while end < n and stmt[end] not in (" ", "\t", "\r", "\n", ";", "|", "&", "<", ">"):
+                end += 1
+            raw_tok = stmt[pos:end].strip(" \"'")
+
+        if not raw_tok:
+            continue
+        if raw_tok.lower() in ("$null", "/dev/null", "nul"):
+            continue
+        targets.append(raw_tok)
+    return targets
+
+
+def _expand_known_vars(value: str, known_vars: dict[str, str]) -> str:
+    if not known_vars or "$" not in value:
+        return value
+    lower_map = {k.lower(): v for k, v in known_vars.items()}
+
+    def _sub(m: re.Match[str]) -> str:
+        name = m.group(1) or m.group(2)
+        if name in known_vars:
+            return known_vars[name]
+        if name.lower() in lower_map:
+            return lower_map[name.lower()]
+        return m.group(0)
+
+    return VAR_REF_RE.sub(_sub, value)
+
+
+def _unquote_literal_rhs(rhs: str) -> tuple[str | None, bool]:
+    """Return (value, is_single_quoted) if rhs is a single literal value, else (None, False)."""
+    s = rhs.strip()
+    if not s:
+        return None, False
+    if len(s) >= 2 and s[0] == "'" and s[-1] == "'" and "'" not in s[1:-1]:
+        return s[1:-1], True
+    if len(s) >= 2 and s[0] == '"' and s[-1] == '"' and '"' not in s[1:-1]:
+        return s[1:-1], False
+    if not any(ch in s for ch in (" ", "\t", "\n", "\r", ";", "|", "&", "<", ">", "(", ")", "'", '"')):
+        return s, False
+    return None, False
+
+
+def _record_var_assignment(
+    stmt: str,
+    known_vars: dict[str, str],
+    dynamic_var_tokens: dict[str, list[str]],
+) -> bool:
+    """Track literal variable assignments and dynamic variable RHS tokens."""
+    m = PS_VAR_ASSIGN_RE.match(stmt) or BASH_VAR_ASSIGN_RE.match(stmt)
+    if not m:
+        return False
+    name, rhs = m.group(1), m.group(2).strip()
+    lit, single_quoted = _unquote_literal_rhs(rhs)
+    if lit is not None:
+        expanded = lit if single_quoted else _expand_known_vars(lit, known_vars)
+        if not any(ch in expanded for ch in ("$", "`", "%")):
+            known_vars[name] = expanded
+            dynamic_var_tokens.pop(name, None)
+            return True
+    known_vars.pop(name, None)
+    dynamic_var_tokens[name] = _extract_shell_path_candidates(rhs)
+    return True
+
+
+def _maybe_update_cwd(
+    stmt: str,
+    known_vars: dict[str, str],
+    repo_root: Path,
+    current_cwd: str | None,
+) -> str | None:
+    m = CD_STMT_RE.match(stmt)
+    if not m:
+        return current_cwd
+    raw_dir = next((g for g in m.groups() if g is not None), None)
+    if not raw_dir:
+        return current_cwd
+    expanded = _expand_known_vars(raw_dir, known_vars)
+    if any(ch in expanded for ch in DYNAMIC_META_CHARS):
+        return current_cwd
+    try:
+        abs_dir, _ = resolve_target_path(expanded, repo_root, current_cwd)
+        return str(abs_dir)
+    except Exception:
+        return current_cwd
+
+
+def _referenced_dynamic_var_tokens(
+    stmt: str, dynamic_var_tokens: dict[str, list[str]], skip_ps_value_arg: bool = False
+) -> list[str]:
+    if not dynamic_var_tokens or "$" not in stmt:
+        return []
+    check_text = stmt
+    if skip_ps_value_arg:
+        check_text = re.sub(
+            r"(?i)(?:-value|-encoding)\s+(?:\"[^\"]*\"|'[^']*'|\S+)",
+            "",
+            check_text,
+        )
+    lower_dyn = {k.lower(): v for k, v in dynamic_var_tokens.items()}
+    tokens: list[str] = []
+    for m in VAR_REF_RE.finditer(check_text):
+        name = m.group(1) or m.group(2)
+        if name in dynamic_var_tokens:
+            tokens.extend(dynamic_var_tokens[name])
+        elif name.lower() in lower_dyn:
+            tokens.extend(lower_dyn[name.lower()])
+    return tokens
 
 
 def _scan_shell_tokens_for_blocked_targets(
@@ -909,40 +1385,84 @@ def check_shell_command(
                 "folders (bin, obj, TestResults, .vs, node_modules, /tmp)."
             )
 
-    has_mutation_verb = bool(SHELL_MUTATION_VERBS_RE.search(command))
-    if has_mutation_verb:
-        return _scan_shell_tokens_for_blocked_targets(
-            _extract_shell_path_candidates(command), repo_root, payload_cwd
-        )
-
     effective_cmd = (
         command
         if SHELL_SCRIPT_INTERPRETER_RE.search(command)
         else _strip_passive_heredoc_bodies(command)
     )
-    redirect_targets = [
-        m.group(1).strip(" \"'")
-        for m in SHELL_REDIRECT_RE.finditer(effective_cmd)
-        if m.group(1).strip(" \"'")
-    ]
-    if not redirect_targets:
-        return None
 
-    deny_dest = _scan_shell_tokens_for_blocked_targets(
-        redirect_targets, repo_root, payload_cwd
-    )
-    if deny_dest:
-        return deny_dest
+    statements = _split_shell_statements(effective_cmd)
+    known_vars: dict[str, str] = {}
+    dynamic_var_tokens: dict[str, list[str]] = {}
+    current_cwd = payload_cwd
 
-    if SHELL_INLINE_CODE_EXEC_RE.search(command):
-        return _scan_shell_tokens_for_blocked_targets(
-            _extract_shell_path_candidates(command), repo_root, payload_cwd
-        )
+    for stmt in statements:
+        stmt_masked = _mask_quoted_strings(stmt)
+        redirect_targets = _extract_unquoted_redirects(stmt, stmt_masked)
+        has_inline_exec = bool(SHELL_INLINE_CODE_EXEC_RE.search(stmt_masked))
+        has_mutation_verb = bool(SHELL_MUTATION_VERBS_RE.search(stmt_masked))
 
-    if any(_is_dynamic_redirect_target(t) for t in redirect_targets):
-        return _scan_shell_tokens_for_blocked_targets(
-            _extract_shell_path_candidates(effective_cmd), repo_root, payload_cwd
-        )
+        if not has_inline_exec and not has_mutation_verb and not redirect_targets:
+            if _record_var_assignment(stmt, known_vars, dynamic_var_tokens):
+                continue
+            current_cwd = _maybe_update_cwd(stmt, known_vars, repo_root, current_cwd)
+            continue
+
+        if has_inline_exec:
+            candidates = _extract_shell_path_candidates(stmt)
+            expanded_candidates = [_expand_known_vars(t, known_vars) for t in candidates]
+            expanded_candidates.extend(known_vars.values())
+            expanded_candidates.extend(_referenced_dynamic_var_tokens(stmt, dynamic_var_tokens))
+            deny = _scan_shell_tokens_for_blocked_targets(
+                expanded_candidates, repo_root, current_cwd
+            )
+            if deny:
+                return deny
+
+        if has_mutation_verb:
+            is_ps_content_cmd = bool(
+                re.search(r"(?i)\b(?:set-content|add-content|out-file)\b", stmt_masked)
+            )
+            scan_stmt = stmt
+            if is_ps_content_cmd:
+                scan_stmt = re.sub(
+                    r"(?i)(?:-value|-encoding)\s+(?:\"[^\"]*\"|'[^']*'|\S+)",
+                    "",
+                    scan_stmt,
+                )
+            # Strip leading command verb so it is not misresolved as a file inside current_cwd.
+            scan_stmt_args = re.sub(r"^\s*[A-Za-z_][A-Za-z0-9._-]*\s+", "", scan_stmt, count=1)
+            candidates = _extract_shell_path_candidates(scan_stmt_args)
+            expanded_candidates = [_expand_known_vars(t, known_vars) for t in candidates]
+            expanded_candidates.extend(
+                _referenced_dynamic_var_tokens(
+                    stmt, dynamic_var_tokens, skip_ps_value_arg=is_ps_content_cmd
+                )
+            )
+            deny = _scan_shell_tokens_for_blocked_targets(
+                expanded_candidates, repo_root, current_cwd
+            )
+            if deny:
+                return deny
+
+        if redirect_targets:
+            expanded_redirects = [_expand_known_vars(t, known_vars) for t in redirect_targets]
+            deny_dest = _scan_shell_tokens_for_blocked_targets(
+                expanded_redirects, repo_root, current_cwd
+            )
+            if deny_dest:
+                return deny_dest
+
+            if any(_is_dynamic_redirect_target(t) for t in expanded_redirects):
+                stmt_tokens = [_expand_known_vars(t, known_vars) for t in _extract_shell_path_candidates(stmt)]
+                stmt_tokens.extend(
+                    _referenced_dynamic_var_tokens(" ".join(redirect_targets), dynamic_var_tokens)
+                )
+                deny_dyn = _scan_shell_tokens_for_blocked_targets(
+                    stmt_tokens, repo_root, current_cwd
+                )
+                if deny_dyn:
+                    return deny_dyn
 
     return None
 
@@ -991,11 +1511,13 @@ def evaluate_antigravity(payload: dict[str, Any], repo_root: Path) -> dict[str, 
         abs_path, rel_lower = resolve_target_path(raw_path, repo_root, payload_cwd)
         rel_display = rel_lower or str(abs_path)
 
-        protected = check_protected_path(rel_lower, abs_path, repo_root)
+        protected = check_protected_path(
+            rel_lower, abs_path, repo_root, allow_workflow_edit=True
+        )
         if protected:
             return make_deny("antigravity", protected)
 
-        if is_test_file(rel_lower, abs_path):
+        if is_workflow_file(rel_lower) or is_test_file(rel_lower, abs_path):
             hunks: list[tuple[str, str]] = []
             if tool_name == "edit_file" and "Edits" in tool_args and tool_args["Edits"] is not None:
                 edits = tool_args["Edits"]
@@ -1023,18 +1545,26 @@ def evaluate_antigravity(payload: dict[str, Any], repo_root: Path) -> dict[str, 
                     hunks.append((item["TargetContent"], item["ReplacementContent"]))
             elif tool_name == "edit_file":
                 if not isinstance(tool_args.get("Target"), str) or not isinstance(tool_args.get("Replacement"), str):
-                    return make_deny("antigravity", f"Malformed edit_file payload for test file '{rel_display}' (fail-closed).")
+                    return make_deny("antigravity", f"Malformed edit_file payload for '{rel_display}' (fail-closed).")
                 hunks.append((tool_args["Target"], tool_args["Replacement"]))
             else:
                 if not isinstance(tool_args.get("TargetContent"), str) or not isinstance(tool_args.get("ReplacementContent"), str):
-                    return make_deny("antigravity", f"Malformed replace_file_content payload for test file '{rel_display}' (fail-closed).")
+                    return make_deny("antigravity", f"Malformed replace_file_content payload for '{rel_display}' (fail-closed).")
                 hunks.append((tool_args["TargetContent"], tool_args["ReplacementContent"]))
 
-            test_reason = check_test_edit_hunks(
-                hunks, abs_path, rel_display, replace_all=(tool_name == "edit_file")
-            )
-            if test_reason:
-                return make_deny("antigravity", test_reason)
+            if is_workflow_file(rel_lower):
+                wf_reason = check_workflow_edit_hunks(
+                    hunks, abs_path, rel_display, replace_all=(tool_name == "edit_file")
+                )
+                if wf_reason:
+                    return make_deny("antigravity", wf_reason)
+
+            if is_test_file(rel_lower, abs_path):
+                test_reason = check_test_edit_hunks(
+                    hunks, abs_path, rel_display, replace_all=(tool_name == "edit_file")
+                )
+                if test_reason:
+                    return make_deny("antigravity", test_reason)
 
         return make_allow("antigravity")
 
@@ -1048,7 +1578,9 @@ def evaluate_antigravity(payload: dict[str, Any], repo_root: Path) -> dict[str, 
         abs_path, rel_lower = resolve_target_path(raw_path, repo_root, payload_cwd)
         rel_display = rel_lower or str(abs_path)
 
-        protected = check_protected_path(rel_lower, abs_path, repo_root)
+        protected = check_protected_path(
+            rel_lower, abs_path, repo_root, allow_workflow_edit=True
+        )
         if protected:
             return make_deny("antigravity", protected)
 
@@ -1064,6 +1596,11 @@ def evaluate_antigravity(payload: dict[str, Any], repo_root: Path) -> dict[str, 
         _, overwrite_err = _require_bool_optional(tool_args, "Overwrite", default=False)
         if overwrite_err:
             return make_deny("antigravity", overwrite_err)
+
+        if is_workflow_file(rel_lower):
+            wf_reason = check_workflow_full_write(content, abs_path, rel_display, append)
+            if wf_reason:
+                return make_deny("antigravity", wf_reason)
 
         if is_test_file(rel_lower, abs_path):
             test_reason = check_test_full_write(content, abs_path, rel_display, append)
@@ -1142,17 +1679,42 @@ def evaluate_codex_apply_patch(
     for sec in sections:
         action = sec["action"]
         targets = [sec["path"]] + ([sec["move_to"]] if sec["move_to"] else [])
-        resolved: list[tuple[Path, str]] = []
+        resolved: list[tuple[Path, str, str | None]] = []
         for raw_p in targets:
             abs_p, rel_l = resolve_target_path(raw_p, repo_root, payload_cwd)
             rel_d = rel_l or str(abs_p)
-            protected = check_protected_path(rel_l, abs_p, repo_root)
+            protected = check_protected_path(
+                rel_l, abs_p, repo_root, allow_workflow_edit=True
+            )
             if protected:
                 return make_deny("codex", protected)
-            resolved.append((abs_p, rel_d))
+            resolved.append((abs_p, rel_d, rel_l))
 
-        abs_path, rel_display = resolved[0]
-        touches_test = any(is_test_file(rel_d.lower(), abs_p) for abs_p, rel_d in resolved)
+        abs_path, rel_display, rel_lower = resolved[0]
+        touches_workflow = any(is_workflow_file(rl) for _, _, rl in resolved)
+        if touches_workflow:
+            if sec["move_to"]:
+                return make_deny("codex", f"Blocked moving/renaming CI workflow '{rel_display}' via apply_patch.")
+            if action == "Delete File":
+                if abs_path.exists():
+                    old_txt = abs_path.read_text(encoding="utf-8")
+                    wf_reason = check_workflow_production_guard(old_txt, "", rel_display)
+                    if wf_reason:
+                        return make_deny("codex", wf_reason)
+            elif action == "Add File":
+                added = "\n".join(ln[1:] for ln in sec["lines"] if ln.startswith("+"))
+                wf_reason = check_workflow_full_write(added, abs_path, rel_display, append=False)
+                if wf_reason:
+                    return make_deny("codex", wf_reason)
+            elif action == "Update File":
+                hunks = _extract_patch_hunks(sec["lines"])
+                if not hunks:
+                    return make_deny("codex", f"Blocked unverifiable apply_patch update to workflow '{rel_display}' (no hunks; fail-closed).")
+                wf_reason = check_workflow_edit_hunks(hunks, abs_path, rel_display, replace_all=False)
+                if wf_reason:
+                    return make_deny("codex", wf_reason)
+
+        touches_test = any(is_test_file(rel_d.lower(), abs_p) for abs_p, rel_d, _ in resolved)
         if not touches_test:
             continue
 
@@ -1203,11 +1765,13 @@ def evaluate_claude(payload: dict[str, Any], repo_root: Path, client: str = "cla
         abs_path, rel_lower = resolve_target_path(raw_path, repo_root, payload_cwd)
         rel_display = rel_lower or str(abs_path)
 
-        protected = check_protected_path(rel_lower, abs_path, repo_root)
+        protected = check_protected_path(
+            rel_lower, abs_path, repo_root, allow_workflow_edit=True
+        )
         if protected:
             return make_deny(client, protected)
 
-        if is_test_file(rel_lower, abs_path):
+        if is_workflow_file(rel_lower) or is_test_file(rel_lower, abs_path):
             hunks: list[tuple[str, str]] = []
             replace_all, ra_err = _require_bool_optional(tool_input, "replace_all", default=False)
             if ra_err or replace_all is None:
@@ -1227,12 +1791,20 @@ def evaluate_claude(payload: dict[str, Any], repo_root: Path, client: str = "cla
                     hunks.append((item["old_string"], item["new_string"]))
             else:
                 if not isinstance(tool_input.get("old_string"), str) or not isinstance(tool_input.get("new_string"), str):
-                    return make_deny(client, f"Malformed Edit payload for test file '{rel_display}' (fail-closed).")
+                    return make_deny(client, f"Malformed Edit payload for '{rel_display}' (fail-closed).")
                 hunks.append((tool_input["old_string"], tool_input["new_string"]))
 
-            test_reason = check_test_edit_hunks(hunks, abs_path, rel_display, replace_all=replace_all)
-            if test_reason:
-                return make_deny(client, test_reason)
+            if is_workflow_file(rel_lower):
+                wf_reason = check_workflow_edit_hunks(
+                    hunks, abs_path, rel_display, replace_all=replace_all
+                )
+                if wf_reason:
+                    return make_deny(client, wf_reason)
+
+            if is_test_file(rel_lower, abs_path):
+                test_reason = check_test_edit_hunks(hunks, abs_path, rel_display, replace_all=replace_all)
+                if test_reason:
+                    return make_deny(client, test_reason)
 
         return make_allow(client)
 
@@ -1246,7 +1818,9 @@ def evaluate_claude(payload: dict[str, Any], repo_root: Path, client: str = "cla
         abs_path, rel_lower = resolve_target_path(raw_path, repo_root, payload_cwd)
         rel_display = rel_lower or str(abs_path)
 
-        protected = check_protected_path(rel_lower, abs_path, repo_root)
+        protected = check_protected_path(
+            rel_lower, abs_path, repo_root, allow_workflow_edit=True
+        )
         if protected:
             return make_deny(client, protected)
 
@@ -1254,11 +1828,17 @@ def evaluate_claude(payload: dict[str, Any], repo_root: Path, client: str = "cla
             content = tool_input.get("content")
             if not isinstance(content, str):
                 return make_deny(client, f"Malformed Write payload for '{rel_display}': missing content.")
+            if is_workflow_file(rel_lower):
+                wf_reason = check_workflow_full_write(content, abs_path, rel_display, append=False)
+                if wf_reason:
+                    return make_deny(client, wf_reason)
             if is_test_file(rel_lower, abs_path):
                 test_reason = check_test_full_write(content, abs_path, rel_display, append=False)
                 if test_reason:
                     return make_deny(client, test_reason)
         elif tool_name == "NotebookEdit":
+            if is_workflow_file(rel_lower):
+                return make_deny(client, f"Blocked NotebookEdit on workflow '{rel_display}'.")
             if is_test_file(rel_lower, abs_path) and tool_input.get("edit_mode") == "delete":
                 return make_deny(client, f"Blocked NotebookEdit delete on test file '{rel_display}'.")
 
