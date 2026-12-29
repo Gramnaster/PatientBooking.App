@@ -13,6 +13,9 @@ public static class Problems
 {
     public const string ValidationFailedCode = "validation-failed";
 
+    private const string UnreadableJsonMessage =
+        "The JSON is malformed, is missing a required property, or has a value of the wrong type.";
+
     public static ProblemHttpResult For(AppError error) =>
         TypedResults.Problem(
             detail: error.Detail,
@@ -42,11 +45,17 @@ public static class Problems
     {
         Type? declaringType = context.HttpContext.GetEndpoint()?.Metadata.GetMetadata<MethodInfo>()?.DeclaringType;
         if (
-            context.ProblemDetails is HttpValidationProblemDetails &&
-            declaringType is not null && typeof(IEndpoint).IsAssignableFrom(declaringType)
+            context.ProblemDetails is HttpValidationProblemDetails validation &&
+            declaringType is not null && typeof(IEndpoint).IsAssignableFrom(
+                declaringType
+            ) && validation.Extensions.TryAdd("code", ValidationFailedCode)
         )
         {
-            context.ProblemDetails.Extensions.TryAdd("code", ValidationFailedCode);
+            // No code yet means the framework wrote it, and its messages quote internal .NET type names.
+            foreach (string key in validation.Errors.Keys.ToArray())
+            {
+                validation.Errors[key] = [UnreadableJsonMessage];
+            }
         }
     }
 
