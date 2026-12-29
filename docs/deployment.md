@@ -494,6 +494,48 @@ SQL in the `postgres` container.
 If the broker loses its storage, the events of the last 7 days are still in the outbox. Clearing their `DispatchedAtUtc` sends
 them again with the same ids.
 
+## Phase 13: ReadyToRun image and memory limits
+
+Design: [ADR 016](decisions/016-conformance-r2r-and-k6-performance-baseline.md). There is no migration.
+
+### What changes on the server
+
+- The root `docker-compose.yml` (production) adds `mem_limit`: api 768m, postgres 768m, valkey 256m. Kafka already has
+  1g. Expect Compose to recreate the `api`, `postgres` and `valkey` containers, with a brief restart (`inferred`).
+- `rabbitmq` and `kafka` keep the same definition, so they should not be recreated (`inferred`). Still record the node
+  name first, see [Check the node name before recreating `rabbitmq`](#check-the-node-name-before-recreating-rabbitmq).
+- `docker-compose.staging.yml` has the same limits, so staging runs with them first.
+- The API image uses ReadyToRun for `linux-x64`. It is about 539 MB, against about 585 MB for the previous `Dockerfile`
+  image (`measured` on the dev PC). ReadyToRun adds size compared with a `linux-x64` build without it (482 MB), but the
+  old image carried every `runtimes/` folder.
+
+### What users notice
+
+- Signed-in people stay signed in (`inferred`).
+- A two-factor sign-in that was waiting for its code when the deploy happened must be started again. The pending token
+  lives 5 minutes.
+- Turning off 2FA needs `currentPassword`. `2fa/setup` answers 409 while 2FA is on.
+- Google sign-in asks for the second factor when 2FA is on, and links an existing account only for a Gmail or Workspace
+  address.
+
+### How to check
+
+On the VPS host:
+
+```sh
+docker stats --no-stream
+docker inspect --format '{{.Name}} OOMKilled={{.State.OOMKilled}} limit={{.HostConfig.Memory}}' $(docker ps -aq)
+```
+
+`OOMKilled` should be `false`. `api`, `postgres` and `valkey` should show the new limits. In a
+load run with these limits nothing was killed, and the highest peaks were api 292 MiB, postgres 353 and valkey 4.
+
+### How to roll back
+
+Set `API_IMAGE` back to the previous digest and redeploy. That also brings back the old behaviour of the auth routes. The
+limits live in the Compose file, so an image rollback keeps them. To remove one, revert its `mem_limit` line in Git and
+redeploy, which recreates that container again.
+
 ## Local Aspire AppHost versus what Dokploy deploys
 
 `PatientBooking.AppHost` (Aspire 17) runs the stack on a developer machine only: `aspire start --apphost

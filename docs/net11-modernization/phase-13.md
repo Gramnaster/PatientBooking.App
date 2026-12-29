@@ -84,4 +84,37 @@ The execution plan is [phase-13-tasks.md](phase-13-tasks.md). Where the two disa
 ---
 
 ## Completed Implementation & Empirical Results (filled at Phase 13 close-out)
-- *Pending Phase 13 execution.*
+Written 2026-12-29. Decisions and full figures are in
+[ADR 016](../decisions/016-conformance-r2r-and-k6-performance-baseline.md). Production approval is
+still open.
+
+### Results (`measured`)
+
+- **Conformance:** `PatientBooking.ConformanceTests` has 100 tests. A local full suite run passed 804/804 in 28m 15s with
+  `CONFORMANCE_RACE_REPEATS=100`. CI run `52467059437` (commit `e417341`) passed 806: 706 Api tests in 16m 12s and 100
+  conformance tests in 3m 49s. Staging deployed. The first Linux run of the suite was CI run `52461357170` (`6ae8459`).
+  After the closing review fixes the local suite passed 808/808.
+- **Coverage:** 93.8% lines (7036/7498) and 82.4% branches (1854/2250) from Api.Tests in the same CI run.
+- **ReadyToRun:** start to ready went from 4220 ms to 2939 ms (medians of 10 alternating runs, dev PC). Idle RSS rose 4%.
+- **`InvariantGlobalization`:** stays off, because it breaks sign-in for a decomposed accented character.
+- **Load:** three runs of `python perf/run.py` had 0 5xx and 0 429, cached clinic read p95 of 0.61 to 0.72 ms, and at
+  most 1225 MiB across the five services.
+- **Contract:** 56 operations. `docs/openapi/v1.json` SHA-256 is
+  `4b0ada2cb6319de9f20a1eab6be06bceb391ca1279348183e25fb652c919677c`.
+- **Defects:** the findings table in [phase-13-tasks.md](phase-13-tasks.md#findings) lists F1 to F17.
+
+### Where the result differs from the plan above
+
+- The conformance suite starts the built API as a separate process. It does not use `WebApplicationFactory`.
+- The OpenAPI document is not byte-identical to Phase 12. The fixes for F2, F5, F6, F8 and F9 changed `2fa/disable`,
+  `2fa/setup`, `external` and `2fa/login`. No route was added.
+- The coverage script reads one Cobertura report and merges nothing, because only Api.Tests collects coverage. It enforces
+  no threshold.
+- The `Dockerfile` publishes with `-r linux-x64`, not `--use-current-runtime`.
+- Compose limits are api 768m, postgres 768m, valkey 256m, kafka 1g (unchanged) and none for rabbitmq. They held in a
+  load run with the API on 2 CPUs. That run missed the 10 ms cached-read limit in one script (p95 303 ms) while 40 users
+  signed in at once, see F15. `docker-compose.staging.yml` has the same limits.
+- A local `docker build` cannot restore packages on the dev PC (`NU1301`). The image was proven in CI and on staging.
+- `signalr-fanout.js` uses the JSON hub protocol, because a MessagePack decoder in plain JavaScript was too large for the
+  script.
+- Load ran with shortened phases (10 s idle, 45 s steady, 20 s burst, 15 s drain) on the dev PC, never on the VPS.

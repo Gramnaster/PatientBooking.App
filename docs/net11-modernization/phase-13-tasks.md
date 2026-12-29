@@ -1,7 +1,7 @@
 # Phase 13 Execution Plan: Conformance Suite, ReadyToRun & Load Gate
 
 Companion to [phase-13.md](phase-13.md) and [../net11-modernization-handoff.md](../net11-modernization-handoff.md).
-Where this file and `phase-13.md` disagree, this file wins. Written 2026-12-27 at `b9c693e`. Status: Stage A done, Stage B in progress.
+Where this file and `phase-13.md` disagree, this file wins. Written 2026-12-27 at `b9c693e`. Status: done on `master`, production waits for JP's approval.
 
 ## Starting point (`measured`, 2026-12-27)
 
@@ -122,7 +122,12 @@ Only **production deployment** (GitHub Required Reviewer), **production database
 | 5 | Done | Sonnet, Astra and Neon reviewed the suite, then Astra and Neon reviewed the session changes. File hashes showed that no reviewer changed anything. |
 | 6 | Done | `measured`, 10 alternating runs each on the dev PC, median (min to max). `docker start` to ready: 4220 ms (3906 to 4793) without ReadyToRun, 2939 ms (2723 to 3594) with it. First login: 277 and 187 ms. Idle RSS: 229 and 239 MiB. Published for `linux-x64`: 482 and 539 MB. Methods compiled at startup: 20,483 and 6,436. D2 passes, so the `Dockerfile` uses it. |
 | 7 | Done | `measured`: `InvariantGlobalization` stays off. A decomposed `é` typed for an account stored with a composed one signs in with ICU and gets 401 without it, and registering that form creates a second account. Registration accepts only ASCII emails today, so this needed a changed test build. Startup and memory were about the same. |
-| 8 to 13 | Not started | |
+| 8 | Done | `measured`: `scripts/CheckDotNetCoverage.cs` and separate CI test steps (`e417341`). CI run `52467059437` passed 706 Api and 100 conformance tests and reported 93.8% lines (7036/7498) and 82.4% branches (1854/2250). Staging deployed. `deploy-production:` was left alone. |
+| 9 | Done | `measured`: `perf/compose.yaml`, three `k6` scripts and `perf/run.py`. `python perf/run.py --smoke` (run `20261229T060454Z`) passed all three with 0 5xx and 0 429. SignalR uses the JSON protocol. |
+| 10 | Done | `measured`, `python perf/run.py` on the dev PC with shortened phases. Baseline `20261229T060958Z`, then `064644Z`, `065657Z` and `070655Z` with ReadyToRun and the dispatcher fix. Figures are in [ADR 016](../decisions/016-conformance-r2r-and-k6-performance-baseline.md). |
+| 11 | Done | `measured`: both Compose files set api 768m, postgres 768m and valkey 256m, and kafka already had 1g. Run `20261229T071716Z` with these limits and the API on 2 CPUs had no kill and no restart. It failed the cached-read limit in one script (F15). |
+| 12 | Done | 2026-12-29: ADR 016, `docs/deployment.md`, `phase-13.md` results and the handoff. |
+| 13 | Done | `measured`: Astra and Neon reviewed the phase read-only (same tree hash before and after). The fixes are `6299d5f`, `322f4d3` and the rig corrections. The full suite passed 808 of 808 locally. `gh run list --branch master` shows the CI and staging result. |
 
 ### Findings
 
@@ -130,7 +135,7 @@ Only **production deployment** (GitHub Required Reviewer), **production database
 |---|---|---|
 | F1 | **Defect.** When the breached-password service is slow, registration answers 500 instead of failing open. `HaveIBeenPwnedPasswordChecker` catches `HttpRequestException` and `TaskCanceledException`, but the resilience handler throws Polly's `TimeoutRejectedException` (`measured` on register). Reset password and create employee use the same checker, and an open circuit breaker likely does the same (`inferred`). | Fixed. JP approved on 2026-12-28. A response that stalled after its headers also hung, and one 4 s deadline now covers it. |
 | F2 | `POST /api/Auth/2fa/disable` needs only an access token, while adding a passkey also asks for the current password. A stolen token can therefore switch off the second factor. It works as documented, and changing it changes the contract. | Fixed. JP approved the contract change on 2026-12-28. The route needs `currentPassword`. |
-| F3 | CI runs `dotnet test` on the whole solution, which may now run both container suites at the same time (`inferred`). `--max-parallel-test-modules 1` in the workflow prevents it. | Applied on 2026-12-28 in `.github/workflows/ci-cd.yml` (line 53). Non-production CI edits are now allowed via `Edit`/`Write` while `deploy-production:` stays locked. |
+| F3 | CI runs `dotnet test` on the whole solution, which may now run both container suites at the same time (`inferred`). `--max-parallel-test-modules 1` in the workflow prevents it. | Applied on 2026-12-28, then replaced in `e417341` by one sequential `dotnet test --project` step per suite. A test in `ArchitectureTests` fails if a test project has no step. |
 | F4 | The suite needs well over 1 GiB on top of the running apps. Free RAM fell to between 0.9 and 2 GiB during runs. | Run it with other apps closed |
 | F5 | `GET /api/Auth/2fa/setup` returns the live authenticator key to any access token, even when 2FA is on (`inferred` from source). | Fixed after dual review. Answers 409 `auth.two-factor-already-enabled` while 2FA is on. |
 | F6 | Google sign-in issues a full session without the second factor, even when the account has 2FA on (`inferred` from source). | Fixed after dual review. Google sign-in returns the same pending-token challenge as a password login, and saves no Google link until 2FA is off. Lockout still does not apply to Google, since it guards against password guessing and would let anyone lock the owner out. |
@@ -141,3 +146,7 @@ Only **production deployment** (GitHub Required Reviewer), **production database
 | F11 | A JSON body with a missing or mistyped property got a 400 that quoted an internal .NET type name (`measured`, 7 routes in the matrix). | Fixed for every route in the shared problem-details hook. The message no longer names the missing property. |
 | F12 | Logout or a session revoke that raced a refresh reported success while the new token stayed live, and a refresh racing an employee deletion could answer 500. | Fixed, with race tests |
 | F13 | A device whose session was ended remotely signs out every other session on its next refresh, because any revoked token counts as reuse (`inferred` from source). | Recorded, not changed. Older behaviour that fails safe. |
+| F14 | **Defect.** The email outbox dispatcher sent 20 rows per 5 s tick, about 4 a second at any backlog. The baseline load run left confirmations waiting past its 300 s drain limit (`measured`, run `20261229T060958Z`). | Fixed in `d2a5978`. It continues while full batches succeed. With the fix the booking backlog drained in 134 to 139 s. |
+| F15 | Login p50 is about 2 s in the 50-user burst, because password hashing is CPU-bound by design (`measured` latency, `inferred` cause). With the API on 2 CPUs the same burst pushed login p50 to 3.2 s and cached reads to a p95 of 303 ms (`measured`), so a login surge slows every request. | Recorded, not changed. Follow-up: cap concurrent password checks. |
+| F16 | One staging deploy timed out reaching Dokploy. The rerun passed. | No change |
+| F17 | Logout accepted any signed-in caller, so another account holding someone's refresh token, even a rotated one, could end that session. The contract says the token belongs to the caller. | Found by both closing reviews and fixed. Another account's token answers 204 and changes nothing. |
