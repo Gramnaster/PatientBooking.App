@@ -12,10 +12,12 @@ COPY PatientBooking.Api.Application/PatientBooking.Api.Application.csproj Patien
 COPY PatientBooking.Api.Infrastructure/PatientBooking.Api.Infrastructure.csproj PatientBooking.Api.Infrastructure/
 COPY PatientBooking.Api/PatientBooking.Api.csproj PatientBooking.Api/
 COPY PatientBooking.ServiceDefaults/PatientBooking.ServiceDefaults.csproj PatientBooking.ServiceDefaults/
-RUN dotnet restore PatientBooking.Api/PatientBooking.Api.csproj
+# ReadyToRun precompiles for one RID, and restore must fetch its compiler because publish uses --no-restore (ADR 016).
+RUN dotnet restore PatientBooking.Api/PatientBooking.Api.csproj -r linux-x64 -p:PublishReadyToRun=true
 
 COPY . .
-RUN dotnet publish PatientBooking.Api/PatientBooking.Api.csproj -c Release -o /app/publish --no-restore
+RUN dotnet publish PatientBooking.Api/PatientBooking.Api.csproj -c Release -r linux-x64 --self-contained false \
+    -p:PublishReadyToRun=true -o /app/publish --no-restore
 
 FROM mcr.microsoft.com/dotnet/aspnet:11.0 AS runtime
 WORKDIR /app
