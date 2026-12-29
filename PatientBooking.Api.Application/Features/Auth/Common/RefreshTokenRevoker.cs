@@ -41,11 +41,12 @@ public sealed class RefreshTokenRevoker(IPatientBookingDbContext patientBookingD
         var revoked = await patientBookingDbContext.Database.ExecuteSqlAsync(
             $"""
             WITH RECURSIVE "Chain" AS (
-                SELECT "Id", "ReplacedByTokenHash" FROM "RefreshTokens" WHERE "Id" = {tokenId}
+                SELECT "Id", "ReplacedByTokenHash" FROM "RefreshTokens" WHERE "Id" = {tokenId} AND "UserId" = {userId}
                 UNION
                 SELECT "T"."Id", "T"."ReplacedByTokenHash"
                 FROM "RefreshTokens" AS "T"
                 JOIN "Chain" AS "C" ON "T"."TokenHash" = "C"."ReplacedByTokenHash"
+                WHERE "T"."UserId" = {userId}
             )
             UPDATE "RefreshTokens" SET "RevokedAtUtc" = {now}
             WHERE "Id" IN (SELECT "Id" FROM "Chain") AND "RevokedAtUtc" IS NULL

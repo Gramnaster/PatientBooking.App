@@ -802,6 +802,32 @@ public sealed class PasswordLoginSessionEndpointTests(BookingEndpointTestFixture
         );
     }
 
+    [Fact]
+    public async Task LogoutAsync_AnotherUsersRotatedToken_LeavesTheirSessionAlive()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        (HttpClient ownerClient, _, string email) = await fixture.CreatePatientClientWithEmailAsync(
+            "Logout",
+            "Owner",
+            ct
+        );
+        ownerClient.Dispose();
+        (HttpClient otherClient, _, _) = await fixture.CreatePatientClientWithEmailAsync("Logout", "Other", ct);
+        using HttpClient other = otherClient;
+        LoginResponseDto first = await LoginAsync(email, ct);
+        LoginResponseDto second = await RotateAsync(first.RefreshToken!, ct);
+
+        using HttpResponseMessage logout = await other.PostAsJsonAsync(
+            "/api/Auth/logout",
+            new RefreshTokenRequestDto { RefreshToken = first.RefreshToken! },
+            ct
+        );
+        using HttpResponseMessage refresh = await RefreshAsync(second.RefreshToken!, ct);
+
+        Assert.Equal(HttpStatusCode.NoContent, logout.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, refresh.StatusCode);
+    }
+
     // The tracked rows stand for a refresh that read its token just before the password was reset.
     [Fact]
     public async Task RefreshSessionAsync_ReadBeforePasswordReset_LeavesTheNextLoginAlive()
