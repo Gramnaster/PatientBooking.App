@@ -132,6 +132,7 @@ internal sealed class WaitlistScenario
             ),
         ];
         Assert.Equal(winners.Order(), offered.Select(item => item.Change.BookingId).Order());
+        Assert.All(offered, item => Assert.Equal("Scheduled", item.Change.Status));
         Assert.All(offered, item => Assert.Equal("Scheduled", item.StoredStatus));
 
         // The whole expected set, so an event a loser published is caught even when nothing won.

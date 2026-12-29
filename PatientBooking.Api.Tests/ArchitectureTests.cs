@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using ArchUnitNET.Domain;
 using ArchUnitNET.Fluent;
@@ -213,6 +214,24 @@ public sealed class ArchitectureTests
         Assert.True(graph.Count >= 5, $"Expected at least the five layer projects, found {graph.Count}.");
         Assert.Null(FindCycle(graph));
         Assert.DoesNotContain(graph, edge => edge.Value.Contains("PatientBooking.Api", StringComparer.Ordinal));
+    }
+
+    // CI names test projects one by one, so a new one would otherwise be skipped silently.
+    [Fact]
+    public void CiWorkflow_SolutionTestProjects_EachHaveADotnetTestLine()
+    {
+        string root = FindSolutionRoot();
+        string workflow = File.ReadAllText(Path.Combine(root, ".github", "workflows", "ci-cd.yml"));
+        List<string> testProjects =
+        [
+            .. ReadSolutionProjects(root).Where(name => name.EndsWith("Tests", StringComparison.Ordinal)),
+        ];
+
+        Assert.NotEmpty(testProjects);
+        Assert.All(
+            testProjects,
+            name => Assert.Matches($@"dotnet test --project {Regex.Escape(name)}(\s|$)", workflow)
+        );
     }
 
     [Fact]
@@ -435,6 +454,9 @@ public sealed class ArchitectureTests
 
     // Production projects listed in the solution file; reading the list there means a missing .csproj fails loudly instead of vanishing.
     private static List<string> ReadSolutionProductionProjects(string root) =>
+        [.. ReadSolutionProjects(root).Where(name => !NonProductionProjects.Contains(name, StringComparer.Ordinal))];
+
+    private static List<string> ReadSolutionProjects(string root) =>
         [
             .. XDocument
                 .Load(Path.Combine(root, SolutionFileName))
@@ -444,7 +466,7 @@ public sealed class ArchitectureTests
                         ((string?)project.Attribute("Path") ?? string.Empty).Replace('\\', '/').Split('/')[^1]
                     )
                 )
-                .Where(name => name.Length > 0 && !NonProductionProjects.Contains(name, StringComparer.Ordinal)),
+                .Where(name => name.Length > 0),
         ];
 
     // ReferenceOutputAssembly="false" edges (the AppHost → Api launch edge) are not code dependencies.

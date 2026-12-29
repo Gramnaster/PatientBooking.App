@@ -55,6 +55,17 @@ public sealed class BookingTransitionRaceTests(ConformanceFixture fixture)
                     patient.Email
                 )
             );
+            // A check-in winner leaves no DeletedAtUtc to match, so a losing cancel's email shows only in the total.
+            Assert.Equal(
+                winners.Count(w => string.Equals(w.Status, "Cancelled", StringComparison.Ordinal)),
+                await fixture.Database.CountAsync(
+                    """
+                    SELECT count(*) FROM "EmailOutboxMessages"
+                    WHERE "Recipient" = $1 AND "Kind" = 'BookingCancellation'
+                    """,
+                    patient.Email
+                )
+            );
         }
 
         TestContext.Current.TestOutputHelper?.WriteLine(

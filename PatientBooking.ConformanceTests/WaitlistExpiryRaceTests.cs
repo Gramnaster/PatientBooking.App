@@ -13,7 +13,7 @@ public sealed class WaitlistExpiryRaceTests(ExpiryHost host) : IClassFixture<Exp
     private const int BatchAttempts = 3;
 
     private static readonly int BatchesPerOrder = Math.Max(1, RaceRequests.Repeats / 10);
-    private static readonly TimeSpan MinimumRemaining = TimeSpan.FromSeconds(6);
+    private static readonly TimeSpan MinimumRemaining = TimeSpan.FromSeconds(8);
 
     private readonly ConformanceFixture fixture = host.Fixture;
     private int nextDay;
