@@ -1,4 +1,6 @@
+using System.Buffers.Text;
 using System.Security.Claims;
+using System.Security.Cryptography;
 using System.Text;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
@@ -6,7 +8,9 @@ using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
 using PatientBooking.Api.Application.Abstractions.Email;
 using PatientBooking.Api.Application.Abstractions.Persistence;
+using PatientBooking.Api.Application.Errors;
 using PatientBooking.Api.Common.Models.Config;
+using PatientBooking.Api.Common.Results;
 using PatientBooking.Api.Domain;
 
 namespace PatientBooking.Api.Application.Features.Auth.Common;
@@ -16,10 +20,12 @@ public sealed class TokenIssuer(
     IPatientBookingDbContext patientBookingDbContext,
     IOptions<JwtSettings> jwtOptions,
     ILoginNotificationSender loginNotificationSender,
+    RefreshTokenRevoker refreshTokenRevoker,
     TimeProvider clock
 )
 {
     private const int PendingTokenMinutes = 5;
+    private const string StampHashClaim = "stamp_hash";
 
     private string PendingAudience => $"{jwtOptions.Value.Audience}:2fa-pending";
 
@@ -61,13 +67,15 @@ public sealed class TokenIssuer(
         new() { RequiresTwoFactor = true, PendingToken = CreatePendingToken(user) };
 
     // No roles / email claims - this token proves "first factor (password or Google) passed for this userId"
-    // and nothing else, so the 2FA login slice only trusts its "sub" claim
+    // and nothing else, so the 2FA login slice only trusts its "sub" claim and the stamp hash that binds it
     private string CreatePendingToken(ApplicationUser user)
     {
         List<Claim> claims =
         [
             new Claim(JwtRegisteredClaimNames.Sub, user.Id),
             new Claim(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString()),
+            // Hashed, because a JWT payload is readable and the raw stamp keys Identity's tokens.
+            new Claim(StampHashClaim, HashStamp(user.SecurityStamp!)),
         ];
 
         var securityKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtOptions.Value.Key));
@@ -85,8 +93,11 @@ public sealed class TokenIssuer(
         return new JsonWebTokenHandler().CreateToken(tokenDescriptor);
     }
 
-    // Null when the pending token is forged, expired, or missing its subject.
-    public async Task<string?> ValidatePendingTokenAsync(string pendingToken, CancellationToken ct)
+    // Null when the pending token is forged, expired, or missing its subject or stamp hash.
+    public async Task<(string UserId, string StampHash)?> ValidatePendingTokenAsync(
+        string pendingToken,
+        CancellationToken ct
+    )
     {
         // Validates signature/issuer/audience/lifetime the same way JwtBearer would; a forged or expired token fails before any user lookup.
         TokenValidationParameters validationParameters = new()
@@ -110,10 +121,22 @@ public sealed class TokenIssuer(
             MapInboundClaims = false
         }.ValidateTokenAsync(pendingToken, validationParameters);
 
-        return validationResult.IsValid
-            ? validationResult.ClaimsIdentity.FindFirst(JwtRegisteredClaimNames.Sub)?.Value
-            : null;
+        if (!validationResult.IsValid)
+        {
+            return null;
+        }
+
+        var userId = validationResult.ClaimsIdentity.FindFirst(JwtRegisteredClaimNames.Sub)?.Value;
+        var stampHash = validationResult.ClaimsIdentity.FindFirst(StampHashClaim)?.Value;
+        return userId is null || stampHash is null ? null : (userId, stampHash);
     }
+
+    // False once a password reset, 2FA change, or deletion has replaced the stamp the first factor saw.
+    public static bool MatchesStamp(ApplicationUser user, string stampHash) =>
+        user.SecurityStamp is { } stamp && CryptographicOperations.FixedTimeEquals(
+            Encoding.UTF8.GetBytes(HashStamp(stamp)),
+            Encoding.UTF8.GetBytes(stampHash)
+        );
 
     public RefreshToken IssueRefreshToken(string userId, string rawToken, DateTimeOffset sessionExpiresAtUtc) =>
         RefreshToken.Issue(
@@ -125,23 +148,41 @@ public sealed class TokenIssuer(
         );
 
     // Fresh session: access token, a refresh token starting a new absolute window, and a login notification.
-    public async Task<LoginResponseDto> IssueTokenPairAsync(
+    public async Task<Outcome<LoginResponseDto>> IssueTokenPairAsync(
         ApplicationUser user,
         string ipAddress,
         CancellationToken ct
     )
     {
-        var accessToken = await CreateAccessTokenAsync(user, ct);
         var rawRefreshToken = RefreshTokenSecrets.GenerateRawToken();
+        await using var transaction = await patientBookingDbContext.Database.BeginTransactionAsync(ct);
 
+        // A reset, 2FA change, or deletion since the credential check already revoked every session.
+        var liveStamp = await refreshTokenRevoker.LockUserSessionsAsync(user.Id, ct);
+        if (liveStamp is null || !string.Equals(liveStamp, user.SecurityStamp, StringComparison.Ordinal))
+        {
+            return AuthErrors.InvalidCredentials;
+        }
+
+        // After the check, because a deleted employee has no role left to resolve.
+        var accessToken = await CreateAccessTokenAsync(user, ct);
         var sessionExpiresAtUtc = clock.GetUtcNow().AddDays(jwtOptions.Value.AbsoluteRefreshSessionDurationInDays);
         patientBookingDbContext.RefreshTokens.Add(IssueRefreshToken(user.Id, rawRefreshToken, sessionExpiresAtUtc));
         await patientBookingDbContext.SaveChangesAsync(ct);
+        await transaction.CommitAsync(ct);
 
+        // After the commit, so SMTP never holds the user lock.
         await loginNotificationSender.SendLoginNotificationAsync(user, ipAddress, clock.GetUtcNow(), ct);
 
-        return new LoginResponseDto { Token = accessToken, RefreshToken = rawRefreshToken };
+        return new Success<LoginResponseDto>(new LoginResponseDto
+        {
+            Token = accessToken,
+            RefreshToken = rawRefreshToken
+        });
     }
+
+    private static string HashStamp(string securityStamp) =>
+        Base64Url.EncodeToString(SHA256.HashData(Encoding.UTF8.GetBytes(securityStamp)));
 
     private async Task<string> ResolveRoleAsync(string userId, CancellationToken ct)
     {

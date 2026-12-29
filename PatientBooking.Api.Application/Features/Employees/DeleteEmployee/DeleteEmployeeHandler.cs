@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using PatientBooking.Api.Application.Abstractions.Persistence;
 using PatientBooking.Api.Application.Abstractions.Realtime;
 using PatientBooking.Api.Application.Errors;
+using PatientBooking.Api.Application.Features.Auth.Common;
 using PatientBooking.Api.Common.Results;
 using PatientBooking.Api.Domain;
 
@@ -12,6 +13,7 @@ public sealed class DeleteEmployeeHandler(
     UserManager<ApplicationUser> userManager,
     IPatientBookingDbContext patientBookingDbContext,
     IUserConnectionRevoker connectionRevoker,
+    RefreshTokenRevoker refreshTokenRevoker,
     TimeProvider clock
 )
 {
@@ -42,12 +44,7 @@ public sealed class DeleteEmployeeHandler(
         if (!updateResult.Succeeded)
             return EmployeeErrors.IdentityRejected(updateResult.Errors);
 
-        var tokens = await patientBookingDbContext
-            .RefreshTokens
-            .Where(t => t.UserId == user.Id && t.RevokedAtUtc == null)
-            .ToListAsync(ct);
-        foreach (var token in tokens)
-            token.Revoke(now);
+        await refreshTokenRevoker.RevokeAllActiveAsync(user.Id, ct);
 
         employee.UpdatedAtUtc = now;
         employee.DeletedAtUtc = now;

@@ -62,7 +62,7 @@ public sealed class LoginHandler(
             return new Success<LoginResponseDto>(tokenIssuer.CreateTwoFactorChallenge(user));
         }
 
-        return new Success<LoginResponseDto>(await tokenIssuer.IssueTokenPairAsync(user, ipAddress, ct));
+        return await tokenIssuer.IssueTokenPairAsync(user, ipAddress, ct);
     }
 
     // Identity skips the password check for an unconfirmed account, so lockout accounting happens here.

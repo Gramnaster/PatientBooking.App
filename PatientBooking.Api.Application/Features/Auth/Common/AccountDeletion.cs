@@ -39,17 +39,27 @@ public sealed class AccountDeletion(
         user.LockoutEnabled = true;
         user.LockoutEnd = DateTimeOffset.MaxValue;
 
+        // One transaction, so a failure never leaves a deleted account with a live session or an old stamp.
+        await using var transaction = await patientBookingDbContext.Database.BeginTransactionAsync(ct);
+
         IdentityResult updateResult = await userManager.UpdateAsync(user);
         if (!updateResult.Succeeded)
         {
             return AuthErrors.IdentityRejected(updateResult.Errors);
         }
 
+        IdentityResult stampResult = await userManager.UpdateSecurityStampAsync(user);
+        if (!stampResult.Succeeded)
+        {
+            return AuthErrors.IdentityRejected(stampResult.Errors);
+        }
+
+        // A client disconnect must not cancel a mandatory revocation.
+        await refreshTokenRevoker.RevokeAllActiveAsync(user.Id, CancellationToken.None);
+        await transaction.CommitAsync(CancellationToken.None);
+
         // The deletion is committed, so the request token must not skip this.
         await connectionRevoker.RevokeUserConnectionsAsync(user.Id, CancellationToken.None);
-        await userManager.UpdateSecurityStampAsync(user);
-        await refreshTokenRevoker.RevokeAllActiveAsync(user.Id, ct);
-
         return Success.Instance;
     }
 

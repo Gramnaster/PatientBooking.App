@@ -17,7 +17,7 @@ internal sealed class TwoFactorLoginEndpoint : IEndpoint
             .WithName("TwoFactorLogin")
             .WithSummary("Completes a two-factor sign-in with the pending token (as Bearer) and a code.")
             .WithDescription(
-                "Verifies the authenticator or recovery code against the pending two-factor token supplied in the Authorization: Bearer header and issues a full token pair. Returns 400 on validation errors, 401 on missing Bearer pending token, invalid pending session (auth.two-factor-session-invalid), or invalid code (auth.invalid-two-factor-code), and 403 when the account is locked (auth.account-locked)."
+                "Verifies the authenticator or recovery code against the pending two-factor token supplied in the Authorization: Bearer header and issues a full token pair. Returns 400 on validation errors, 401 on missing Bearer pending token, invalid pending session, including one issued before the account's security state changed (auth.two-factor-session-invalid), invalid code (auth.invalid-two-factor-code), or a change to that state while the sign-in completes (auth.invalid-credentials), and 403 when the account is locked (auth.account-locked)."
             )
             .WithTags("Auth")
             .ProducesValidationProblem()

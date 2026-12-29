@@ -282,6 +282,7 @@ public sealed class ArchitectureTests
     [InlineData("""SELECT "Value" FROM generate_series(1, 5) AS "G" """)]
     [InlineData("""SELECT "Id" FROM "Bookings" ORDER BY "Id" NULLS LAST FETCH FIRST 5 ROWS ONLY""")]
     [InlineData("""SELECT CASE WHEN "Id" > 1 THEN 1 ELSE 2 END AS "Flag" FROM "Bookings" """)]
+    [InlineData("""WITH RECURSIVE "Chain" AS (SELECT "Id" FROM "Bookings") SELECT "Id" FROM "Chain" """)]
     public void Scan_FullyQuotedStatement_ReportsNoViolations(string sql)
     {
         Assert.Empty(StaticSqlScanner.Scan(sql));

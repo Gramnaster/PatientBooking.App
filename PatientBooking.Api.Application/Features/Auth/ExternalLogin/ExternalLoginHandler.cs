@@ -63,7 +63,7 @@ public sealed class ExternalLoginHandler(
         }
 
         var ipAddress = currentUser.IpAddress ?? "Unknown";
-        return new Success<LoginResponseDto>(await tokenIssuer.IssueTokenPairAsync(user, ipAddress, ct));
+        return await tokenIssuer.IssueTokenPairAsync(user, ipAddress, ct);
     }
 
     private async Task<Outcome<ApplicationUser>> FindOrCreateGoogleUserAsync(

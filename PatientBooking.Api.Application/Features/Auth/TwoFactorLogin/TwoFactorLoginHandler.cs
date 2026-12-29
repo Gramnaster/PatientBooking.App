@@ -20,16 +20,22 @@ public sealed class TwoFactorLoginHandler(
     {
         var ipAddress = currentUser.IpAddress ?? "unknown";
 
-        string? userId = await tokenIssuer.ValidatePendingTokenAsync(pendingToken, ct);
-        if (userId is null)
+        var pending = await tokenIssuer.ValidatePendingTokenAsync(pendingToken, ct);
+        if (pending is null)
         {
             return AuthErrors.TwoFactorSessionExpired;
         }
 
+        var (userId, stampHash) = pending.Value;
         var user = await userManager.FindByIdAsync(userId);
         if (user is null)
         {
             return AuthErrors.TwoFactorSessionUserMissing;
+        }
+
+        if (!TokenIssuer.MatchesStamp(user, stampHash))
+        {
+            return AuthErrors.TwoFactorSessionExpired;
         }
 
         if (await userManager.IsLockedOutAsync(user))
@@ -52,6 +58,6 @@ public sealed class TwoFactorLoginHandler(
         }
 
         await userManager.ResetAccessFailedCountAsync(user);
-        return new Success<LoginResponseDto>(await tokenIssuer.IssueTokenPairAsync(user, ipAddress, ct));
+        return await tokenIssuer.IssueTokenPairAsync(user, ipAddress, ct);
     }
 }

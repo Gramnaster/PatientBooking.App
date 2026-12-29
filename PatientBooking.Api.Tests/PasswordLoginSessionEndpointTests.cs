@@ -11,10 +11,12 @@ using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
 using PatientBooking.Api.Application.Features.Auth.Common;
 using PatientBooking.Api.Application.Features.Auth.Login;
+using PatientBooking.Api.Application.Features.Auth.RefreshSession;
 using PatientBooking.Api.Application.Features.Auth.Register;
 using PatientBooking.Api.Application.Features.Auth.ResetPassword;
 using PatientBooking.Api.Application.Features.Auth.TwoFactorSetup;
 using PatientBooking.Api.Common.Models.Config;
+using PatientBooking.Api.Common.Results;
 using PatientBooking.Api.Domain;
 using PatientBooking.Api.Infrastructure.Persistence;
 using PatientBooking.Api.Tests.Infrastructure;
@@ -29,6 +31,7 @@ public sealed class PasswordLoginSessionEndpointTests(BookingEndpointTestFixture
     private const string SessionsRoute = "/api/Auth/sessions";
     private const string DisableTwoFactorRoute = "/api/Auth/2fa/disable";
     private const string SetupRoute = "/api/Auth/2fa/setup";
+    private const string ReplacementPassword = "a brand new long passphrase 9271";
 
     [Fact]
     public async Task LoginAsync_ValidPassword_IssuesRefreshTokenStoredOnlyAsHash()
@@ -624,6 +627,257 @@ public sealed class PasswordLoginSessionEndpointTests(BookingEndpointTestFixture
             "auth.two-factor-session-invalid",
             ct
         );
+    }
+
+    [Fact]
+    public async Task TwoFactorLoginAsync_PendingTokenFromBeforePasswordReset_ReturnsUnauthorized()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        (string email, _) = await CreateTwoFactorSessionAsync(ct);
+        LoginResponseDto challenge = await LoginForChallengeAsync(email, ct);
+        await ResetPasswordAsync(email, ct);
+
+        using HttpResponseMessage response = await PostTwoFactorLoginAsync(
+            challenge.PendingToken!,
+            await CurrentTotpAsync(email, ct),
+            ct
+        );
+
+        await ProblemDetailsAssertions.AssertProblemAsync(
+            response,
+            HttpStatusCode.Unauthorized,
+            "auth.two-factor-session-invalid",
+            ct
+        );
+    }
+
+    [Fact]
+    public async Task TwoFactorLoginAsync_PendingTokenAfterAWrongCode_StillIssuesSession()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        (string email, _) = await CreateTwoFactorSessionAsync(ct);
+        LoginResponseDto challenge = await LoginForChallengeAsync(email, ct);
+        using HttpResponseMessage wrong = await PostTwoFactorLoginAsync(challenge.PendingToken!, "not-a-code", ct);
+
+        using HttpResponseMessage response = await PostTwoFactorLoginAsync(
+            challenge.PendingToken!,
+            await CurrentTotpAsync(email, ct),
+            ct
+        );
+
+        Assert.Equal(HttpStatusCode.Unauthorized, wrong.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        LoginResponseDto session = (await response.Content.ReadFromJsonAsync<LoginResponseDto>(ct))!;
+        Assert.False(string.IsNullOrEmpty(session.Token));
+        Assert.False(string.IsNullOrEmpty(session.RefreshToken));
+    }
+
+    [Fact]
+    public async Task TwoFactorLoginAsync_PendingTokenWithoutStampHash_ReturnsUnauthorized()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        (string email, _) = await CreateTwoFactorSessionAsync(ct);
+        JwtSettings settings = fixture.Services.GetRequiredService<IOptions<JwtSettings>>().Value;
+        string unbound;
+        await using (AsyncServiceScope scope = fixture.Services.CreateAsyncScope())
+        {
+            UserManager<ApplicationUser> userManager = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+            unbound = new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor
+            {
+                Issuer = settings.Issuer,
+                Audience = $"{settings.Audience}:2fa-pending",
+                Expires = TimeProvider.System.GetUtcNow().UtcDateTime.AddMinutes(5),
+                Claims = new Dictionary<string, object>
+                {
+                    [JwtRegisteredClaimNames.Sub] = (await userManager.FindByEmailAsync(email))!.Id,
+                },
+                SigningCredentials = new SigningCredentials(
+                    new SymmetricSecurityKey(Encoding.UTF8.GetBytes(settings.Key)),
+                    SecurityAlgorithms.HmacSha256
+                ),
+            });
+        }
+
+        using HttpResponseMessage response = await PostTwoFactorLoginAsync(
+            unbound,
+            await CurrentTotpAsync(email, ct),
+            ct
+        );
+
+        await ProblemDetailsAssertions.AssertProblemAsync(
+            response,
+            HttpStatusCode.Unauthorized,
+            "auth.two-factor-session-invalid",
+            ct
+        );
+    }
+
+    // The stale copy stands for a login that passed its credential check just before a reset or deletion.
+    [Fact]
+    public async Task IssueTokenPairAsync_SecurityStampChangedAfterLoad_RefusesAndInsertsNoRow()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        (HttpClient registeredClient, string userId) = await fixture.CreatePatientClientAsync("Stale", "Stamp", ct);
+        registeredClient.Dispose();
+        await using AsyncServiceScope login = fixture.Services.CreateAsyncScope();
+        ApplicationUser stale = (await login
+            .ServiceProvider
+            .GetRequiredService<UserManager<ApplicationUser>>()
+            .FindByIdAsync(userId))!;
+        await using (AsyncServiceScope other = fixture.Services.CreateAsyncScope())
+        {
+            UserManager<ApplicationUser> userManager = other.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+            await userManager.UpdateSecurityStampAsync((await userManager.FindByIdAsync(userId))!);
+        }
+
+        int before = await CountRefreshTokensAsync(userId, activeOnly: false, ct);
+
+        Outcome<LoginResponseDto> outcome = await login
+            .ServiceProvider
+            .GetRequiredService<TokenIssuer>()
+            .IssueTokenPairAsync(stale, "127.0.0.1", ct);
+
+        UnauthorizedError refused = Assert.IsType<UnauthorizedError>(outcome.Value);
+        Assert.Equal("auth.invalid-credentials", refused.Code);
+        Assert.Equal(before, await CountRefreshTokensAsync(userId, activeOnly: false, ct));
+    }
+
+    [Fact]
+    public async Task DeleteAccountAsync_ConfirmedPassword_LeavesNoActiveRefreshToken()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        (HttpClient client, string userId, string email) = await fixture.CreatePatientClientWithEmailAsync(
+            "Delete",
+            "Sessions",
+            ct
+        );
+        using HttpClient caller = client;
+        LoginResponseDto second = await LoginAsync(email, ct);
+        using HttpRequestMessage request = new(HttpMethod.Delete, new Uri("/api/Auth/account", UriKind.Relative))
+        {
+            Content = JsonContent.Create(new { password = BookingEndpointTestFixture.PatientPassword }),
+        };
+
+        using HttpResponseMessage delete = await caller.SendAsync(request, ct);
+        using HttpResponseMessage refresh = await RefreshAsync(second.RefreshToken!, ct);
+
+        Assert.Equal(HttpStatusCode.NoContent, delete.StatusCode);
+        Assert.Equal(0, await CountRefreshTokensAsync(userId, activeOnly: true, ct));
+        await ProblemDetailsAssertions.AssertProblemAsync(
+            refresh,
+            HttpStatusCode.Forbidden,
+            "auth.invalid-refresh-token",
+            ct
+        );
+    }
+
+    [Fact]
+    public async Task LogoutAsync_TokenRotatedTwiceSince_RefusesTheCurrentToken()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        (HttpClient registeredClient, _, string email) = await fixture.CreatePatientClientWithEmailAsync(
+            "Logout",
+            "Chain",
+            ct
+        );
+        registeredClient.Dispose();
+        LoginResponseDto first = await LoginAsync(email, ct);
+        LoginResponseDto second = await RotateAsync(first.RefreshToken!, ct);
+        LoginResponseDto third = await RotateAsync(second.RefreshToken!, ct);
+        using HttpClient client = CreateBearerClient(third.Token!);
+
+        using HttpResponseMessage logout = await client.PostAsJsonAsync(
+            "/api/Auth/logout",
+            new RefreshTokenRequestDto { RefreshToken = first.RefreshToken! },
+            ct
+        );
+        using HttpResponseMessage refresh = await RefreshAsync(third.RefreshToken!, ct);
+
+        Assert.Equal(HttpStatusCode.NoContent, logout.StatusCode);
+        await ProblemDetailsAssertions.AssertProblemAsync(
+            refresh,
+            HttpStatusCode.Forbidden,
+            "auth.invalid-refresh-token",
+            ct
+        );
+    }
+
+    // The tracked rows stand for a refresh that read its token just before the password was reset.
+    [Fact]
+    public async Task RefreshSessionAsync_ReadBeforePasswordReset_LeavesTheNextLoginAlive()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        (HttpClient registeredClient, _, string email) = await fixture.CreatePatientClientWithEmailAsync(
+            "Stale",
+            "Refresh",
+            ct
+        );
+        registeredClient.Dispose();
+        LoginResponseDto before = await LoginAsync(email, ct);
+        await using AsyncServiceScope stale = fixture.Services.CreateAsyncScope();
+        string hash = HashToken(before.RefreshToken!);
+        await stale
+            .ServiceProvider
+            .GetRequiredService<PatientBookingDbContext>()
+            .RefreshTokens
+            .Include(t => t.User)
+            .SingleAsync(t => t.TokenHash == hash, ct);
+        await ResetPasswordAsync(email, ct);
+        using HttpClient client = fixture.CreateClient();
+        using HttpResponseMessage login = await client.PostAsJsonAsync(
+            "/api/Auth/login",
+            new LoginUserDto { Email = email, Password = ReplacementPassword },
+            ct
+        );
+        login.EnsureSuccessStatusCode();
+        LoginResponseDto after = (await login.Content.ReadFromJsonAsync<LoginResponseDto>(ct))!;
+
+        Outcome<LoginResponseDto> outcome = await stale
+            .ServiceProvider
+            .GetRequiredService<RefreshSessionHandler>()
+            .HandleAsync(before.RefreshToken!, ct);
+        using HttpResponseMessage refresh = await RefreshAsync(after.RefreshToken!, ct);
+
+        ForbiddenError refused = Assert.IsType<ForbiddenError>(outcome.Value);
+        Assert.Equal("auth.invalid-refresh-token", refused.Code);
+        Assert.Equal(HttpStatusCode.OK, refresh.StatusCode);
+    }
+
+    private async Task<LoginResponseDto> RotateAsync(string refreshToken, CancellationToken ct)
+    {
+        using HttpResponseMessage response = await RefreshAsync(refreshToken, ct);
+        response.EnsureSuccessStatusCode();
+        return (await response.Content.ReadFromJsonAsync<LoginResponseDto>(ct))!;
+    }
+
+    private async Task<int> CountRefreshTokensAsync(string userId, bool activeOnly, CancellationToken ct)
+    {
+        await using PatientBookingDbContext db = fixture.CreateRawDbContext();
+        return await db.RefreshTokens.CountAsync(
+            t => t.UserId == userId && (!activeOnly || t.RevokedAtUtc == null),
+            ct
+        );
+    }
+
+    private async Task ResetPasswordAsync(string email, CancellationToken ct)
+    {
+        ResetPasswordDto reset;
+        await using (AsyncServiceScope scope = fixture.Services.CreateAsyncScope())
+        {
+            UserManager<ApplicationUser> userManager = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+            ApplicationUser user = (await userManager.FindByEmailAsync(email))!;
+            string token = await userManager.GeneratePasswordResetTokenAsync(user);
+            reset = new ResetPasswordDto
+            {
+                UserId = user.Id,
+                Token = Base64UrlEncoder.Encode(Encoding.UTF8.GetBytes(token)),
+                NewPassword = ReplacementPassword,
+            };
+        }
+
+        using HttpClient client = fixture.CreateClient();
+        using HttpResponseMessage response = await client.PostAsJsonAsync("/api/Auth/reset-password", reset, ct);
+        response.EnsureSuccessStatusCode();
     }
 
     private async Task<(string Email, string UserId)> RegisterUnconfirmedAsync(CancellationToken ct)

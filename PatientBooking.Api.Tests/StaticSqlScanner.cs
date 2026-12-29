@@ -204,6 +204,7 @@ internal static partial class StaticSqlScanner
             "LOCKED" => Is(previous, "SKIP"),
             "ROWS" => Is(next, "ONLY") || Is(next, "BETWEEN") || Is(next, "WITH"),
             "ONLY" => Is(previous, "ROWS") || Is(previous, "ROW"),
+            "RECURSIVE" => Is(previous, "WITH"),
             "FIRST" or "LAST" => Is(previous, "NULLS") || Is(previous, "FETCH"),
             "DEFAULT" => Is(next, "VALUES") || previous is "=" or "," or "(",
             "ALL" => Is(previous, "UNION") || Is(previous, "INTERSECT") || Is(previous, "EXCEPT") || next == "(",

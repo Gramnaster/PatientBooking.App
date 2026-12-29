@@ -73,7 +73,7 @@ public sealed class PasskeyLoginHandler(
         }
 
         var ipAddress = currentUser.IpAddress ?? "unknown";
-        return new Success<LoginResponseDto>(await tokenIssuer.IssueTokenPairAsync(user, ipAddress, ct));
+        return await tokenIssuer.IssueTokenPairAsync(user, ipAddress, ct);
     }
 
     private UnauthorizedError Reject(string reason)
