@@ -1,0 +1,186 @@
+# Local load rig only. Run it through perf/run.py, which generates every required value in memory.
+# Images and settings follow ../docker-compose.yml, which stays the only deploy source.
+name: patientbooking-perf
+
+services:
+  postgres:
+    image: postgres:18.7-alpine
+    mem_limit: 768m
+    # pg_stat_statements needs a server start option, so it lives here and not in the deploy file.
+    command: ["postgres", "-c", "shared_preload_libraries=pg_stat_statements"]
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      POSTGRES_DB: PatientBookingDb
+    volumes:
+      - postgres-data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$$POSTGRES_USER\" -d PatientBookingDb"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 20s
+
+  rabbitmq:
+    image: rabbitmq:4.3.4-management-alpine
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:?set RABBITMQ_USER}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?set RABBITMQ_PASSWORD}
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+    healthcheck:
+      test: rabbitmq-diagnostics check_port_connectivity
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+  valkey:
+    image: valkey/valkey:9.2.2-alpine
+    mem_limit: 256m
+    command:
+      - valkey-server
+      - --requirepass
+      - ${VALKEY_PASSWORD:?set VALKEY_PASSWORD}
+      - --maxmemory
+      - 128mb
+      - --maxmemory-policy
+      - allkeys-lru
+      - --save
+      - ""
+      - --appendonly
+      - "no"
+    environment:
+      REDISCLI_AUTH: ${VALKEY_PASSWORD:?set VALKEY_PASSWORD}
+    healthcheck:
+      test: ["CMD-SHELL", "valkey-cli ping | grep -q PONG"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  kafka:
+    image: apache/kafka:4.4.0
+    mem_limit: 1g
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://localhost:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      KAFKA_HEAP_OPTS: -Xmx512M -Xms256M
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 > /dev/null 2>&1"]
+      interval: 10s
+      timeout: 15s
+      retries: 20
+      start_period: 30s
+
+  smtp4dev:
+    image: rnwood/smtp4dev
+
+  migrator:
+    image: ${API_IMAGE:?set API_IMAGE}
+    profiles: ["tools"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ConnectionStrings__PatientBookingDbConnectionString: "Host=postgres;Port=5432;Database=PatientBookingDb;Username=${POSTGRES_USER};Password=${POSTGRES_PASSWORD}"
+      JwtSettings__Key: ${JWT_SETTINGS_KEY:?set JWT_SETTINGS_KEY}
+      LookupProtection__Key: ${LOOKUP_PROTECTION_KEY:?set LOOKUP_PROTECTION_KEY}
+    entrypoint: ["dotnet", "PatientBooking.Api.dll", "--migrate"]
+
+  api:
+    image: ${API_IMAGE:?set API_IMAGE}
+    mem_limit: 768m
+    # 0 means no limit. Set PERF_API_CPUS=2 to give the API the VPS's CPU count.
+    cpus: ${PERF_API_CPUS:-0}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      valkey:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ConnectionStrings__PatientBookingDbConnectionString: "Host=postgres;Port=5432;Database=PatientBookingDb;Username=${POSTGRES_USER};Password=${POSTGRES_PASSWORD}"
+      JwtSettings__Key: ${JWT_SETTINGS_KEY:?set JWT_SETTINGS_KEY}
+      LookupProtection__Key: ${LOOKUP_PROTECTION_KEY:?set LOOKUP_PROTECTION_KEY}
+      App__PublicBaseUrl: https://public.test
+      EmailSettings__SmtpHost: smtp4dev
+      EmailSettings__SmtpPort: 25
+      EmailSettings__Username: ""
+      EmailSettings__Password: ""
+      Authentication__Google__ClientId: perf.apps.googleusercontent.com
+      RabbitMq__HostName: rabbitmq
+      RabbitMq__Port: 5672
+      RabbitMq__UserName: ${RABBITMQ_USER}
+      RabbitMq__Password: ${RABBITMQ_PASSWORD}
+      RabbitMq__VirtualHost: /
+      ConnectionStrings__cache: "valkey:6379,password=${VALKEY_PASSWORD}"
+      ConnectionStrings__kafka: "kafka:9092"
+      Kafka__RetentionMs: "-1"
+      Kafka__RetentionBytes: "1073741824"
+      # k6 and the host's published port both reach Kestrel from this subnet, so X-Forwarded-For applies.
+      ForwardedHeaders__TrustedProxies__0: 172.31.247.0/24
+      AdminSeed__Email: ${ADMIN_SEED_EMAIL:?set ADMIN_SEED_EMAIL}
+      AdminSeed__Password: ${ADMIN_SEED_PASSWORD:?set ADMIN_SEED_PASSWORD}
+      AdminSeed__FirstName: Perf
+      AdminSeed__LastName: Admin
+      # The breached-password lookup fails open at once instead of calling the internet.
+      HTTPS_PROXY: http://127.0.0.1:9
+    volumes:
+      - api-keys:/app/keys
+    ports:
+      - "127.0.0.1:${PERF_API_PORT:-18480}:8080"
+
+  k6:
+    image: grafana/k6:2.4.0
+    profiles: ["load"]
+    # Root inside this throwaway container, so the summary can be written to the bind mount on any host.
+    user: "0:0"
+    environment:
+      BASE_URL: http://api:8080
+      SMOKE: ${SMOKE:-}
+      CLINIC_ID: ${CLINIC_ID:-}
+      PATIENTS: ${PATIENTS:-}
+      EMPLOYEES: ${EMPLOYEES:-}
+      PATIENT_PASSWORD: ${PATIENT_PASSWORD:-}
+      EMPLOYEE_PASSWORD: ${EMPLOYEE_PASSWORD:-}
+      DURATION_IDLE: ${DURATION_IDLE:-}
+      DURATION_STEADY: ${DURATION_STEADY:-}
+      DURATION_BURST: ${DURATION_BURST:-}
+      DURATION_DRAIN: ${DURATION_DRAIN:-}
+      VUS_STEADY: ${VUS_STEADY:-}
+      VUS_BURST: ${VUS_BURST:-}
+      RATE_STEADY: ${RATE_STEADY:-}
+      RATE_BURST: ${RATE_BURST:-}
+    volumes:
+      - ./k6:/scripts:ro
+      - ${PERF_RESULTS_DIR:-./results}:/results
+
+volumes:
+  postgres-data:
+  rabbitmq-data:
+  kafka-data:
+  api-keys:
+
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 172.31.247.0/24
