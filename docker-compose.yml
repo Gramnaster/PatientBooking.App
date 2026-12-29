@@ -7,6 +7,8 @@ services:
   postgres:
     image: postgres:18.7-alpine
     restart: unless-stopped
+    # Limits are at least 1.5 times the load-run peak (ADR 016).
+    mem_limit: 768m
     environment:
       POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
@@ -35,6 +37,7 @@ services:
     # docker/dev.compose.yaml, not by re-pulling this tag.
     image: rabbitmq:4.3.4-management-alpine
     restart: unless-stopped
+    # No mem_limit on purpose: changing this service recreates it under a new node name (docs/deployment.md).
     environment:
       RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER}
       RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD}
@@ -60,6 +63,7 @@ services:
     # network. The api fails open to its in-process L1 cache when this is down, so it is service_started.
     image: valkey/valkey:9.2.2-alpine
     restart: unless-stopped
+    mem_limit: 256m
     command:
       - valkey-server
       - --requirepass
@@ -118,6 +122,7 @@ services:
     # Pulled by digest from GHCR (ghcr.io/gramnaster/patientbooking-api@sha256:...), built once by CI.
     image: ${API_IMAGE:?set API_IMAGE}
     restart: unless-stopped
+    mem_limit: 768m
     depends_on:
       # service_healthy (not the default service_started) waits for the healthcheck above to pass
       # before starting the api container - Program.cs's admin-seed block queries the database

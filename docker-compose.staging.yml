@@ -9,6 +9,8 @@ services:
   postgres:
     image: postgres:18.7-alpine
     restart: unless-stopped
+    # Limits match docker-compose.yml. RabbitMQ has none there or here, and for the same reason.
+    mem_limit: 768m
     environment:
       POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
@@ -49,6 +51,7 @@ services:
   valkey:
     image: valkey/valkey:9.2.2-alpine
     restart: unless-stopped
+    mem_limit: 256m
     command:
       - valkey-server
       - --requirepass
@@ -108,6 +111,7 @@ services:
   api-staging:
     image: ${API_IMAGE:?set API_IMAGE}
     restart: unless-stopped
+    mem_limit: 768m
     depends_on:
       postgres:
         condition: service_healthy
