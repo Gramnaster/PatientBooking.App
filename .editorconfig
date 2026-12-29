@@ -145,7 +145,7 @@ dotnet_diagnostic.CA1812.severity = none
 dotnet_diagnostic.MA0048.severity = none
 
 # xUnit v3 requires public test classes, and their fixtures/collections share that accessibility.
-[PatientBooking.Api.Tests/**.cs]
+[{PatientBooking.Api.Tests,PatientBooking.ConformanceTests}/**.cs]
 dotnet_diagnostic.CA1515.severity = none
 
 # BenchmarkDotNet requires public benchmark classes (CA1515) and instance [Benchmark] methods (CA1822).

@@ -1,7 +1,7 @@
 # Phase 13 Execution Plan: Conformance Suite, ReadyToRun & Load Gate
 
 Companion to [phase-13.md](phase-13.md) and [../net11-modernization-handoff.md](../net11-modernization-handoff.md).
-Where this file and `phase-13.md` disagree, this file wins. Written 2026-12-27 at `b9c693e`. Status: Stage A in progress.
+Where this file and `phase-13.md` disagree, this file wins. Written 2026-12-27 at `b9c693e`. Status: Stage A done, Stage B in progress.
 
 ## Starting point (`measured`, 2026-12-27)
 
@@ -20,8 +20,8 @@ Where this file and `phase-13.md` disagree, this file wins. Written 2026-12-27 a
 1. Every operation in `docs/openapi/v1.json` is checked against each role over real HTTP. A new operation fails the suite until
    someone classifies it.
 2. Each error class returns `application/problem+json` with its documented status, and no body leaks a stack trace or personal data.
-3. The 664 existing tests pass, and `v1.json` changes only for `2fa/disable`, `2fa/setup` and `external` (F2, F5, F6, F8).
-   Its new SHA-256 is `a645bf581127f822109325d0aa27c1d2e1bf0c55395880dff47a8b9121d74d75`.
+3. The 664 existing tests pass, and `v1.json` changes only for `2fa/disable`, `2fa/setup`, `external` and `2fa/login`
+   (F2, F5, F6, F8, F9). Its new SHA-256 is `4b0ada2cb6319de9f20a1eab6be06bceb391ca1279348183e25fb652c919677c`.
 4. ReadyToRun ships only with measured numbers for cold start, image size and idle memory, before and after.
 5. The load run gives latency, error rate, SQL per request, drain time and memory from a script anyone can repeat, with 0 responses
    of 5xx and at most 2.5 GiB for the five services at steady load.
@@ -115,20 +115,29 @@ Only **production deployment** (GitHub Required Reviewer), **production database
 | Task | State | Evidence |
 |---|---|---|
 | 0 | Done | 2026-12-27: Docker 29.10.2, both environments ready, all quotas above 89%, 4.6 GiB of RAM free. |
-| 1 | Done, uncommitted | `measured`: the API runs as its own Production process against five containers. 7 of 7 tests twice, and 7 of 7 in Release. About 26 s per run. Linux is untested. `ArchitectureTests` 45 of 45. |
-| 2 | Done, uncommitted | `measured`: 56 of 56 operations classified (14 public, 12 any signed-in user, 8 patient, 11 admin, 11 clinic staff). 67 of 67 tests twice, 32 to 36 s. A deleted row and a wrong class each failed the right test, then were reverted by hash. No authorization defect found. |
-| 3 | Next | Add one case: an employee using their own clinic in the route with another clinic's booking id. |
-| 4 to 13 | Not started | |
+| 1 | Done | `measured`: the API runs as its own Production process against five containers. 7 of 7 tests twice, and 7 of 7 in Release. About 26 s per run. Linux is untested. `ArchitectureTests` 45 of 45. |
+| 2 | Done | `measured`: 56 of 56 operations classified (14 public, 12 any signed-in user, 8 patient, 11 admin, 11 clinic staff). 67 of 67 tests twice, 32 to 36 s. A deleted row and a wrong class each failed the right test, then were reverted by hash. No authorization defect found. |
+| 3 | Done | `measured`: every error class, the forged-address rules, and an employee using another clinic's booking id. 83 of 83 tests in 32 s at that point. |
+| 4 | Done | `measured`: storms, overlaps, and accept, cancel, complete and expiry races against PostgreSQL, Kafka and the hub. Races repeat 20 times by default and `CONFORMANCE_RACE_REPEATS` changes that. The first run failed on purpose for F7. |
+| 5 | Done | Sonnet, Astra and Neon reviewed the suite, then Astra and Neon reviewed the session changes. File hashes showed that no reviewer changed anything. |
+| 6 | Done | `measured`, 10 alternating runs each on the dev PC, median (min to max). `docker start` to ready: 4220 ms (3906 to 4793) without ReadyToRun, 2939 ms (2723 to 3594) with it. First login: 277 and 187 ms. Idle RSS: 229 and 239 MiB. Published for `linux-x64`: 482 and 539 MB. Methods compiled at startup: 20,483 and 6,436. D2 passes, so the `Dockerfile` uses it. |
+| 7 | Done | `measured`: `InvariantGlobalization` stays off. A decomposed `é` typed for an account stored with a composed one signs in with ICU and gets 401 without it, and registering that form creates a second account. Registration accepts only ASCII emails today, so this needed a changed test build. Startup and memory were about the same. |
+| 8 to 13 | Not started | |
 
 ### Findings
 
 | # | Finding | State |
 |---|---|---|
-| F1 | **Defect.** When the breached-password service is slow, registration answers 500 instead of failing open. `HaveIBeenPwnedPasswordChecker` catches `HttpRequestException` and `TaskCanceledException`, but the resilience handler throws Polly's `TimeoutRejectedException` (`measured` on register). Reset password and create employee use the same checker, and an open circuit breaker likely does the same (`inferred`). | Fixed, uncommitted. JP approved on 2026-12-28. A response that stalled after its headers also hung, and one 4 s deadline now covers it. |
-| F2 | `POST /api/Auth/2fa/disable` needs only an access token, while adding a passkey also asks for the current password. A stolen token can therefore switch off the second factor. It works as documented, and changing it changes the contract. | Fixed, uncommitted. JP approved the contract change on 2026-12-28. The route needs `currentPassword`. |
+| F1 | **Defect.** When the breached-password service is slow, registration answers 500 instead of failing open. `HaveIBeenPwnedPasswordChecker` catches `HttpRequestException` and `TaskCanceledException`, but the resilience handler throws Polly's `TimeoutRejectedException` (`measured` on register). Reset password and create employee use the same checker, and an open circuit breaker likely does the same (`inferred`). | Fixed. JP approved on 2026-12-28. A response that stalled after its headers also hung, and one 4 s deadline now covers it. |
+| F2 | `POST /api/Auth/2fa/disable` needs only an access token, while adding a passkey also asks for the current password. A stolen token can therefore switch off the second factor. It works as documented, and changing it changes the contract. | Fixed. JP approved the contract change on 2026-12-28. The route needs `currentPassword`. |
 | F3 | CI runs `dotnet test` on the whole solution, which may now run both container suites at the same time (`inferred`). `--max-parallel-test-modules 1` in the workflow prevents it. | Applied on 2026-12-28 in `.github/workflows/ci-cd.yml` (line 53). Non-production CI edits are now allowed via `Edit`/`Write` while `deploy-production:` stays locked. |
 | F4 | The suite needs well over 1 GiB on top of the running apps. Free RAM fell to between 0.9 and 2 GiB during runs. | Run it with other apps closed |
 | F5 | `GET /api/Auth/2fa/setup` returns the live authenticator key to any access token, even when 2FA is on (`inferred` from source). | Fixed after dual review. Answers 409 `auth.two-factor-already-enabled` while 2FA is on. |
 | F6 | Google sign-in issues a full session without the second factor, even when the account has 2FA on (`inferred` from source). | Fixed after dual review. Google sign-in returns the same pending-token challenge as a password login, and saves no Google link until 2FA is off. Lockout still does not apply to Google, since it guards against password guessing and would let anyone lock the owner out. |
 | F8 | Google sign-in linked to an existing account by email even if that email was never confirmed, and kept its password. Whoever registered the address first could later sign in with it (`inferred` from source). | Fixed with F5 and F6. Linking an unconfirmed account confirms the email, takes Google's names and removes the password, also for accounts linked earlier. An existing account links only for a Gmail or Workspace address (403 `auth.external-link-not-allowed`), because Google vouches for current ownership of those alone. |
-| F7 | A refresh rotation that commits during `RevokeAllActiveAsync` can leave its new token alive (`inferred`). It affects password reset, account deletion and turning 2FA on or off. | Prove it in Task 4 before a fix |
+| F7 | A refresh rotation that commits during `RevokeAllActiveAsync` can leave its new token alive (`inferred`). It affects password reset, account deletion and turning 2FA on or off. | Proven in 100 of 100 repeats, then fixed. Every path that ends or issues a session locks the user row first. |
+| F9 | A login that had passed its password check could still create a session after a reset or 2FA change revoked them all. A pending two-factor token also outlived the change (`inferred`, then covered by a race test). | Fixed. A session is issued only if the security stamp is unchanged, and the pending token carries a hash of that stamp. |
+| F10 | Reusing an idempotency key with a different body returns the first booking in the same clinic, or `409 bookings.slot-unavailable` in another one. The contract does not mention it. | Recorded, not changed |
+| F11 | A JSON body with a missing or mistyped property got a 400 that quoted an internal .NET type name (`measured`, 7 routes in the matrix). | Fixed for every route in the shared problem-details hook. The message no longer names the missing property. |
+| F12 | Logout or a session revoke that raced a refresh reported success while the new token stayed live, and a refresh racing an employee deletion could answer 500. | Fixed, with race tests |
+| F13 | A device whose session was ended remotely signs out every other session on its next refresh, because any revoked token counts as reuse (`inferred` from source). | Recorded, not changed. Older behaviour that fails safe. |
