@@ -43,8 +43,9 @@ registration confirmation, and any future kind):
    responsibility, matching "feature-specific code decides what the email says, shared
    infrastructure decides how it gets delivered."
 2. `EmailOutboxDispatcher` polls pending `EmailOutboxMessages` every five seconds, up to
-   20 per batch, deserializes each row's `Payload` as an `EmailEnvelope`, and publishes
-   through `RabbitMqEmailPublisher`. A row that has passed its (optional) `ExpiresAtUtc`
+   20 per batch, and runs further batches back to back while a batch is full and every row
+   in it was dispatched or expired. It deserializes each row's `Payload` as an
+   `EmailEnvelope` and publishes through `RabbitMqEmailPublisher`. A row that has passed its (optional) `ExpiresAtUtc`
    before being dispatched is marked `ExpiredAtUtc` instead of published - it must never
    be recorded as sent.
 3. `RabbitMqEmailPublisher` opens a channel with publisher confirmations and tracking
@@ -78,7 +79,7 @@ matter when you change either:
 
 | | Email | Workflow |
 |---|---|---|
-| Wake-up | 5 s poll | signal after commit, plus a 5 s heartbeat |
+| Wake-up | 5 s poll, draining full successful batches | signal after commit, plus a 5 s heartbeat |
 | Several replicas | rows are not leased | rows are claimed with `FOR UPDATE SKIP LOCKED` |
 | Retry limit and dead-lettering | broker policy, 3 attempts | queue arguments, 10 attempts |
 | Deduplication | `SentEmailNotifications`, written after sending | `InboxMessageConsumers`, claimed first in the transaction |

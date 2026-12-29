@@ -29,7 +29,13 @@ public sealed class EmailOutboxDispatcher(
         {
             try
             {
-                await DispatchPendingAsync(stoppingToken);
+                // Drain a backlog without waiting for ticks.
+                bool drain;
+                do
+                {
+                    drain = await DispatchPendingAsync(stoppingToken);
+                }
+                while (drain);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -39,7 +45,8 @@ public sealed class EmailOutboxDispatcher(
         while (await timer.WaitForNextTickAsync(stoppingToken));
     }
 
-    private async Task DispatchPendingAsync(CancellationToken ct)
+    // True only when a full batch all left the pending set, so a failing row or broker outage waits for the next tick.
+    private async Task<bool> DispatchPendingAsync(CancellationToken ct)
     {
         await using AsyncServiceScope scope = scopeFactory.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<PatientBookingDbContext>();
@@ -63,6 +70,10 @@ public sealed class EmailOutboxDispatcher(
         {
             await db.SaveChangesAsync(ct);
         }
+
+        return pending.Count == BatchSize && pending.TrueForAll(
+            m => m.DispatchedAtUtc is not null || m.ExpiredAtUtc is not null
+        );
     }
 
     // Mutates the tracked row only; the caller saves the whole batch once.

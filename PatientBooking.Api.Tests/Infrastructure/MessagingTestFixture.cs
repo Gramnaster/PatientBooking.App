@@ -296,7 +296,10 @@ public sealed class MessagingTestFixture : IAsyncLifetime
     // A fully wired ServiceProvider mirroring Program.cs's messaging-relevant registrations.
     // emailOverride lets one test (permanent-send-failure/retry-exhaustion) point SMTP at an
     // unreachable host without disturbing the shared EmailSettings other tests rely on.
-    public ServiceProvider CreateServiceProvider(EmailSettings? emailOverride = null)
+    public ServiceProvider CreateServiceProvider(
+        EmailSettings? emailOverride = null,
+        IEmailEventPublisher? publisherOverride = null
+    )
     {
         EmailSettings effectiveEmail = emailOverride ?? EmailSettings;
         ServiceCollection services = new();
@@ -324,6 +327,10 @@ public sealed class MessagingTestFixture : IAsyncLifetime
         });
         services.AddSingleton<RabbitMqConnectionProvider>();
         services.AddSingleton<IEmailEventPublisher, RabbitMqEmailPublisher>();
+        if (publisherOverride is not null)
+        {
+            services.AddSingleton(publisherOverride);
+        }
 
         services.AddSingleton<EmailDeliveryConsumer>();
         services.AddSingleton<EmailOutboxDispatcher>();
