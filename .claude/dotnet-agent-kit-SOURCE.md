@@ -15,11 +15,10 @@
 
 | Item | Source | Adaptation |
 |---|---|---|
-| `AGENTS.md` | Previous `CLAUDE.md` + IndustrialHinterlands structure | Canonical; every operational rule kept (manual `--migrate`, RabbitMQ outbox, Dokploy runbook, PII protection, solo scope, Roslyn-first). `CLAUDE.md`/`GEMINI.md` became import pointers |
-| `rules/workflow.md` | IndustrialHinterlands | The one short always-on rule for this repo; absorbed the git, hook and priority rules |
+| `AGENTS.md` | Previous `CLAUDE.md` + IndustrialHinterlands structure | Canonical; trimmed on 2026-12-31 (`docs/context-audit/audit-report.md`) to drop prose now enforced by `RepoGuardrailTests`/`ArchitectureTests` while keeping every operational invariant. `CLAUDE.md`/`GEMINI.md` remain import pointers |
+| `rules/workflow.md` | IndustrialHinterlands | The one short always-on rule for this repo; absorbed `agents.md`, `git-workflow.md`, `hooks.md` and `priorities.md` |
 | `rules/coding-style.md`, `testing.md`, `packages.md` | IndustrialHinterlands + previous PatientBooking | Path-scoped, cut to repo-specific facts |
 | `rules/architecture.md`, `security.md`, `error-handling.md`, `performance.md` | Previous PatientBooking | Path-scoped, cut to repo-specific facts; absorbed the `ef-core` and `aspnet-auth` skill invariants |
-| `rules/agents.md` | Previous PatientBooking | Unchanged; marked for removal, which needs JP because the repo guard protects the file |
 | `docs/knowledge/dotnet-whats-new.md` | New | Full .NET 11 / C# 15 / ASP.NET Core 11 / EF Core 11 coverage, checked against Microsoft Learn "What's new" pages on 2026-12-18 (moved from `.claude/knowledge/` to provider-neutral `docs/knowledge/` in Phase 2) |
 | `agents/scout` (+ `.agents/`, `.gemini/`, `.codex/` copies) | IndustrialHinterlands | Project name |
 | `agents/code-reviewer` (+ `.codex/` pointer) | Previous PatientBooking | The Codex pointer reads `AGENTS.md` and `.agents/skills/` |

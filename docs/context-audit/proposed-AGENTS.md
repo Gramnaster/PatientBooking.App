@@ -18,7 +18,7 @@ Fix the code; never weaken the check.
 
 | Enforced by | What |
 |---|---|
-| `RepoGuardrailTests` | Every endpoint has explicit auth, name, summary, tags, a literal `/api/` route and a unique operation name; banned packages and central package management; no system clock, `new HttpClient`, `EnableRetryOnFailure`, `ILike` or `AllowAnyOrigin` in production code; no `IMemoryCache`/`IDistributedCache` in Application; sealed handlers and DTOs, `HandleAsync` with `CancellationToken`, no `*Service` slices; identical skill mirrors; paths cited in rules and `MEMORY.md` exist |
+| `RepoGuardrailTests` | Every endpoint has explicit auth, name, summary, tags, `/api/` route prefix and a unique operation name; banned packages and central package management; no system clock, `new HttpClient`, `EnableRetryOnFailure`, `ILike` or `AllowAnyOrigin` in production code; no `IMemoryCache`/`IDistributedCache` in Application; sealed handlers and DTOs, `HandleAsync` with `CancellationToken` (except dual-verb `DeleteAccountHandler`/`DeleteUserHandler`), no `*Service` slices; identical skill mirrors; paths cited in rules and `MEMORY.md` exist |
 | `ArchitectureTests` | Inward layer dependencies, no SignalR, MessagePack or Npgsql in inner layers, `internal sealed` endpoints, no `ControllerBase`, DTOs expose no Domain types, acyclic project references, quoted PascalCase raw SQL, a CI test line for every test project |
 | Build | `TreatWarningsAsErrors`, `WarningLevel` 9999, `AnalysisMode=All` and the analyzer suite |
 

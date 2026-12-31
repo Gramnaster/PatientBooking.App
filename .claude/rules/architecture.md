@@ -14,8 +14,10 @@ description: >
 - Minimal APIs: one `IEndpoint` per feature, no inline routes in `Program.cs`, no MVC. Role and
   clinic checks are authorization policies. Route paths and casing are stable; changing one needs
   JP's approval.
-- Application reaches Infrastructure only through ports in `Abstractions/`; `ICurrentUser` alone
-  is implemented by the Api. Check `get_project_graph` before adding a reference.
+- Application reaches Infrastructure only through ports in `Abstractions/`; host-coupled ports
+  (`ICurrentUser`, `IClinicCacheInvalidator`, `IClinicOperationsNotifier`,
+  `IUserConnectionRevoker`) are implemented by the Api. Check `get_project_graph` before adding
+  a reference.
 - Slices live in `Features/<Area>/<UseCase>/`, shared code in that area's `Common/`. Register each
   handler in `ApplicationModule.AddApplication()`. No per-area services.
 - `PatientBooking.Api.Common` holds contracts only. Entities alone write the state their rules
