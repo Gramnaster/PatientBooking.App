@@ -139,6 +139,15 @@ Measured across `PatientBooking.App` on disk and the **60 most recent PatientBoo
 - `AGENTS.md` and all hook/governance files remain completely untouched (`git diff AGENTS.md` is empty).
 - Total always-on `.claude/rules/` bytes dropped by >= 80%, total `.claude/rules/` bytes dropped by >= 55%, repo skills/agents shrunk as specified, and `docs/context-audit/audit-report.md` + `docs/context-audit/proposed-AGENTS.md` exist and are complete.
 
+### Phase 2 Status (2026-12-31): implemented except one deletion, awaiting workflow gate and review
+
+- Open: `.claude/rules/agents.md` could not be deleted, because the repo guard treats it as a protected policy file. JP runs `git rm .claude/rules/agents.md`. Until then the always-on cut is 60.9%, not 80%.
+- Open: JP adopts `docs/context-audit/proposed-AGENTS.md`; live `AGENTS.md` still names deleted items.
+- Measured: rules 42,181 B to 14,336 B; test project build 0 warnings; `RepoGuardrailTests` 74/74.
+- Not run here: full build, format, OpenAPI check, `ArchitectureTests` (workflow gate) and `test_pre_tool_guard.py`.
+- Details and ledger: `docs/context-audit/audit-report.md`.
+- Attempt 2 fixed three review findings in the `verify` skill: the unmarked-route check is scoped to `PatientBooking.Api\` (measured 56 routes, 0 unmarked), the container check names all five required variables, and the diff review covers staged and untracked content. The proposal's route line carries the same scope.
+
 ---
 
 ## Settled Decision Before Phase 1 Resume (2026-12-31, JP Approved)

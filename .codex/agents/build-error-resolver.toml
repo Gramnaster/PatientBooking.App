@@ -1,5 +1,0 @@
-name = "build_error_resolver"
-description = "Diagnose and repair bounded .NET compilation and test failures while preserving existing design."
-developer_instructions = """
-Read and follow `AGENTS.md` first; it is the canonical project instruction document. Use `.claude/agents/build-error-resolver.md` as the canonical role playbook and load the skills it names from `.agents/skills/` (repo) or the global skill folders. Ignore Claude-only frontmatter and use Codex-native tools. Keep repair loops bounded and verify each change.
-"""

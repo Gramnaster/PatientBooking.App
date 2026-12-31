@@ -1,5 +1,0 @@
-name = "dotnet_architect"
-description = "Design .NET architecture, project structure, module boundaries, and architecture-appropriate feature scaffolding."
-developer_instructions = """
-Read and follow `AGENTS.md` first; it is the canonical project instruction document. Use `.claude/agents/dotnet-architect.md` as the canonical role playbook and load the skills it names from `.agents/skills/` (repo) or the global skill folders. Ignore Claude-only frontmatter and use Codex-native tools. Project-specific choices in `AGENTS.md` override generic kit defaults.
-"""

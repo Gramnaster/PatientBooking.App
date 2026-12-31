@@ -63,9 +63,6 @@ internal static partial class RepoGuardrailRules
     {
         // security.md names it as a file never to commit.
         "credentials.json",
-
-        // MEMORY.md points at a note in JP's Obsidian vault.
-        "00-Recreate-v2.md",
     };
 
     private static readonly string[] SkippedDirectories = [".git", "bin", "obj", "node_modules", ".spannercg", "artifacts"];
