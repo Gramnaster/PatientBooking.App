@@ -7,7 +7,7 @@ using PatientBooking.Api.Application.Abstractions.Identity;
 namespace PatientBooking.Api.Application.Features.Auth.Login;
 
 /// <summary>Request payload for signing in with email and password.</summary>
-public class LoginUserDto
+public sealed class LoginUserDto
 {
     /// <summary>Account email address.</summary>
     [Required, EmailAddress]

@@ -1,7 +1,7 @@
 namespace PatientBooking.Api.Application.Features.Employees.CreateEmployee;
 
 /// <summary>Request payload for creating a new clinic employee account.</summary>
-public record CreateEmployeeDto
+public sealed record CreateEmployeeDto
 {
     /// <summary>Employee email address.</summary>
     public required string Email { get; set; }

@@ -427,7 +427,7 @@ public sealed class ArchitectureTests
         Assert.True(failures.Count == 0, string.Join(Environment.NewLine, failures));
     }
 
-    private static string FindSolutionRoot()
+    internal static string FindSolutionRoot()
     {
         DirectoryInfo? directory = new(AppContext.BaseDirectory);
         while (directory is not null && !File.Exists(Path.Combine(directory.FullName, SolutionFileName)))

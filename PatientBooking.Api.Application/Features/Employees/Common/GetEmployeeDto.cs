@@ -5,7 +5,7 @@ using System.Text;
 namespace PatientBooking.Api.Application.Features.Employees.Common;
 
 /// <summary>Represents a clinic employee returned by the API.</summary>
-public record GetEmployeeDto
+public sealed record GetEmployeeDto
 {
     /// <summary>Unique identifier of the employee record.</summary>
     public required int Id { get; set; }

@@ -1,7 +1,7 @@
 namespace PatientBooking.Api.Application.Features.Clinics.CreateClinic;
 
 /// <summary>Request payload for creating a new clinic.</summary>
-public record CreateClinicDto
+public sealed record CreateClinicDto
 {
     /// <summary>Clinic name (non-empty, up to 255 characters, unique case-insensitively).</summary>
     public required string Name { get; set; }

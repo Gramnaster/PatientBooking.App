@@ -7,7 +7,7 @@ using PatientBooking.Api.Application.Abstractions.Identity;
 namespace PatientBooking.Api.Application.Features.Auth.Register;
 
 /// <summary>Request payload for registering a new patient account.</summary>
-public class RegisterUserDto
+public sealed class RegisterUserDto
 {
     /// <summary>Valid, unique email address for the new account.</summary>
     [Required, EmailAddress]

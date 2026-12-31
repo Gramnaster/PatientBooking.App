@@ -5,7 +5,7 @@ using System.Text;
 namespace PatientBooking.Api.Application.Features.Auth.Common;
 
 /// <summary>Response payload returned from login, external login, token refresh, and two-factor completion endpoints.</summary>
-public class LoginResponseDto
+public sealed class LoginResponseDto
 {
     /// <summary>Issued JWT access token, or null when two-factor verification is still required.</summary>
     public string? Token { get; set; }

@@ -9,7 +9,7 @@ namespace PatientBooking.Api.Application.Features.Auth.ResetPassword;
 // Inbound shape for POST /api/auth/reset-password
 // Checking for New Password goes to ResetPasswordDtoValidator.cs instead of here
 /// <summary>Inbound shape for POST /api/auth/reset-password.</summary>
-public class ResetPasswordDto
+public sealed class ResetPasswordDto
 {
     /// <summary>Unique identity identifier of the user resetting their password.</summary>
     [Required]

@@ -5,7 +5,7 @@ using System.Text;
 namespace PatientBooking.Api.Application.Features.Auth.Register;
 
 /// <summary>Response payload returned after registering a new patient account.</summary>
-public class RegisteredUserDto
+public sealed class RegisteredUserDto
 {
     /// <summary>Unique identity identifier of the newly created user.</summary>
     public string Id { get; set; } = string.Empty;
